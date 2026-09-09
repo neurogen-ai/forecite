@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import uuid
 import math
 import os
+import torch
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from logging import getLogger
@@ -178,9 +180,16 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     os.makedirs(destination_path, exist_ok=True)
     logger.info(f"Preprocessing {source_path} -> {destination_path}")
     files = list(source_path.glob("*.par*"))
+    files_finished = list(destination_path.glob("*.par*"))
     lf_whole: pl.LazyFrame = pl.scan_parquet(
         files, extra_columns="ignore"
     )
+    lf_finished: pl.LazyFrame = pl.scan_parquet(
+        files_finished
+    )
+    n_finished: int = _measure_lf(lf_finished, True)
+    lf_whole: pl.LazyFrame = lf_whole.join(lf_finished, on='id', how='anti')
+    logger.info(f'Skipping {n_finished:,} finished')
 
     if job.filt_license:
         lf_whole = lf_whole.filter(pl.col("is_license_safe"))
@@ -224,7 +233,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
 
     lf_whole = lf_whole.with_row_index("idx").with_columns(
-        (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part")
+                (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part")
     )
 
     progress_bar = Progress(
@@ -283,8 +292,9 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             print(lf.collect())
             break
 
-        output_fname = destination_path / f"part_{i}.parquet"
-        logger.info(f'Writing {output_fname}')
+        output_fname = destination_path / f"{uuid.uuid4()}.parquet"
+
+        logger.debug(f'Writing {output_fname}')
         lf.sink_parquet(
             output_fname,
             statistics=True,
