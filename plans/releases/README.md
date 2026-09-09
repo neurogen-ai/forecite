@@ -22,7 +22,7 @@ contract change.
 | [2.4.2](v2.4.2.md) | Id-feed and tracking-store fixes: train_ids feed with NaN guard, latched empty-store warning | ratified 2026-09-07; synchronous-logging item struck 2026-09-09 (hang reproduced with it); owner venv suite + smoke test pending |
 | [2.4.3](v2.4.3.md) | Candidate-strategy Gumbel sampling: on-device noise draw (random/mixed search speed), backend-only GUMBEL_TAU smoothing constant | implemented 2026-09-08; owner vetting pending, tau not config-exposed |
 | [2.4.4](v2.4.4.md) | Preprocess embed/tokenise step execution restored; multi-column embed literal-alias fix | implemented 2026-09-09; regeneration of prior embed:/tokenise: datasets required |
-| [2.5.0](2.5.0.md) | Modal runtime tidy-up: dedupe config/log noise, inline wrappers, single-source EVAL naming | drafted; [implementation plan](implementation/v2.5.0.md) written (branches A–F), not started |
+| [2.5.0](2.5.0.md) | Modal runtime tidy-up: dedupe config/log noise, inline wrappers, single-source EVAL naming; **now also carries the preprocess-resume feature** (owner decision 2026-09-09 — id-skip hotfix implemented on branch `2.5-prep-write-uuid`, remaining items open per [v2.11 proposal](../proposals/v2.11-preprocess-resume.md)). NOTE: 2.5.0.md's body still contains stale plan-2.2 content from the e713dfc renumbering; fix before executing | drafted; [implementation plan](implementation/v2.5.0.md) written (branches A–F), not started |
 | [2.6](2.6.md) | Production deployment hardening | not started |
 | [2.7](2.7.md) | Distributed GPU training/eval | not started |
 | [2.8](2.8.md) | Remote progress tracking for cloud runs | reconstructed after file loss; review before executing (references renumbered 2.6/2.7) |
