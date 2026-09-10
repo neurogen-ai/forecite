@@ -24,9 +24,10 @@ Pipeline per batch:
    sequence, then runs RoPE self-attention layers and an attention-pooling
    head.
 
-Positional encoding is RoPE (rotary embeddings) applied to queries and keys
-in every attention layer; positions are shared between the two padded
-sequences so cross-attention sees a common coordinate frame.
+Positional encoding is RoPE (rotary embeddings). Self-attention rotates
+queries and keys so relative offsets survive; cross-attention rotates only
+the token-side queries, leaving the retrieved keys unrotated (their slot
+order is a CLaRa artifact, not a position).
 
 Target: binary threshold on citation count; output is logits only, consumed
 by ``BinaryCrossEntropyLoss`` / ``ClassificationStrategy``.
@@ -147,11 +148,14 @@ def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
 
 
 class RoPEAttention(nn.Module):
-    """Multi-head attention with RoPE on queries and keys.
+    """Multi-head attention with RoPE.
 
-    With ``q_in is kv_in`` this is self-attention; otherwise the target
-    sequence attends to another sequence (cross-attention). Both sequences
-    are padded to the same length, so a single position table covers both.
+    With ``q_in is kv_in`` this is self-attention; both sides are rotated so
+    relative offsets survive. For cross-attention use ``rotate_keys=False``:
+    only the query side is rotated, and the key sequence's keys stay
+    unrotated (a position-free key set -- the retrieved sequence's slot
+    order is a CLaRa artifact, not a position). Both sequences are padded
+    to the same length, so a single position table covers both.
     """
 
     def __init__(
@@ -162,6 +166,7 @@ class RoPEAttention(nn.Module):
         rope: RotaryEmbedding,
         device: torch.device,
         dtype: torch.dtype,
+        rotate_keys: bool = True,
     ):
         super().__init__()
         assert embed_dim % n_heads == 0, "Embed dim must split evenly across heads"
@@ -170,6 +175,7 @@ class RoPEAttention(nn.Module):
         self.head_dim = embed_dim // n_heads
         self.rope = rope
         self.dropout = dropout
+        self.rotate_keys = rotate_keys
         self.q_proj = nn.Linear(embed_dim, embed_dim, device=device, dtype=dtype)
         self.kv_proj = nn.Linear(
             embed_dim, embed_dim * 2, device=device, dtype=dtype
@@ -193,9 +199,10 @@ class RoPEAttention(nn.Module):
         v = v.transpose(1, 2)
 
         cos_q, sin_q = self.rope(Tq)
-        cos_k, sin_k = self.rope(Tk)
         q = apply_rope(q, cos_q, sin_q)
-        k = apply_rope(k, cos_k, sin_k)
+        if self.rotate_keys:
+            cos_k, sin_k = self.rope(Tk)
+            k = apply_rope(k, cos_k, sin_k)
 
         out = nn.functional.scaled_dot_product_attention(
             q, k, v, attn_mask=kv_mask[:, None, None, :], dropout_p=self.dropout
@@ -705,7 +712,8 @@ class RetrievalForecast(nn.Module, Model[RetrievalModelConfig, TokenBatch, Outpu
         )
 
         self.cross_attn = RoPEAttention(
-            config.embed_dim, config.n_heads, config.dropout, rope, device, dtype
+            config.embed_dim, config.n_heads, config.dropout, rope, device, dtype,
+            rotate_keys=False,
         )
         self.cross_norm = nn.RMSNorm(config.embed_dim, device=device, dtype=dtype)
         self.layers = nn.ModuleList(

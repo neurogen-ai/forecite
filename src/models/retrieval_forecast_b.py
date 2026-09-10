@@ -40,11 +40,12 @@ Pipeline per batch:
    interleaving schedule (``forecaster_cross_*`` fields; empty schedule
    recovers the plain self-attention stack exactly).
 
-Positional encoding is RoPE (rotary embeddings) applied to queries and keys
-in every attention layer; positions are shared between the two padded
-sequences so cross-attention sees a common coordinate frame. The deep
-embedder's latent stack is deliberately RoPE-free (latents are
-position-free; the token sequence is consumed as a set).
+Positional encoding is RoPE (rotary embeddings). Self-attention rotates
+queries and keys so relative offsets survive; cross-attention rotates only
+the token-side queries, leaving the retrieved keys unrotated (their slot
+order is a CLaRa artifact, not a position). The deep embedder's latent
+stack is deliberately RoPE-free (latents are position-free; the token
+sequence is consumed as a set).
 
 Target: binary threshold on citation count; output is logits only, consumed
 by ``BinaryCrossEntropyLoss`` / ``ClassificationStrategy``.
@@ -240,11 +241,14 @@ def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
 
 
 class RoPEAttention(nn.Module):
-    """Multi-head attention with RoPE on queries and keys.
+    """Multi-head attention with RoPE.
 
-    With ``q_in is kv_in`` this is self-attention; otherwise the target
-    sequence attends to another sequence (cross-attention). Both sequences
-    are padded to the same length, so a single position table covers both.
+    With ``q_in is kv_in`` this is self-attention; both sides are rotated so
+    relative offsets survive. For cross-attention use ``rotate_keys=False``:
+    only the query side is rotated, and the key sequence's keys stay
+    unrotated (a position-free key set -- the retrieved sequence's slot
+    order is a CLaRa artifact, not a position). Both sequences are padded
+    to the same length, so a single position table covers both.
     """
 
     def __init__(
@@ -255,6 +259,7 @@ class RoPEAttention(nn.Module):
         rope: RotaryEmbedding,
         device: torch.device,
         dtype: torch.dtype,
+        rotate_keys: bool = True,
     ):
         super().__init__()
         assert embed_dim % n_heads == 0, "Embed dim must split evenly across heads"
@@ -263,6 +268,7 @@ class RoPEAttention(nn.Module):
         self.head_dim = embed_dim // n_heads
         self.rope = rope
         self.dropout = dropout
+        self.rotate_keys = rotate_keys
         self.q_proj = nn.Linear(embed_dim, embed_dim, device=device, dtype=dtype)
         self.kv_proj = nn.Linear(
             embed_dim, embed_dim * 2, device=device, dtype=dtype
@@ -286,9 +292,10 @@ class RoPEAttention(nn.Module):
         v = v.transpose(1, 2)
 
         cos_q, sin_q = self.rope(Tq)
-        cos_k, sin_k = self.rope(Tk)
         q = apply_rope(q, cos_q, sin_q)
-        k = apply_rope(k, cos_k, sin_k)
+        if self.rotate_keys:
+            cos_k, sin_k = self.rope(Tk)
+            k = apply_rope(k, cos_k, sin_k)
 
         out = nn.functional.scaled_dot_product_attention(
             q, k, v, attn_mask=kv_mask[:, None, None, :], dropout_p=self.dropout
@@ -853,10 +860,10 @@ class InterleavedTransformerBlock(TransformerBlock):
     scheduled) cross-attention from the token sequence into the retrieved
     sequence plus a second FFN.
 
-    Both attention roles share the module-level RoPE table: the target
-    token sequence and the retrieved sequence are padded to one common
-    length, so position i in either sequence rotates identically (the same
-    shared-coordinate-frame choice as the entry cross-attention).
+    Self-attention keeps full RoPE (both sides rotated); the cross
+    sub-layer rotates only the token-side queries -- the retrieved keys are
+    unrotated, since their slot order (query index, top-k rank) is a CLaRa
+    artifact rather than a position.
     """
 
     def __init__(
@@ -874,7 +881,8 @@ class InterleavedTransformerBlock(TransformerBlock):
         self.with_cross = with_cross
         if with_cross:
             self.cross_attn = RoPEAttention(
-                embed_dim, n_heads, dropout, rope, device, dtype
+                embed_dim, n_heads, dropout, rope, device, dtype,
+                rotate_keys=False,
             )
             self.cross_mlp = nn.Sequential(
                 nn.Linear(embed_dim, hidden_dim, device=device, dtype=dtype),
@@ -1037,13 +1045,7 @@ class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Out
             retrieved, retrieved_mask, seq_len
         )
 
-        # Cross-attention from the retrieved sequence: the target tokens
-        # attend to their retrieved neighbours. This is the shared entry
-        # read for both variants ("A" and "B"); the B forecaster schedule
-        # governs additional cross-attention inside the stacked blocks.
-        attn_out = self.cross_attn(token_emb, retrieved, retrieved_mask)
-        out = self.cross_norm(token_emb + attn_out)
-
+        out = token_emb
         for layer in self.layers:
             out = layer(out, batch_mask, retrieved, retrieved_mask)
 
