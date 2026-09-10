@@ -9,6 +9,7 @@ from .h_r_smooth import H_R_Smooth
 from .hr_ahead_binary import HR_AHEAD_BINARY
 from .hr_rhead import HR_RHEAD_BINARY
 from .retrieval_forecast import RetrievalForecast
+from .retrieval_forecast_b import RetrievalForecastB
 from .transformerClass import TransformerClass
 from .transformerLM import TransformerLM
 
@@ -23,6 +24,7 @@ __all__ = [
     "HR_AHEAD_BINARY",
     "HR_RHEAD_BINARY",
     "RetrievalForecast",
+    "RetrievalForecastB",
     "TransformerClass",
     "TransformerLM",
 ]

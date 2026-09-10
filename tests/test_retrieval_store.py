@@ -57,6 +57,7 @@ from models.retrieval_forecast import (
     RetrievalModelConfig,
     VectorRetriever,
 )
+from models.retrieval_forecast_b import RetrievalForecastB, RetrievalModelConfigB
 
 DIM = 8
 _TOP_K = 4
@@ -1013,3 +1014,164 @@ def _tiny_retriever(
     ).requires_grad_(True)
     assert n_candidates >= retriever.top_k
     return retriever, q
+
+
+# ---------------------------------------------------------------------------
+# v2.5 "B" variant: interleaving schedules, deep embedder, forecaster blocks
+# ---------------------------------------------------------------------------
+
+
+def test_cross_layer_indices_semantics() -> None:
+    """after is inclusionary, until exclusionary (Python range), the
+    frequency anchors at after, and None until means the whole stack."""
+    from models.retrieval_forecast_b import CrossSchedule, cross_layer_indices
+
+    # Dense band: DETR/Q-Former style.
+    assert cross_layer_indices(CrossSchedule(8, 1, 0, 8)) == list(range(8))
+    # Every second block starting at 1: frequency anchored at after.
+    assert cross_layer_indices(CrossSchedule(8, 2, 1, None)) == [1, 3, 5, 7]
+    # Bounded band excludes until, and blocks after it stay pure self-attn.
+    assert cross_layer_indices(CrossSchedule(8, 1, 0, 2)) == [0, 1]
+    # Empty band (pre-2.5 forecaster default).
+    assert cross_layer_indices(CrossSchedule(8, 1, 0, 0)) == []
+    # after == until is empty too.
+    assert cross_layer_indices(CrossSchedule(8, 1, 3, 3)) == []
+    # Anchor: after=5, every=3 picks 5, then 8 (out of an 8-stack: just 5).
+    assert cross_layer_indices(CrossSchedule(8, 3, 5, None)) == [5]
+
+
+def test_schedule_band_exceeding_stack_rejected() -> None:
+    with pytest.raises(ValueError, match="forecaster"):
+        RetrievalModelConfigB(
+            n_heads=2, n_layers=4, vocab_size=64, embed_dim=16, hidden_dim=32,
+            n_out=1, dropout=0.0, n_queries=2, top_k=2, max_len=8,
+            forecaster_cross_after=0, forecaster_cross_until=5,
+        )
+    with pytest.raises(ValueError, match="embedder"):
+        RetrievalModelConfigB(
+            n_heads=2, n_layers=4, vocab_size=64, embed_dim=16, hidden_dim=32,
+            n_out=1, dropout=0.0, n_queries=2, top_k=2, max_len=8,
+            embedder_n_layers=2, embedder_cross_after=1,
+            embedder_cross_until=3,
+        )
+
+
+def test_b_config_defaults_build_the_a_architecture() -> None:
+    """The B config's schedule defaults must reproduce the pre-2.5 stack:
+    no cross sub-layers in any forecaster block, and the base embedder
+    accepted unchanged."""
+    from models.retrieval_forecast_b import (
+        AbstractQueryEmbedder as BAbstractQueryEmbedder,
+        InterleavedTransformerBlock,
+    )
+
+    cfg = RetrievalModelConfigB(
+        n_heads=2, n_layers=3, vocab_size=64, embed_dim=DIM, hidden_dim=32,
+        n_out=1, dropout=0.0, n_queries=2, top_k=2, max_len=8,
+    )
+    embedder = BAbstractQueryEmbedder(
+        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
+        cfg.dropout, torch.device("cpu"), torch.float32,
+    )
+    model = RetrievalForecastB(
+        cfg, embedder, torch.randn(20, DIM), device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    for layer in model.layers:
+        assert isinstance(layer, InterleavedTransformerBlock)
+        assert not layer.with_cross
+        assert not hasattr(layer, "cross_attn")
+
+
+def test_deep_embedder_requires_matching_config() -> None:
+    from models.retrieval_forecast_b import CrossSchedule, DeepQueryEmbedder
+
+    cfg = RetrievalModelConfigB(
+        n_heads=2, n_layers=2, vocab_size=64, embed_dim=DIM, hidden_dim=32,
+        n_out=1, dropout=0.0, n_queries=2, top_k=2, max_len=8,
+        embedder_n_layers=2,
+    )
+    base = AbstractQueryEmbedder(
+        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
+        cfg.dropout, torch.device("cpu"), torch.float32,
+    )
+    with pytest.raises(ValueError, match="DeepQueryEmbedder"):
+        RetrievalForecastB(cfg, base, torch.randn(20, DIM))
+
+    deep = DeepQueryEmbedder(
+        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
+        cfg.hidden_dim, cfg.dropout, CrossSchedule(3, 1, 0, None),
+        torch.device("cpu"), torch.float32,
+    )
+    with pytest.raises(ValueError, match="depth"):
+        RetrievalForecastB(cfg, deep, torch.randn(20, DIM))
+
+
+def test_b_variant_end_to_end_grad_flow() -> None:
+    """Deep embedder + interleaved forecaster: shape contract, the schedule
+    actually places cross sub-layers, and gradients still reach the embedder
+    through the CLaRa straight-through path."""
+    from models.retrieval_forecast_b import DeepQueryEmbedder
+
+    torch.manual_seed(0)
+    device, dtype = torch.device("cpu"), torch.float32
+    cfg = RetrievalModelConfigB(
+        n_heads=2, n_layers=4, vocab_size=64, embed_dim=DIM, hidden_dim=32,
+        n_out=1, dropout=0.0, n_queries=2, top_k=2, n_candidates=8,
+        max_len=8, embedder_n_layers=2,
+        forecaster_cross_every=2, forecaster_cross_after=1,
+        forecaster_cross_until=None,
+    )
+    embedder = DeepQueryEmbedder(
+        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
+        cfg.hidden_dim, cfg.dropout, cfg.embedder_schedule, device, dtype,
+    )
+    db = torch.randn(30, DIM)
+    model = RetrievalForecastB(
+        cfg, embedder, db, store_search=None, device=device, dtype=dtype,
+    )
+
+    # Schedule placement: band [1, 4) every 2 -> blocks 1 and 3 cross.
+    assert [getattr(l, "with_cross", False) for l in model.layers] == [
+        False, True, False, True
+    ]
+    # Embedder: 2 latent blocks, both re-crossing (until=None).
+    assert all(b.with_cross for b in model.embedder.blocks)
+
+    B, T = 3, 6
+    x = torch.randint(1, cfg.vocab_size, (B, T))
+    mask = torch.ones(B, T, dtype=torch.bool)
+    batch = TokenBatch(
+        id=torch.arange(B), x=x, y=torch.rand(B, 1).round(),
+        mask=mask, weight=None, date=None,
+    )
+    out = model(batch)
+    assert out.logits.shape == (B, 1)
+    out.logits.sum().backward()
+    assert all(p.grad is not None for p in model.embedder.parameters())
+    lat_grad = model.embedder.latents.grad
+    assert lat_grad is not None and bool(torch.isfinite(lat_grad).all())
+
+
+def test_b_embedder_is_position_free() -> None:
+    """The deep embedder must not use RoPE: no rotary buffers and no
+    RoPEAttention anywhere in its module tree (latents are position-free
+    and the token sequence is consumed as a set, like the base embedder)."""
+    from models.retrieval_forecast_b import DeepQueryEmbedder
+
+    cfg = RetrievalModelConfigB(
+        n_heads=2, n_layers=2, vocab_size=64, embed_dim=DIM, hidden_dim=32,
+        n_out=1, dropout=0.0, n_queries=2, top_k=2, max_len=8,
+        embedder_n_layers=2,
+    )
+    embedder = DeepQueryEmbedder(
+        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
+        cfg.hidden_dim, cfg.dropout, cfg.embedder_schedule,
+        torch.device("cpu"), torch.float32,
+    )
+    named = [n for n, _ in embedder.named_modules()]
+    assert not any("rope" in n.lower() or "rotary" in n.lower() for n in named)
+    # And nn.MultiheadAttention throughout (no RoPEAttention anywhere).
+    from models.retrieval_forecast_b import RoPEAttention
+
+    assert not any(isinstance(m, RoPEAttention) for m in embedder.modules())
