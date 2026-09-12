@@ -272,6 +272,7 @@ class BinaryClassificationTracker(MetricTracker):
 
         thetas = np.linspace(0.25, 0.75, num=20, endpoint=False)
         accuracy_scores = []
+        f1_scores = []
         theta = None
 
         try:
@@ -281,12 +282,16 @@ class BinaryClassificationTracker(MetricTracker):
                 preds = preds.numpy()
 
                 balanced_accuracy = balanced_accuracy_score(y_true, preds)
+                f1 = f1_score(y_true, preds)
 
                 accuracy_scores.append(balanced_accuracy)
+                f1_scores.append(f1)
 
             accuracy_scores = np.array(accuracy_scores)
+            f1_scores = np.array(f1_scores)
             high_accuracy_i = np.argmax(accuracy_scores)
 
+            # metrics at the best-accuracy threshold
             preds = torch.zeros_like(probs)
             preds[probs > thetas[high_accuracy_i]] = 1
             preds = preds.numpy()
@@ -299,6 +304,9 @@ class BinaryClassificationTracker(MetricTracker):
             )  # pyright: ignore[reportArgumentType]
             self.log_metric(
                 f"{prefix}_best_accuracy_theta", thetas[high_accuracy_i], n_examples
+            )  # pyright: ignore[reportArgumentType]
+            self.log_metric(
+                f"{prefix}_F1:best_acc", f1_scores[high_accuracy_i], n_examples
             )  # pyright: ignore[reportArgumentType]
             self.log_metric(f"{prefix}_precision:best_acc", precision, n_examples)  # pyright: ignore[reportArgumentType]
             self.log_metric(f"{prefix}_recall:best_acc", recall, n_examples)  # pyright: ignore[reportArgumentType]
