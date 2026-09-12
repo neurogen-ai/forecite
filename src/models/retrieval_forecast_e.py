@@ -11,19 +11,25 @@ retrieval-augmented segment is REPLACED (not accumulated) at every step:
    token embeddings. This is a one-time prefix before the first search pass
    and belongs to the query embedder only -- the forecaster still consumes
    the plain token embeddings exactly as B does.
-2. Search step ``s``: the current sequence (the padded token region, plus
-   the retrieved vectors of the PREVIOUS step) is encoded by
+2. Search step ``s``: the current sequence (the token region, plus the
+   retrieved vectors of the PREVIOUS step) is encoded by
    ``n_search_layers`` transformer blocks, then reduced to
    ``n_search_vectors`` vectors by ``n_search_vectors`` learned latents
    cross-attending position-free to the encoded sequence. The normalized
    queries run one CLaRa search.
 3. Between steps the step's selected vectors (``n_search_vectors * top_k``,
-   the CLaRa hard picks in forward) RESET the retrieved segment: step
-   ``s + 1``'s input sequence is rebuilt from scratch as the UNCHANGED
-   transformed token region plus step ``s``'s picks -- the latest retrieval
-   replaces whatever earlier steps had put there, so the sequence length is
-   CONSTANT at ``max_len + n_search_vectors * top_k`` for every step after
-   the first. ``n_search_steps = 1`` is exactly one embed+search pass (the
+   the CLaRa hard picks in forward) RESET the retrieved segment (always in
+   RAW form -- the picked db vectors, never an encoded state): step
+   ``s + 1``'s input sequence is rebuilt as the carried-forward token
+   region plus step ``s``'s picks, so the sequence length is CONSTANT at
+   ``max_len + n_search_vectors * top_k`` for every step after the first.
+   The TOKEN REGION, in contrast, carries its encoded state forward: step
+   ``s``'s input token region is step ``s - 1``'s encoded token slots, so
+   token updates compound across steps (the token region passes through up
+   to ``n_search_steps * n_search_layers`` blocks; the token region and its
+   mask never change shape and the token region always occupies slots
+   ``0 .. token_len - 1``).
+   ``n_search_steps = 1`` is exactly one embed+search pass (the
    forecaster path is B's); ``n_search_steps = 2`` replaces once and
    searches twice; the LAST step's selection forms the retrieved sequence
    the forecaster cross-attends into, exactly as in B.
@@ -42,17 +48,20 @@ search step -- rotation never covers the inserted slots.
 
 Gradients: every step's CLaRa straight-through path reaches that step's
 queries, and each step's selections flow into the next pass through the
-replaced retrieved segment, so all steps (and the pre-FFN prefix) train end
-to end. Unlike the accumulating variant, a step's picks influence only the
-IMMEDIATELY following pass -- the replaced segment carries no history.
+replaced retrieved segment AND through the carried-forward token region, so
+all steps (and the pre-FFN prefix) train end to end. Unlike the accumulating
+variant, a step's picks influence only the IMMEDIATELY following pass --
+the replaced segment carries no history.
 
 Variant 1 (search-step expansion semantics): E IMPLEMENTS the REPLACING
 expansion -- at the end of every search step the freshly retrieved vectors
 RESET the retrieved segment of the working sequence (the vectors picked by
 step ``s`` replace whatever earlier steps had put there), while the token
-region stays fixed in its transformed state (the pre-FFN output) at the
-start of each step, untouched by the retrieval loop. Inserted retrieved
-vectors are never given token RoPE rotations or positions.
+region stays in its (carried-forward) transformed state -- each step's
+encoded token region persists into the next step; the retrieved segment is
+reset (variant 1 semantics, E) / accumulated (D). Inserted retrieved
+vectors are always raw and are never given token RoPE rotations or
+positions.
 ``models.retrieval_forecast_d`` ("D") is the otherwise-identical
 ACCUMULATING variant (the sequence grows by ``n_search_vectors * top_k``
 per step); E's sequence length is constant at
@@ -285,8 +294,17 @@ class SearchStep(nn.Module):
         )
         self.norm = nn.RMSNorm(embed_dim, device=device, dtype=dtype)
 
-    def forward(self, seq: Tensor, seq_mask: Tensor, token_len: int) -> Tensor:
-        """(B, S, D), (B, S) bool, token-region length -> (B, n_vectors, D).
+    def forward(
+        self, seq: Tensor, seq_mask: Tensor, token_len: int
+    ) -> tuple[Tensor, Tensor]:
+        """(B, S, D), (B, S) bool, token-region length -> ((B, S, D), (B, Nv, D)).
+
+        Returns ``(encoded_seq, q)``: ``encoded_seq`` is the output of the
+        ``n_layers`` blocks over the FULL input sequence (same shape as the
+        input) -- the model takes its first ``token_len`` slots as the next
+        step's token region, so the token region's updated state carries
+        forward across steps. ``q`` is the latent cross-read of
+        ``encoded_seq``, L2-normalised.
 
         The first ``token_len`` slots are the padded token region; slots
         after it are retrieved vectors inserted by earlier steps. A row
@@ -299,12 +317,13 @@ class SearchStep(nn.Module):
             seq_mask[:, 0] = True
         for block in self.blocks:
             seq = block(seq, seq_mask, token_len)
+        encoded_seq = seq
         latents = self.latents.unsqueeze(0).expand(seq.size(0), -1, -1)
         attn_out, _ = self.cross_attn(
             latents, seq, seq, key_padding_mask=~seq_mask, need_weights=False
         )
         q = self.norm(latents + attn_out)
-        return torch.nn.functional.normalize(q, dim=-1)
+        return encoded_seq, torch.nn.functional.normalize(q, dim=-1)
 
 
 class MultiStepQueryEmbedder(AbstractQueryEmbedder):
@@ -382,8 +401,13 @@ class MultiStepQueryEmbedder(AbstractQueryEmbedder):
 
     def step(
         self, seq: Tensor, seq_mask: Tensor, token_len: int, step_idx: int
-    ) -> Tensor:
-        """Run search pass ``step_idx``: (B, S, D) -> (B, n_search_vectors, D)."""
+    ) -> tuple[Tensor, Tensor]:
+        """Run search pass ``step_idx``: (B, S, D) -> ((B, S, D), (B, Nv, D)).
+
+        Returns ``(encoded_seq, q)``; ``encoded_seq`` lets the model carry
+        the token region's updated state (``encoded_seq[:, :token_len]``)
+        into the next step, so token updates compound across steps.
+        """
         return self.steps[step_idx](seq, seq_mask, token_len)
 
 
@@ -482,23 +506,33 @@ class RetrievalForecastE(nn.Module, Model[RetrievalModelConfigE, TokenBatch, Out
         token_emb = self.embedder.token_embed(batch.x)
 
         # Multi-step search process with a REPLACING expansion. The token
-        # region is the pre-FFN'd token embeddings padded to max_len; it is
-        # built ONCE and stays fixed (transformed state) for every step.
-        # After each step, the step's selected vectors (n_search_vectors *
-        # top_k hard picks, CLaRa ST forward) RESET the retrieved segment:
-        # step s + 1 sees [token region] + [step s's picks], so the
-        # sequence length is CONSTANT at max_len + Nv * K from the first
-        # retrieval onward. Inserted slots are always valid.
+        # region starts as the pre-FFN'd token embeddings padded to
+        # max_len; its ENCODED state carries forward across steps (step
+        # s's input token region is step s-1's encoded token slots, so
+        # token updates compound), while each step's selected vectors
+        # (n_search_vectors * top_k hard picks, CLaRa ST forward) REPLACE
+        # the retrieved segment in RAW form -- step s + 1 sees [carried
+        # token region] + [step s's picks] only, so the sequence length is
+        # CONSTANT at max_len + Nv * K from the first retrieval onward.
+        # Inserted slots are always valid.
         token_seq, token_mask = pad_to_length(
             self.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
         )
         token_len = token_seq.size(1)  # token region length (padded)
+        seq, seq_mask = token_seq, token_mask
         retrieved: Tensor | None = None
         for s in range(cfg.n_search_steps):
-            if s == 0:
-                seq, seq_mask = token_seq, token_mask
-            else:
-                assert retrieved is not None  # s >= 1 implies a prior search
+            enc_seq, q = self.embedder.step(
+                seq, seq_mask, token_len, s
+            )  # (B, S, D), (B, Nv, D)
+            retrieved = self.retriever(
+                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
+                ids=batch.id,
+            )  # (B, Nv, K, D)
+            # Carry forward: the token region's encoded state becomes the
+            # next step's token region (differentiable, no detach).
+            token_seq = enc_seq[:, :token_len]
+            if s < cfg.n_search_steps - 1:
                 prev = retrieved.reshape(B, -1, cfg.embed_dim)
                 # REPLACEMENT: the latest picks replace whatever earlier
                 # steps had inserted (no history accumulates).
@@ -513,11 +547,6 @@ class RetrievalForecastE(nn.Module, Model[RetrievalModelConfigE, TokenBatch, Out
                     ],
                     dim=1,
                 )
-            q = self.embedder.step(seq, seq_mask, token_len, s)  # (B, Nv, D)
-            retrieved = self.retriever(
-                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
-                ids=batch.id,
-            )  # (B, Nv, K, D)
         assert retrieved is not None  # n_search_steps >= 1
 
         # Final retrieved sequence (last step), consumed by the forecaster
@@ -598,7 +627,7 @@ if __name__ == "__main__":
     seq, seq_mask = pad_to_length(
         model.embedder.embed_tokens(x), mask, cfg.max_len
     )
-    q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
+    _, q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
     idx = model.retriever.search(q, cfg.n_candidates, batch.date).reshape(B, -1)
     cutoffs = batch.date - 365.25
     assert (db_dates[idx] <= cutoffs[:, None]).all()

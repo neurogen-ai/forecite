@@ -2,11 +2,12 @@
 
 Variant 1 (search-step expansion semantics): E REPLACES -- the retrieved
 segment of the working sequence is RESET at every step boundary: step
-``s + 1``'s input is the UNCHANGED transformed token region plus step
+``s + 1``'s input is the carried-forward (encoded) token region plus step
 ``s``'s ``n_search_vectors * top_k`` picks, so the sequence length is
 CONSTANT at ``max_len + n_search_vectors * top_k`` from the first retrieval
-onward and no retrieval history accumulates. The token region stays fixed
-in its transformed state; inserted slots are unrotated. The ACCUMULATING
+onward and no retrieval history accumulates. The token region carries its
+encoded state forward (each step's encoded token region persists into the
+next step); inserted slots are unrotated. The ACCUMULATING
 expansion (one appended block per step) is variant D
 (``models.retrieval_forecast_d``); see the E model docstring.
 
@@ -28,8 +29,10 @@ retrieval pipeline itself is B's ``VectorRetriever`` and is covered there):
   every step after the first sees a sequence of CONSTANT length
   ``max_len + n_search_vectors * top_k`` (replacement, not accumulation),
   the inserted segment of step ``s`` equals step ``s - 1``'s retriever
-  output exactly (latest picks, no history), the token region is
-  bit-identical across steps, gradients reach EVERY search step's latents
+  output exactly (latest picks, no history), the token region carries its
+  encoded state forward (step ``s``'s input token region is step ``s - 1``'s
+  encoded token region, not the pre-FFN output), gradients reach EVERY
+  search step's latents
   plus the pre-FFN stack and are finite, and the steps' outputs actually
   differ (the replaced vectors feed the second pass),
 - delta-filtered forward with per-example dates: every selected row is at
@@ -241,8 +244,9 @@ def test_step_reduces_to_normalized_queries() -> None:
     emb = _embedder(cfg)
     b = _batch()
     seq = emb.embed_tokens(b.x)
-    q = emb.step(seq, b.mask, b.x.size(1), 0)
+    encoded, q = emb.step(seq, b.mask, b.x.size(1), 0)
     assert q.shape == (b.x.size(0), cfg.n_search_vectors, cfg.embed_dim)
+    assert encoded.shape == seq.shape
     norms = q.norm(dim=-1)
     assert torch.allclose(norms, torch.ones_like(norms), atol=1e-5)
     # Distinct steps are distinct modules.
@@ -357,30 +361,55 @@ def test_replaced_segment_equals_previous_step_picks() -> None:
         assert torch.equal(seg, prev), s
 
 
-def test_token_region_untouched_across_steps() -> None:
-    """The token-region slots of every step's input are bit-identical to
-    step 0's: the tokens stay in their transformed state, untouched by the
-    retrieval loop."""
+def test_token_region_carries_forward() -> None:
+    """The token region's encoded state persists across steps: step s's
+    input token region is step s-1's encoded token region (NOT step 0's
+    pre-FFN output), and it carries gradient (no detach)."""
+    from models.retrieval_forecast_b import pad_to_length  # noqa: PLC0415
+
     torch.manual_seed(0)
     cfg = _config(n_search_steps=3)
     db = torch.randn(50, cfg.embed_dim)
     model = _model(cfg, db)
-    counting = _CountingRetriever(model.retriever)
-    model.retriever = counting  # type: ignore[assignment]
-    captured: list[torch.Tensor] = []
-    handles = [
-        step.register_forward_pre_hook(
-            lambda mod, args, captured=captured: captured.append(args[0])
+    batch = _batch()
+    token_len = cfg.max_len
+    encoded: list[torch.Tensor] = []  # per-step encoded outputs
+    inputs: list[torch.Tensor] = []  # per-step full inputs
+    out_handles = [
+        step.register_forward_hook(
+            lambda mod, args, out, encoded=encoded: encoded.append(out[0].detach())
         )
         for step in model.embedder.steps
     ]
-    model(_batch())
-    for h in handles:
+    in_handles = [
+        step.register_forward_pre_hook(
+            lambda mod, args, inputs=inputs: inputs.append(args[0])
+        )
+        for step in model.embedder.steps
+    ]
+    out = model(batch)
+    assert out.logits.shape == (4, 1)
+    out.logits.sum().backward()
+    for h in out_handles + in_handles:
         h.remove()
+    assert len(encoded) == len(inputs) == 3
+    # Step 0's token region is the (padded) pre-FFN output; steps >= 1 see
+    # the previous step's encoded token region instead -- bit for bit, and
+    # different from the pre-FFN state.
+    pre_ffn, _ = pad_to_length(
+        model.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
+    )
+    assert torch.equal(inputs[0][:, :token_len, :], pre_ffn)
     for s in (1, 2):
         assert torch.equal(
-            captured[s][:, : cfg.max_len, :], captured[0][:, : cfg.max_len, :]
+            inputs[s][:, :token_len, :], encoded[s - 1][:, :token_len, :]
         ), s
+        assert not torch.allclose(
+            inputs[s][:, :token_len, :], pre_ffn
+        ), s
+    # And it was part of the graph: the pre-FFN trained through the
+    # carried-forward token region as well.
+    assert model.embedder.pre_ffn[0].mlp[0].weight.grad is not None
 
 
 def test_forward_multi_step_call_count_and_grads() -> None:
@@ -456,7 +485,7 @@ def test_delta_filter_with_dates() -> None:
     seq, seq_mask = pad_to_length(
         model.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
     )
-    q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
+    _, q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
     idx = model.retriever.search(q, cfg.n_candidates, batch.date)
     idx = idx.reshape(4, -1)
     cutoffs = batch.date - 365.25
