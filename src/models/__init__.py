@@ -11,6 +11,7 @@ from .hr_rhead import HR_RHEAD_BINARY
 from .retrieval_forecast import RetrievalForecast
 from .retrieval_forecast_b import RetrievalForecastB
 from .retrieval_forecast_c import RetrievalForecastC
+from .retrieval_forecast_d import RetrievalForecastD
 from .transformerClass import TransformerClass
 from .transformerLM import TransformerLM
 
@@ -27,6 +28,7 @@ __all__ = [
     "RetrievalForecast",
     "RetrievalForecastB",
     "RetrievalForecastC",
+    "RetrievalForecastD",
     "TransformerClass",
     "TransformerLM",
 ]
