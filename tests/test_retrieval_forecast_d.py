@@ -1,9 +1,12 @@
 """Tests for the multi-step search retrieval-forecast D variant.
 
 Variant 1 (search-step expansion semantics): D ACCUMULATES -- each step but
-the last appends its ``n_search_vectors * top_k`` retrieved vectors to the
-working sequence, which therefore grows by one block per step. The token
-region stays fixed in its transformed state; appended slots are unrotated.
+the last appends its ``n_search_vectors * top_k`` retrieved vectors (always
+in RAW form) to the working sequence, which therefore grows by one block
+per step. The token region stays in its (carried-forward) transformed
+state -- each step's encoded token region persists into the next step; the
+retrieved segment is reset (variant 1 semantics) / accumulated (D).
+Inserted slots are unrotated.
 The REPLACING expansion (retrieved segment reset each step) is variant E
 (``models.retrieval_forecast_e``); see the D model docstring.
 
@@ -235,8 +238,9 @@ def test_step_reduces_to_normalized_queries() -> None:
     emb = _embedder(cfg)
     b = _batch()
     seq = emb.embed_tokens(b.x)
-    q = emb.step(seq, b.mask, b.x.size(1), 0)
+    encoded, q = emb.step(seq, b.mask, b.x.size(1), 0)
     assert q.shape == (b.x.size(0), cfg.n_search_vectors, cfg.embed_dim)
+    assert encoded.shape == seq.shape
     norms = q.norm(dim=-1)
     assert torch.allclose(norms, torch.ones_like(norms), atol=1e-5)
     # Distinct steps are distinct modules.
@@ -318,6 +322,43 @@ def test_forward_multi_step_call_count_and_growth() -> None:
     assert ffn.grad is not None and bool(torch.isfinite(ffn.grad).all())
 
 
+def test_token_region_carries_forward() -> None:
+    """The token region's encoded state persists across steps: step 1's
+    input token region is step 0's encoded token region (not the pre-FFN
+    output), and it carries gradient (no detach)."""
+    from models.retrieval_forecast_b import pad_to_length  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    cfg = _config(n_search_steps=2)
+    db = torch.randn(50, cfg.embed_dim)
+    model = _model(cfg, db)
+    batch = _batch()
+    token_len = cfg.max_len
+    # Capture step 0's encoded output and step 1's input via hooks.
+    encoded0: list[Tensor] = []
+    inputs1: list[Tensor] = []
+    h0 = model.embedder.steps[0].register_forward_hook(
+        lambda mod, args, out: encoded0.append(out[0].detach())
+    )
+    h1 = model.embedder.steps[1].register_forward_pre_hook(
+        lambda mod, args: inputs1.append(args[0])
+    )
+    out = model(batch)
+    assert out.logits.shape == (4, 1)
+    out.logits.sum().backward()
+    h0.remove()
+    h1.remove()
+    pre_ffn, _ = pad_to_length(
+        model.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
+    )
+    assert not torch.allclose(pre_ffn[:, :token_len], encoded0[0][:, :token_len])
+    # Step 1's token region IS step 0's encoded token region, bit for bit.
+    assert torch.equal(inputs1[0][:, :token_len], encoded0[0][:, :token_len])
+    # And it was part of the graph: the pre-FFN trained through the
+    # carried-forward token region as well.
+    assert model.embedder.pre_ffn[0].mlp[0].weight.grad is not None
+
+
 def test_multi_step_changes_logits_vs_single_step() -> None:
     """The append actually feeds the second pass: a steps=2 model produces
     different logits from a steps=1 model on the same batch (same manual
@@ -370,7 +411,7 @@ def test_delta_filter_with_dates() -> None:
     seq, seq_mask = pad_to_length(
         model.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
     )
-    q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
+    _, q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
     idx = model.retriever.search(q, cfg.n_candidates, batch.date)
     idx = idx.reshape(4, -1)
     cutoffs = batch.date - 365.25

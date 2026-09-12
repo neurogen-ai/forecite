@@ -10,15 +10,22 @@ but runs the **query embedder as a multi-step search process**:
    token embeddings. This is a one-time prefix before the first search pass
    and belongs to the query embedder only -- the forecaster still consumes
    the plain token embeddings exactly as B does.
-2. Search step ``s``: the current sequence (the padded token region, plus
-   the retrieved vectors appended by previous steps) is encoded by
+2. Search step ``s``: the current sequence (the token region, plus the
+   retrieved vectors appended by previous steps) is encoded by
    ``n_search_layers`` transformer blocks, then reduced to
    ``n_search_vectors`` vectors by ``n_search_vectors`` learned latents
    cross-attending position-free to the encoded sequence. The normalized
    queries run one CLaRa search.
 3. Between steps (``s < n_search_steps - 1``) the step's selected vectors
    (``n_search_vectors * top_k``, the CLaRa hard picks in forward) are
-   APPENDED to the sequence and the same encode-and-reduce pass runs again.
+   APPENDED to the sequence (always in RAW form -- the picked db vectors,
+   never an encoded state) and the same encode-and-reduce pass runs again.
+   The TOKEN REGION, in contrast, carries its encoded state forward: step
+   ``s``'s input token region is step ``s - 1``'s encoded token slots, so
+   token updates compound across steps (the token region passes through up
+   to ``n_search_steps * n_search_layers`` blocks; the token region and its
+   mask never change shape and the token region always occupies slots
+   ``0 .. token_len - 1``).
    ``n_search_steps = 1`` is therefore exactly one embed+search pass (the
    forecaster path is B's); ``n_search_steps = 2`` appends once and searches
    twice; the LAST step's selection forms the retrieved sequence the
@@ -38,15 +45,18 @@ search step -- rotation never covers appended slots.
 
 Gradients: every step's CLaRa straight-through path reaches that step's
 queries, and intermediate steps' selections flow into later passes through
-the appended vectors, so all steps (and the pre-FFN prefix) train end to end.
+the appended vectors AND through the carried-forward token region, so all
+steps (and the pre-FFN prefix) train end to end.
 
 Variant 1 (search-step expansion semantics): the desired expansion is a
 REPLACING one -- at the end of every search step the freshly retrieved
 vectors RESET the retrieved segment of the working sequence (the vectors
 picked by step ``s`` replace whatever earlier steps had put there), while
-the token region stays fixed in its transformed state (the pre-FFN output)
-at the start of each step. Appended/inserted retrieved vectors are never
-given token RoPE rotations or positions. D implements the ACCUMULATING
+the token region stays in its (carried-forward) transformed state -- each
+step's encoded token region persists into the next step; the retrieved
+segment is reset (variant 1 semantics) / accumulated (D). Appended/inserted
+retrieved vectors are always raw and are never given token RoPE rotations
+or positions. D implements the ACCUMULATING
 expansion (the sequence grows by ``n_search_vectors * top_k`` per step);
 ``models.retrieval_forecast_e`` ("E") implements the REPLACING expansion
 (the sequence length is constant at ``max_len + n_search_vectors * top_k``
@@ -273,8 +283,17 @@ class SearchStep(nn.Module):
         )
         self.norm = nn.RMSNorm(embed_dim, device=device, dtype=dtype)
 
-    def forward(self, seq: Tensor, seq_mask: Tensor, token_len: int) -> Tensor:
-        """(B, S, D), (B, S) bool, token-region length -> (B, n_vectors, D).
+    def forward(
+        self, seq: Tensor, seq_mask: Tensor, token_len: int
+    ) -> tuple[Tensor, Tensor]:
+        """(B, S, D), (B, S) bool, token-region length -> ((B, S, D), (B, Nv, D)).
+
+        Returns ``(encoded_seq, q)``: ``encoded_seq`` is the output of the
+        ``n_layers`` blocks over the FULL input sequence (same shape as the
+        input) -- the model takes its first ``token_len`` slots as the next
+        step's token region, so the token region's updated state carries
+        forward across steps. ``q`` is the latent cross-read of
+        ``encoded_seq``, L2-normalised.
 
         The first ``token_len`` slots are the padded token region; slots
         after it are retrieved vectors appended by earlier steps. A row
@@ -287,12 +306,13 @@ class SearchStep(nn.Module):
             seq_mask[:, 0] = True
         for block in self.blocks:
             seq = block(seq, seq_mask, token_len)
+        encoded_seq = seq
         latents = self.latents.unsqueeze(0).expand(seq.size(0), -1, -1)
         attn_out, _ = self.cross_attn(
             latents, seq, seq, key_padding_mask=~seq_mask, need_weights=False
         )
         q = self.norm(latents + attn_out)
-        return torch.nn.functional.normalize(q, dim=-1)
+        return encoded_seq, torch.nn.functional.normalize(q, dim=-1)
 
 
 class MultiStepQueryEmbedder(AbstractQueryEmbedder):
@@ -368,8 +388,13 @@ class MultiStepQueryEmbedder(AbstractQueryEmbedder):
 
     def step(
         self, seq: Tensor, seq_mask: Tensor, token_len: int, step_idx: int
-    ) -> Tensor:
-        """Run search pass ``step_idx``: (B, S, D) -> (B, n_search_vectors, D)."""
+    ) -> tuple[Tensor, Tensor]:
+        """Run search pass ``step_idx``: (B, S, D) -> ((B, S, D), (B, Nv, D)).
+
+        Returns ``(encoded_seq, q)``; ``encoded_seq`` lets the model carry
+        the token region's updated state (``encoded_seq[:, :token_len]``)
+        into the next step, so token updates compound across steps.
+        """
         return self.steps[step_idx](seq, seq_mask, token_len)
 
 
@@ -467,30 +492,41 @@ class RetrievalForecastD(nn.Module, Model[RetrievalModelConfigD, TokenBatch, Out
         # pre-FFN prefix belongs to the query embedder's search process).
         token_emb = self.embedder.token_embed(batch.x)
 
-        # Multi-step search process. The sequence starts as the pre-FFN'd
-        # token embeddings padded to max_len; after each step but the last,
-        # the step's selected vectors (n_search_vectors * top_k hard picks,
-        # CLaRa ST forward) are appended. Appended slots are always valid.
-        seq, seq_mask = pad_to_length(
+        # Multi-step search process. The token region starts as the
+        # pre-FFN'd token embeddings padded to max_len; its ENCODED state
+        # carries forward across steps (step s's input token region is
+        # step s-1's encoded token slots, so token updates compound), while
+        # each step's selected vectors (n_search_vectors * top_k hard
+        # picks, CLaRa ST forward) are appended in RAW form. Appended
+        # slots are always valid.
+        token_seq, token_mask = pad_to_length(
             self.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
         )
-        token_len = seq.size(1)  # token region length (padded)
+        token_len = token_seq.size(1)  # token region length (padded)
+        seq, seq_mask = token_seq, token_mask
+        appends: list[Tensor] = []
         retrieved: Tensor | None = None
         for s in range(cfg.n_search_steps):
-            q = self.embedder.step(seq, seq_mask, token_len, s)  # (B, Nv, D)
+            enc_seq, q = self.embedder.step(
+                seq, seq_mask, token_len, s
+            )  # (B, S, D), (B, Nv, D)
             retrieved = self.retriever(
                 q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
                 ids=batch.id,
             )  # (B, Nv, K, D)
+            # Carry forward: the token region's encoded state becomes the
+            # next step's token region (differentiable, no detach).
+            token_seq = enc_seq[:, :token_len]
             if s < cfg.n_search_steps - 1:
                 app = retrieved.reshape(B, -1, cfg.embed_dim)
-                seq = torch.cat([seq, app], dim=1)
+                appends.append(app)
+                seq = torch.cat([token_seq, *appends], dim=1)
                 seq_mask = torch.cat(
                     [
-                        seq_mask,
+                        token_mask,
                         torch.ones(
-                            B, app.size(1), dtype=torch.bool,
-                            device=seq.device,
+                            B, sum(a.size(1) for a in appends),
+                            dtype=torch.bool, device=seq.device,
                         ),
                     ],
                     dim=1,
@@ -575,7 +611,7 @@ if __name__ == "__main__":
     seq, seq_mask = pad_to_length(
         model.embedder.embed_tokens(x), mask, cfg.max_len
     )
-    q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
+    _, q = model.embedder.step(seq, seq_mask, cfg.max_len, 0)
     idx = model.retriever.search(q, cfg.n_candidates, batch.date).reshape(B, -1)
     cutoffs = batch.date - 365.25
     assert (db_dates[idx] <= cutoffs[:, None]).all()
