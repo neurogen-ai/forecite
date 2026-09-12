@@ -6,7 +6,6 @@ import json
 import uuid
 import math
 import os
-import torch
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from logging import getLogger
@@ -137,23 +136,16 @@ def _run_embed(
                 for col in step.cols
             ]
         )
-        .with_columns(
-            to_embed=pl.concat_str(
-                [pl.col(col) for col in step.cols],
-                separator="",
-            )
-        )
-        .with_columns(
-            pl.col("to_embed")
+        .with_columns([
+            pl.col(col)
             .map_batches(
                 embed_batch,
                 return_dtype=pl.Array(
                     pl.Float32, width=embedder.output_dim
                 ),
             )
-            .alias(f"{'_'.join(step.cols)}_embedding")
-        )
-        .drop("to_embed")
+            .alias(f"{col}_embedding") for col in step.cols
+        ])
     )
 
 
@@ -180,16 +172,19 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     os.makedirs(destination_path, exist_ok=True)
     logger.info(f"Preprocessing {source_path} -> {destination_path}")
     files = list(source_path.glob("*.par*"))
-    files_finished = list(destination_path.glob("*.par*"))
     lf_whole: pl.LazyFrame = pl.scan_parquet(
         files, extra_columns="ignore"
     )
-    lf_finished: pl.LazyFrame = pl.scan_parquet(
-        files_finished
-    )
-    n_finished: int = _measure_lf(lf_finished, True)
-    lf_whole: pl.LazyFrame = lf_whole.join(lf_finished, on='id', how='anti')
-    logger.info(f'Skipping {n_finished:,} finished')
+    files_finished = list(destination_path.glob("*.par*"))
+    if len(files_finished) > 0:
+        lf_finished: pl.LazyFrame = pl.scan_parquet(
+                files_finished, extra_columns="ignore"
+        )
+        n_finished: int = _measure_lf(lf_finished, True)
+        logger.info(f'Skipping {n_finished:,} finished rows')
+        lf_whole = lf_whole.join(lf_finished, on='id', how='anti')
+    else:
+        n_finished = 0
 
     if job.filt_license:
         lf_whole = lf_whole.filter(pl.col("is_license_safe"))
@@ -233,7 +228,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
 
     lf_whole = lf_whole.with_row_index("idx").with_columns(
-                (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part")
+        (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part")
     )
 
     progress_bar = Progress(
@@ -293,8 +288,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             break
 
         output_fname = destination_path / f"{uuid.uuid4()}.parquet"
-
-        logger.debug(f'Writing {output_fname}')
+        logger.info(f'Writing {output_fname}')
         lf.sink_parquet(
             output_fname,
             statistics=True,
