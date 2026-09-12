@@ -16,7 +16,7 @@ from pathlib import Path
 import polars as pl
 import torch
 from datetime import date
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
 from torch import Tensor
 from torch.utils.data import Dataset  # type: ignore[reportUnknownVariableType]
 
@@ -55,8 +55,26 @@ class VectorStoreDatasetConfig(BaseModel):
     t_start: date | None = None
     t_end: date | None = None
     delta_years: float = 0.0
+    # v2.6.0 "C" variant, additive only (defaults keep the A/B store byte
+    # identical): when ``text_cols`` is set, the store ALSO loads the
+    # concatenated token texts of every db row so the retrieval-forecast C
+    # model can gather the actual text values of its selected rows (not just
+    # their embeddings). ``text_cols`` and ``text_max_len`` must be set
+    # together (validated below).
+    text_cols: list[str] | None = None
+    text_max_len: PositiveInt | None = None
+    pad_token_id: int = 0
     name: str
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    @model_validator(mode="after")
+    def _check_text_cols(self) -> "VectorStoreDatasetConfig":
+        if (self.text_cols is None) != (self.text_max_len is None):
+            raise ValueError(
+                "text_cols and text_max_len must be set together: "
+                f"text_cols={self.text_cols!r}, text_max_len={self.text_max_len!r}"
+            )
+        return self
 
 
 @component
@@ -75,6 +93,16 @@ class VectorStoreDataset(Dataset):
     ``delta_years`` years later (rows with date greater than
     ``example_date - delta_years * 365.25`` days are excluded; the boundary
     itself is inclusive).
+
+    With ``config.text_cols`` set (v2.6.0 "C" variant), the concatenated
+    token texts of every db row are also loaded as an ``(M, text_max_len)``
+    int32 tensor ``texts`` (head-truncated and padded with
+    ``config.pad_token_id``, matching TextTokenDataset's concat semantics).
+    The text columns join ``needed`` BEFORE the lazy scan, so filter /
+    drop_nulls / t-bounds / max_rows sampling apply uniformly and row
+    alignment with ``db`` holds by construction: rows with a null in any
+    text column are dropped from the corpus entirely, which keeps text
+    retrieval total (every db row has a text).
     """
 
     config = VectorStoreDatasetConfig
@@ -97,6 +125,11 @@ class VectorStoreDataset(Dataset):
         if config.filter is not None:
             # The predicate may reference columns beyond the embedding column.
             needed += [c for c in config.filter.meta.root_names() if c not in needed]
+        # Text columns join the scan BEFORE filtering/sampling (v2.6.0): the
+        # uniform predicate application keeps ``texts`` row-aligned with
+        # ``db``, and dropping null-text rows keeps text retrieval total.
+        if config.text_cols is not None:
+            needed += [c for c in config.text_cols if c not in needed]
         if config.time_col is not None and config.time_col not in needed:
             needed.append(config.time_col)
         if config.filter is not None:
@@ -147,6 +180,17 @@ class VectorStoreDataset(Dataset):
             f" rows{max_rows_note}{window_note}"
         )
 
+        self.texts: Tensor | None = None
+        if config.text_cols is not None:
+            assert config.text_max_len is not None  # validator pairing
+            self.texts = self._load_texts(
+                df, config.text_cols, config.text_max_len, config.pad_token_id
+            )
+            logger.info(
+                f"{config.name}: retrieved text {tuple(self.texts.shape)} "
+                f"tokens, pad_token_id={config.pad_token_id}"
+            )
+
         self.dates: Tensor | None = None
         if config.time_col is not None:
             date_col = df[config.time_col]
@@ -196,6 +240,51 @@ class VectorStoreDataset(Dataset):
         k = min(top_k, scores.size(-1))
         _, idx = torch.topk(scores, k=k, dim=-1)
         return idx
+
+    @staticmethod
+    def _load_texts(
+        df: pl.DataFrame,
+        text_cols: list[str],
+        text_max_len: int,
+        pad_token_id: int,
+    ) -> Tensor:
+        """Concatenate token list-columns into an ``(M, text_max_len)`` int32
+        tensor (head-truncated, padded with ``pad_token_id``).
+
+        Concat semantics match ``TextTokenDataset`` (``pl.concat_list`` in
+        the configured column order). No Python-list materialisation of the
+        whole frame: the flat token stream is exploded once and scattered
+        into the pre-allocated buffer via a group-wise position (the file's
+        own comment warns that per-element boxed floats/lists cost ~24 B
+        each, so a large corpus would otherwise peak in object memory).
+        """
+        n_rows = len(df)
+        flat = (
+            df.lazy()
+            .with_row_index("__row")
+            .select(
+                pl.concat_list(text_cols).list.head(text_max_len).alias("__tok"),
+                pl.col("__row"),
+            )
+            .explode("__tok")
+            .with_columns(
+                __pos=pl.int_range(pl.len()).over("__row")
+            )
+            .collect(engine="streaming")
+        )
+        rows = flat["__row"].to_numpy().astype("int64", copy=False)
+        positions = flat["__pos"].to_numpy().astype("int64", copy=False)
+        tokens = flat["__tok"].fill_null(pad_token_id).to_numpy().astype(
+            "int32", copy=False
+        )
+        texts = torch.full(
+            (n_rows, text_max_len), pad_token_id, dtype=torch.int32
+        )
+        keep = (rows < n_rows) & (positions < text_max_len)
+        texts[torch.from_numpy(rows[keep]), torch.from_numpy(positions[keep])] = (
+            torch.from_numpy(tokens[keep])
+        )
+        return texts
 
 
 @component
