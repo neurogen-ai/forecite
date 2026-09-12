@@ -290,6 +290,7 @@ class BinaryClassificationTracker(MetricTracker):
             accuracy_scores = np.array(accuracy_scores)
             f1_scores = np.array(f1_scores)
             high_accuracy_i = np.argmax(accuracy_scores)
+            high_f1_i = np.argmax(f1_scores)
 
             # metrics at the best-accuracy threshold
             preds = torch.zeros_like(probs)
@@ -310,6 +311,26 @@ class BinaryClassificationTracker(MetricTracker):
             )  # pyright: ignore[reportArgumentType]
             self.log_metric(f"{prefix}_precision:best_acc", precision, n_examples)  # pyright: ignore[reportArgumentType]
             self.log_metric(f"{prefix}_recall:best_acc", recall, n_examples)  # pyright: ignore[reportArgumentType]
+
+            # metrics at the best-F1 threshold
+            preds = torch.zeros_like(probs)
+            preds[probs > thetas[high_f1_i]] = 1
+            preds = preds.numpy()
+
+            recall = recall_score(y_true, preds)
+            precision = precision_score(y_true, preds)
+
+            self.log_metric(f"{prefix}_best_f1", f1_scores[high_f1_i], n_examples)  # pyright: ignore[reportArgumentType]
+            self.log_metric(
+                f"{prefix}_best_f1_theta", thetas[high_f1_i], n_examples
+            )  # pyright: ignore[reportArgumentType]
+            self.log_metric(
+                f"{prefix}_balanced_accuracy:best_f1",
+                accuracy_scores[high_f1_i],
+                n_examples,
+            )  # pyright: ignore[reportArgumentType]
+            self.log_metric(f"{prefix}_precision:best_f1", precision, n_examples)  # pyright: ignore[reportArgumentType]
+            self.log_metric(f"{prefix}_recall:best_f1", recall, n_examples)  # pyright: ignore[reportArgumentType]
 
         except Exception as e:
             logger.error(f"theta: {theta} | error: {e}")
