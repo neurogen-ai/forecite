@@ -12,6 +12,7 @@ from .retrieval_forecast import RetrievalForecast
 from .retrieval_forecast_b import RetrievalForecastB
 from .retrieval_forecast_c import RetrievalForecastC
 from .retrieval_forecast_d import RetrievalForecastD
+from .retrieval_forecast_e import RetrievalForecastE
 from .transformerClass import TransformerClass
 from .transformerLM import TransformerLM
 
@@ -29,6 +30,7 @@ __all__ = [
     "RetrievalForecastB",
     "RetrievalForecastC",
     "RetrievalForecastD",
+    "RetrievalForecastE",
     "TransformerClass",
     "TransformerLM",
 ]
