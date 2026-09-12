@@ -13,7 +13,8 @@ import torch
 from torch import Tensor
 
 from data.datasets.types import TokenBatch
-from models import TransformerClass, TransformerLM
+from models import RetrievalForecastC, TransformerClass, TransformerLM
+from models.retrieval_forecast_c import RetrievalModelConfigC
 from models.transformerClass import ModelConfig
 from models.transformerLM import ModelConfig as LMModelConfig
 
@@ -55,6 +56,45 @@ def test_transformer_class_conforms() -> None:
         dropout=0.01,
     )
     model = TransformerClass(config, torch.device("cpu"), torch.float32)
+    model.eval()
+    with torch.no_grad():
+        out = model.forward(synthetic_token_batch())
+    check_logits(model, out, config.n_out)
+
+
+def test_retrieval_forecast_c_conforms() -> None:
+    """The v2.6.0 C model on the canonical batch contract: a synthetic
+    TokenBatch in, logits (B, n_out) out."""
+    config = RetrievalModelConfigC(
+        n_heads=2,
+        n_layers=2,
+        vocab_size=VOCAB,
+        embed_dim=16,
+        hidden_dim=32,
+        n_out=1,
+        dropout=0.01,
+        n_queries=2,
+        top_k=2,
+        n_candidates=4,
+        max_len=T,
+        text_max_len=4,
+        n_encoder_layers=1,
+        contract_len=2,
+    )
+    from models.retrieval_forecast_b import AbstractQueryEmbedder
+
+    embedder = AbstractQueryEmbedder(
+        config.vocab_size, config.embed_dim, config.n_queries, config.n_heads,
+        config.dropout, torch.device("cpu"), torch.float32,
+    )
+    db = torch.randn(16, config.embed_dim)
+    store_texts = torch.randint(
+        1, VOCAB, (16, config.text_max_len), dtype=torch.int32
+    )
+    model = RetrievalForecastC(
+        config, embedder, db, store_texts, pad_token_id=0,
+        device=torch.device("cpu"), dtype=torch.float32,
+    )
     model.eval()
     with torch.no_grad():
         out = model.forward(synthetic_token_batch())
@@ -103,7 +143,7 @@ def test_transformer_lm_generate_smoke() -> None:
     assert len(tokens) == 3 * 4
 
 
-MIGRATED = {"transformerClass.py", "transformerLM.py"}
+MIGRATED = {"transformerClass.py", "transformerLM.py", "retrieval_forecast_c.py"}
 NON_MODEL_MODULES = {"__init__.py", "protocols.py"}
 
 
