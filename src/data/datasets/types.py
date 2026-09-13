@@ -1,7 +1,8 @@
 """Canonical batch and output types shared by datasets, models, strategies,
 losses, and trackers (plan 1.4.1)."""
 
-from typing import NamedTuple
+from datetime import date
+from typing import NamedTuple, Protocol, runtime_checkable
 
 from torch import Tensor
 
@@ -32,6 +33,26 @@ class TokenBatch(NamedTuple):
     mask: Tensor
     weight: Tensor | None
     date: Tensor | None = None
+
+
+@runtime_checkable
+class WindowedDataset(Protocol):
+    """Structural contract: a dataset eval can re-window over time.
+
+    Satisfied structurally by any dataset exposing ``with_window`` with the
+    same keyword-only ``t_start``/``t_end`` semantics (inclusive start,
+    exclusive end) returning a fresh dataset over the same source — e.g.
+    GraphDataset and TextTokenDataset. No nominal base class is required;
+    isinstance (runtime_checkable) checks method presence only, signature
+    enforcement is static.
+    """
+
+    def with_window(
+        self,
+        *,
+        t_start: date | None = None,
+        t_end: date | None = None,
+    ) -> "WindowedDataset": ...
 
 
 class CitationGraphDatasetOutput(NamedTuple):

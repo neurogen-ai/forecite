@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 
 from config.env import Env
 from config.loader import load_experiment_from_path
-from data.datasets.graph_dataset import GraphDataset
+from data.datasets.types import WindowedDataset
 from runtime.base import RunResult
 from runtime.run_lifecycle import set_run_name
 from config.loader import read_experiment_name
@@ -139,8 +139,11 @@ def run_eval_pipeline(
     export_root.mkdir(parents=True, exist_ok=True)
 
     base_dataset = exp.val_loader.dataset
-    if not isinstance(base_dataset, GraphDataset):
-        raise TypeError("Eval windows require a GraphDataset")
+    if not isinstance(base_dataset, WindowedDataset):
+        raise TypeError(
+            f"Eval windows require a re-windowable dataset: "
+            f"{type(base_dataset).__name__} does not provide with_window"
+        )
 
     last_metrics: dict[str, float] = {}
     current_t_start = job.start_date
