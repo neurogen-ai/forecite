@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from logging import getLogger
 from pathlib import Path
 from typing import NamedTuple
 
@@ -13,7 +14,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from config.env import Env
-from config.loader import load_experiment_from_path
+from config.loader import _EXPERIMENTS_DIR, load_experiment_from_path
 from data.datasets.types import WindowedDataset
 from runtime.base import RunResult
 from runtime.run_lifecycle import set_run_name
@@ -22,6 +23,9 @@ from training.checkpointing import CheckpointRef
 from training.checkpointing.mlflow_store import MlflowCheckpointProcessor
 from training.engine import Engine, ProgressBars
 from training.pipeline._common import build_run_context
+
+
+logger = getLogger(__name__)
 
 
 class _DateTimeVals(NamedTuple):
@@ -70,6 +74,93 @@ def _validate(job: EvalJob) -> _DateTimeVals:
         f"Interval unit must be one of: {list(_T_DELTA_MAP.keys())}"
     )
     return _T_DELTA_MAP[job.interval_unit](job.interval)
+
+
+def _read_local_store_bounds(module_name: str) -> tuple[date | None, date | None]:
+    """HOTFIX (one-off data pull): AST-read the vector-store t bounds from
+    the LOCAL experiment module without executing it (same pattern as
+    ``read_experiment_name``). Returns ``(t_start, t_end)``; either may be
+    None when the module doesn't pin it.
+    """
+    import ast
+
+    module_path = _EXPERIMENTS_DIR / f"{module_name}.py"
+    if not module_path.exists():
+        return None, None
+    values: dict[str, date] = {}
+    for node in ast.parse(module_path.read_text()).body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if value is None or len(targets) != 1 or not isinstance(targets[0], ast.Name):
+            continue
+        name = targets[0].id
+        if name not in ("_STORE_T_START", "_STORE_T_END"):
+            continue
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "date"
+            and len(value.args) == 3
+        ):
+            year, month, day = (ast.literal_eval(a) for a in value.args)
+            values[name] = date(year, month, day)
+    _start, _end = values.get("_STORE_T_START"), values.get("_STORE_T_END")
+    return _start, _end
+
+
+def _apply_store_bounds(
+    model: torch.nn.Module,
+    t_start: date | None,
+    t_end: date | None,
+) -> None:
+    """HOTFIX: trim every db/dates_buf buffer pair on ``model`` to the given
+    corpus range.
+
+    The forward pass scores against the retriever's own ``db``/``dates_buf``
+    buffers (epoch days, same unit as ``VectorStoreDataset.dates``), so the
+    masked-matmul path honours the trimmed range with no store rebuild. The
+    FAISS closure (``_store_search``) searches the untrimmed index and is
+    dropped, so a hypothetical no-dates path falls back to the trimmed
+    matmul instead of stale rows.
+    """
+    epoch = date(1970, 1, 1)
+    start_ep = float((t_start - epoch).days) if t_start else float("-inf")
+    end_ep = float((t_end - epoch).days) if t_end else float("inf")
+    for module in model.modules():
+        db = getattr(module, "db", None)
+        dates = getattr(module, "dates_buf", None)
+        if not (
+            isinstance(db, torch.Tensor) and isinstance(dates, torch.Tensor)
+        ):
+            continue
+        if db.size(0) != dates.size(0):
+            raise ValueError(
+                f"{type(module).__name__}: db rows {db.size(0)} != dates rows "
+                f"{dates.size(0)}; cannot trim corpus"
+            )
+        keep = (dates >= start_ep) & (dates < end_ep)
+        n_after = int(keep.sum())
+        if n_after == 0:
+            raise ValueError(
+                f"Store bounds [{t_start}, {t_end}) empty the corpus "
+                f"({db.size(0)} rows loaded); widen the range"
+            )
+        module.db = db[keep]
+        module.dates_buf = dates[keep]
+        if getattr(module, "_store_search", None) is not None:
+            module._store_search = None
+        logger.info(
+            "store-bounds hotfix: trimmed %s db %d -> %d rows to [%s, %s)",
+            type(module).__name__,
+            db.size(0),
+            n_after,
+            t_start,
+            t_end,
+        )
 
 
 def run_eval_pipeline(
