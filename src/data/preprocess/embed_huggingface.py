@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from logging import getLogger
-from typing import Any, NamedTuple
+from typing import Any
 
 import torch
 from transformers import AutoModel, AutoTokenizer
@@ -12,6 +12,9 @@ from transformers import AutoModel, AutoTokenizer
 from utils import component
 
 from .embed import TextEmbedder, register_embedder
+from .embed_registry import EMBEDDERS, EmbedderConfig  # re-export
+
+__all__ = ["EMBEDDERS", "EmbedderConfig"]
 
 logger = getLogger(__name__)
 
@@ -19,27 +22,6 @@ _DTYPE_MAP: dict[str, torch.dtype] = {
     "bfloat16": torch.bfloat16,
     "float16": torch.float16,
     "float32": torch.float32,
-}
-
-class EmbedderConfig(NamedTuple):
-    model_name: str
-    output_dim: int
-    bos_token: str
-    eos_token: str
-
-EMBEDDERS: dict[str, EmbedderConfig] = {
-    "modernbert-base": EmbedderConfig(
-        model_name="answerdotai/ModernBERT-base",
-        output_dim=768,
-        bos_token='[CLS]',
-        eos_token='[SEP]',
-    ),
-    "modernbert-embed-base": EmbedderConfig(
-        model_name="nomic-ai/modernbert-embed-base",
-        output_dim=768,
-        bos_token='[CLS]',
-        eos_token='[SEP]',
-    ),
 }
 
 @register_embedder("modernbert-base")
