@@ -3,6 +3,8 @@ from __future__ import annotations
 from logging import getLogger
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
 import typer
 
 from apps.source_args import (
@@ -13,10 +15,10 @@ from apps.source_args import (
     source_volume_arg,
 )
 from config.env import load_env
-from data.pipeline.engineer import EngineerJob
-from data.sources import DataSource, LocalDataSource, SourceBackend
-from runtime import build_runtime
 from utils.logging import setup_logger
+
+if TYPE_CHECKING:
+    from data.sources import DataSource, SourceBackend
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -30,6 +32,8 @@ def _resolve_output_source(
     source_backend: SourceBackend,
 ) -> DataSource:
     """Resolve --output as explicit path or dataset name via source backend."""
+    from data.sources import LocalDataSource
+
     if not output_value:
         if input_path is not None:
             return LocalDataSource(
@@ -102,6 +106,10 @@ def main(
     ),
 ) -> None:
     assert input_path or input_dataset, "Provide path to or name of an input dataset"
+
+    from data.pipeline.engineer import EngineerJob
+    from data.sources import LocalDataSource
+    from runtime.factory import build_runtime
 
     env = load_env(
         overrides={

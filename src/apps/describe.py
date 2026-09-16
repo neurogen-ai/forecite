@@ -14,8 +14,6 @@ from apps.source_args import (
     source_volume_arg,
 )
 from config.env import load_env
-from data.pipeline.describe import DescribeJob
-from runtime import build_runtime
 from utils.logging import setup_logger
 
 
@@ -69,6 +67,9 @@ def main(
         None, "--artifact-loc", help="Override artifact storage location"
     ),
 ) -> None:
+    from data.pipeline.describe import DescribeJob
+    from runtime.factory import build_runtime
+
     env = load_env(
         overrides={
             k: v
