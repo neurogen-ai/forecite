@@ -70,6 +70,7 @@ import polars as pl
 import torch
 from torch.utils.data import DataLoader
 
+from utils import print_param_counts
 from config.env import Env
 from config.experiment import Experiment
 from config.runtime import RunContext
@@ -96,9 +97,9 @@ from training.schedulers import WarmupCosineSpec
 from training.strategies import ClassificationStrategy, StrategyConfig
 from training.tracking import BinaryClassificationTracker
 
-experiment_name: str = "RetrievalForecastE-cited-gr-1-theta-5"
+experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
 
-_SOURCE_NAME = "chemistry-lowercase-2-preprocessed"
+_SOURCE_NAME = "chemistty-lowercase-2-embedded-2"
 _X_COLS = ["title_tokens", "abstract_tokens"]
 _Y_COL = ["citation_normalized_percentile"]
 _MAX_LEN = 256
@@ -131,15 +132,15 @@ _FORECASTER_CROSS_UNTIL = None  # None -> up to n_layers
 
 _N_CANDIDATES = 2_000  # stage-1 pool size for the CLaRa ST top-k (paper: 20)
 _DB_MAX_ROWS = 2_000_000  # cap on corpus vectors loaded into the database
-_EMBEDDING_COL = "title_abstract_embedding"  # precomputed parquet embedding column
+_EMBEDDING_COL = "abstract_embedding"  # precomputed parquet embedding column
 _EMBEDDING_DIM = 768  # output dim of the registered preprocess embedders
 _DELTA_YEARS = 1.0  # retrieved rows must be >= this many years older
 
 # Corpus time bounds (independent of the example datasets' windows). The
 # store defaults to no bound; pinning t_end to the val window's end keeps
 # future papers out of the corpus even for ladder-relaxed examples.
-_STORE_T_START = date(1970, 1, 1)
-_STORE_T_END = date(2020, 1, 1)
+_STORE_T_START = date(1920, 1, 1)
+_STORE_T_END = date(2010, 1, 1)
 
 # Corpus scope vs example scope: two deliberately separate filter
 # expressions so the corpus can stay wider than the training rows (AD4:
@@ -186,7 +187,9 @@ def build(
         "y": _Y_COL,
         "meta_cols": ['field_name', 'cited_by_count'],
         "filter": examples_filter_expr,
-        "weights": torch.tensor([0.6104084383424236, 2.7643196820214353]),
+        "weights": torch.tensor([
+            0.6222258753904324, 2.5453934095494284
+        ]),
         "max_len": _MAX_LEN,
         "pad_token_id": _PAD_TOKEN_ID,
         "pad": True,
@@ -203,15 +206,15 @@ def build(
     train_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
         name="train-retrieval",
-        t_start=date(1990, 1, 1),
+        t_start=date(2000, 1, 1),
         t_end=date(2005, 1, 1),
         subsample=subsample,
     )
     val_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
         name="val-retrieval",
-        t_start=date(2015, 1, 1),
-        t_end=date(2020, 1, 1),
+        t_start=date(2010, 1, 1),
+        t_end=date(2011, 1, 1),
         subsample=subsample,
     )
     # Vector database: precomputed embeddings of all papers with >= 1
@@ -278,7 +281,9 @@ def build(
         store_dates=store.dates,
         delta_years=store.config.delta_years,
     )
-
+    print_param_counts(
+        model, embedder_attr="token_embed", label="RetrievalForecastE"
+    )
     loss_fn = BinaryCrossEntropyLoss(config=None)
     tracker = BinaryClassificationTracker(device=device, dtype=dtype)
 
@@ -350,5 +355,5 @@ def build(
         checkpoints=checkpoints,
         epochs=_EPOCHS,
         eval_interval=1,
-        checkpoint_interval=20,
+        checkpoint_interval=2,
     )

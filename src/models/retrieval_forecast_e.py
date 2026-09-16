@@ -470,7 +470,6 @@ class RetrievalForecastE(nn.Module, Model[RetrievalModelConfigE, TokenBatch, Out
         self.cross_attn = RoPEAttention(
             config.embed_dim, config.n_heads, config.dropout, rope, device, dtype
         )
-        self.cross_norm = nn.RMSNorm(config.embed_dim, device=device, dtype=dtype)
         # (cross_attn/cross_norm are constructed for structural parity with
         # B, whose forward likewise does not call them; the interleaved
         # blocks below are the cross-attention path.)
