@@ -136,7 +136,7 @@ class TextTokenDataset(Dataset[TokenBatch]):
             lf,
             name=self.name,
             limits={
-                "x": 256#512
+                "x": self.max_len
             },
             truncate=self.truncate,
             method=config.truncate_method,
