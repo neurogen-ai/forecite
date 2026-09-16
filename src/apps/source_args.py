@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 
-from config.env import Env
-from data.sources import SourceBackend, build_source_backend
+if TYPE_CHECKING:
+    from config.env import Env
+    from data.sources import SourceBackend
 
 
 def source_backend_arg(default: str | None = None):
@@ -78,6 +79,8 @@ def build_source_backend_from_cli(
     source_volume: str | None,
 ) -> SourceBackend:
     """Resolve CLI source flags into a configured :class:`SourceBackend`."""
+    from data.sources import build_source_backend
+
     backend = source_backend or env.source.get("default", "local")
     overrides = _parse_source_opts(source_opts)
 

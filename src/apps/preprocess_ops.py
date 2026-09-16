@@ -19,18 +19,16 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import typer
 
-from data.preprocess.steps import (
-    CleanStep,
-    DropNaStep,
-    EmbedStep,
-    LengthTrim,
-    PipelineStep,
-    TokeniseStep,
-)
+if TYPE_CHECKING:
+    from data.preprocess.steps import (
+        EmbedStep,
+        PipelineStep,
+        TokeniseStep,
+    )
 
 __all__ = ["_parse_ops"]
 
@@ -59,6 +57,14 @@ def _parse_ops(
 
     Raises :class:`typer.BadParameter` on any validation error.
     """
+    from data.preprocess.steps import (
+        CleanStep,
+        DropNaStep,
+        EmbedStep,
+        LengthTrim,
+        TokeniseStep,
+    )
+
     lowercase = lowercase or []
     trim_min_chars = trim_min_chars or []
     trim_max_sigma = trim_max_sigma or []
