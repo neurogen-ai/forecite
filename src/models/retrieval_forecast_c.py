@@ -116,7 +116,6 @@ class TextVectorRetriever(VectorRetriever):
         scale: float,
         dates: Tensor | None = None,
         n_candidates: int | None = None,
-        ids: Tensor | None = None,
     ) -> Tensor:
         """(B, N, D) -> (B, N, top_k) int64 corpus row indices."""
         B, N, _ = q.shape
@@ -126,7 +125,7 @@ class TextVectorRetriever(VectorRetriever):
                 f"n_candidates ({n_pool}) must be >= top_k ({self.top_k})"
             )
         # Stage-1 pool over the (masked) scores, identical to B's forward.
-        idx = self.search(q, n_pool, dates, ids)  # (B, N, pool), no grad
+        idx = self.search(q, n_pool, dates)  # (B, N, pool), no grad
         C = idx.size(-1)  # min(n_candidates, db rows)
         if idx.size(-1) < self.top_k:
             raise ValueError(
@@ -401,8 +400,7 @@ class RetrievalForecastC(nn.Module, Model[RetrievalModelConfigC, TokenBatch, Out
         # CLaRa hard picks: (B, N, K) corpus row indices.
         q = self.embedder(batch.x, batch.mask)  # (B, N, D)
         picks = self.retriever.pick(
-            q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
-            ids=batch.id,
+            q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
         )
 
         contracted, kv_mask = self._contracted_kv(picks)

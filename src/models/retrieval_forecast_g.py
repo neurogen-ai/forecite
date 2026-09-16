@@ -186,7 +186,7 @@ class RetrievalForecastG(nn.Module, Model[RetrievalModelConfigG, TokenBatch, Out
         # docstring). Raw db vectors, no ST loop, no gradient by
         # construction (the query is data).
         idx = self.retriever.search(
-            q, cfg.top_k, batch.date, ids=batch.id
+            q, cfg.top_k, batch.date
         )  # (B, 1, top_k), no grad
         retrieved = self.retriever.db[idx.reshape(B, -1)].to(
             self.token_embed.weight.dtype
@@ -259,7 +259,7 @@ if __name__ == "__main__":
     # Delta filter respected: every picked row is old enough.
     idx = model.retriever.search(
         model.own_embedding_lookup(batch.id).unsqueeze(1),
-        cfg.top_k, batch.date, ids=batch.id,
+        cfg.top_k, batch.date,
     ).reshape(B, -1)
     cutoffs = batch.date - 365.25
     assert (db_dates[idx] <= cutoffs[:, None]).all()
@@ -274,7 +274,7 @@ if __name__ == "__main__":
         q @ nn.functional.normalize(db.float(), dim=-1).T, k=K, dim=-1
     ).indices  # (B, K)
     got_idx = model_nodates.retriever.search(
-        q.unsqueeze(1), cfg.top_k, ids=batch.id
+        q.unsqueeze(1), cfg.top_k
     ).reshape(B, -1)
     # Row sets match (order can differ on exact ties; none exist here).
     assert torch.equal(

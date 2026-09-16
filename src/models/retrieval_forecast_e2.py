@@ -401,8 +401,7 @@ class RetrievalForecastE2(
                 seq, seq_mask, token_len, s
             )  # (B, S, D), (B, Nv, D)
             retrieved = self.retriever(
-                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
-                ids=batch.id,
+                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
             )  # (B, Nv, K, D)
             # Carry forward: the token region's ENCODED state becomes the
             # next step's token region (differentiable, no detach).
@@ -514,7 +513,7 @@ if __name__ == "__main__":
     # max_len + n_search_vectors * top_k from the first retrieval onward.
     enc_seq, q1 = model.embedder.step(token_seq, token_mask, cfg.max_len, 0)
     picks = model.retriever(
-        q1, cfg.scale, batch.date, n_candidates=cfg.n_candidates, ids=batch.id
+        q1, cfg.scale, batch.date, n_candidates=cfg.n_candidates
     )  # (B, Nv, K, D)
     seq2 = torch.cat(
         [enc_seq[:, : cfg.max_len], picks.reshape(B, -1, cfg.embed_dim)], dim=1
@@ -523,7 +522,7 @@ if __name__ == "__main__":
 
     # Delta filter respected: no selected row newer than the cutoff.
     idx = model.retriever.search(
-        q1, cfg.n_candidates, batch.date, ids=batch.id
+        q1, cfg.n_candidates, batch.date
     ).reshape(B, -1)
     cutoffs = batch.date - 365.25
     assert (db_dates[idx] <= cutoffs[:, None]).all()

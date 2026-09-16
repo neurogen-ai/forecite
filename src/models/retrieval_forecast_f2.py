@@ -118,7 +118,7 @@ class RetrievalModelConfigF2(RetrievalModelConfigF):
     # Retrieved rows must be at least this many years older than the example.
     delta_years: PositiveFloat = 1.0
     # Stage-1 pool selection strategy (see B: "nearest" / seeded "random" /
-    # "mixed"; seeding folds the batch's example ids).
+    # "mixed"; noise draws from the run's seeded global torch stream).
     candidate_strategy: Literal["nearest", "random", "mixed"] = "nearest"
     # Forecaster cross-attention schedule (B's semantics; see above).
     forecaster_cross_every: PositiveInt = 1
@@ -294,7 +294,7 @@ class RetrievalForecastF2(
             # nearest delta-eligible rows. Ladder guarantee: every example
             # has >= top_k eligible rows.
             idx = self.retriever.search(
-                own[:, None, :], cfg.n_neighbors, batch.date, ids=batch.id
+                own[:, None, :], cfg.n_neighbors, batch.date
             )  # (B, 1, N) row indices
             retrieved = self.retriever.db[idx].to(self.head.weight.dtype)[
                 :, 0
@@ -389,7 +389,7 @@ if __name__ == "__main__":
     with torch.no_grad():
         own = model.own_embedding_lookup(batch.id)
         idx = model.retriever.search(
-            own[:, None, :], cfg.n_neighbors, batch.date, ids=batch.id
+            own[:, None, :], cfg.n_neighbors, batch.date
         ).reshape(B, -1)
         assert idx.size(1) == cfg.n_neighbors, idx.shape
         cutoffs = batch.date - 365.25

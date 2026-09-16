@@ -584,7 +584,6 @@ class VectorRetriever(nn.Module):
         q: Tensor,
         n_candidates: int,
         dates: Tensor | None = None,
-        ids: Tensor | None = None,
     ) -> Tensor:
         """(B, N, D) -> (B, N, n_candidates) stage-1 pool row indices.
 
@@ -599,8 +598,7 @@ class VectorRetriever(nn.Module):
 
         Random and mixed draw their Gumbel noise from the run's seeded
         global torch stream (the loader seeds it from the module seed
-        before ``build()``), not from a per-batch fold. ``ids`` is legacy
-        threading with no remaining consumer. Strategy scope
+        before ``build()``), not from a per-batch fold. Strategy scope
         (AD1): random/mixed apply ONLY to the date-filtered exact path
         below. On the no-dates path they fall back to "nearest" with a
         once-only warning: the FAISS store path returns indices only (no
@@ -710,7 +708,6 @@ class VectorRetriever(nn.Module):
         scale: float,
         dates: Tensor | None = None,
         n_candidates: int | None = None,
-        ids: Tensor | None = None,
     ) -> Tensor:
         """(B, N, D) -> selected vectors (B, N, top_k, D).
 
@@ -727,7 +724,7 @@ class VectorRetriever(nn.Module):
                 f"n_candidates ({C}) must be >= top_k ({self.top_k})"
             )
         # Algorithm 1, input: stage-1 pool over the (masked) scores.
-        idx = self.search(q, C, dates, ids)  # (B, N, pool), no grad
+        idx = self.search(q, C, dates)  # (B, N, pool), no grad
         C = idx.size(-1)  # min(n_candidates, db rows)
         if idx.size(-1) < self.top_k:
             raise ValueError(
@@ -1000,8 +997,7 @@ class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Out
         # has length N * top_k.
         q = self.embedder(batch.x, batch.mask)  # (B, N, D)
         retrieved = self.retriever(
-            q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
-            ids=batch.id,
+            q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
         )
         B, N, K, D = retrieved.shape
         retrieved = retrieved.reshape(B, N * K, D)

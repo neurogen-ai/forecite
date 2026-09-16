@@ -525,8 +525,7 @@ class RetrievalForecastE(nn.Module, Model[RetrievalModelConfigE, TokenBatch, Out
                 seq, seq_mask, token_len, s
             )  # (B, S, D), (B, Nv, D)
             retrieved = self.retriever(
-                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates,
-                ids=batch.id,
+                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
             )  # (B, Nv, K, D)
             # Carry forward: the token region's encoded state becomes the
             # next step's token region (differentiable, no detach).
