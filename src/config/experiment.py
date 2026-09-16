@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from torch import nn
-from torch.utils.data import DataLoader
+if TYPE_CHECKING:
+    from torch import nn
+    from torch.utils.data import DataLoader
 
-from training.checkpointing import CheckpointProcessor
-from training.strategies import Strategy
-from training.tracking.base import MetricTracker
+    from training.checkpointing import CheckpointProcessor
+    from training.strategies import Strategy
+    from training.tracking.base import MetricTracker
 
 
 @dataclass(kw_only=True)
+# Lazy-import invariant (docs/design/lazy-import-boundary.md): nothing may
+# call typing.get_type_hints on this dataclass at runtime; heavy annotation
+# names live behind TYPE_CHECKING and resolve only for static type checkers.
 class Experiment[T_Batch]:
     """Fully material experiment configuration.
 
