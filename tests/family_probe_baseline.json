@@ -17,6 +17,7 @@
       "candidate_strategy": "nearest",
       "dropout": 0.1,
       "embed_dim": 768,
+      "gumbel_tau": 1.0,
       "hidden_dim": 2048,
       "max_len": 256,
       "n_candidates": 10000,
