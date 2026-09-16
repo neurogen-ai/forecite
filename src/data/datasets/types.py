@@ -63,3 +63,28 @@ class CitationGraphDatasetOutput(NamedTuple):
     weight: Tensor
     mask: Tensor
     graph_x_mask: Tensor
+
+
+class EmbeddingBatch(NamedTuple):
+    """Canonical batch for embedding-column classification models.
+
+    The batch for models that consume a PRECOMPUTED dense embedding column
+    straight from the dataset (e.g. the "F3" deep-FFN baseline): no token
+    sequence, no mask, no dates, no retrieval. Each dataset item yields the
+    example's own precomputed embedding vector and its binary target; the
+    DataLoader collates them into the batch shapes below.
+
+    Attributes:
+        id: ``(B,)`` row identifiers.
+        emb: ``(B, D)`` float precomputed embedding vectors (one column row
+            per example; NOT an embedding-table output -- no model-side
+            embedding logic exists on this batch type).
+        y: ``(B, 1)`` float targets in ``{0, 1}``.
+        weight: ``(B,)`` float loss weights, or None when the dataset has no
+            weights configured.
+    """
+
+    id: Tensor
+    emb: Tensor
+    y: Tensor
+    weight: Tensor | None = None

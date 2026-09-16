@@ -19,6 +19,9 @@ from datetime import date
 from pydantic import BaseModel, ConfigDict, PositiveInt, model_validator
 from torch import Tensor
 from torch.utils.data import Dataset  # type: ignore[reportUnknownVariableType]
+from torch.utils.data import default_collate  # type: ignore[reportUnknownVariableType]
+
+from data.datasets.types import EmbeddingBatch, TokenBatch
 
 from data.datasets.text_token_dataset import (
     TextTokenDataset,
@@ -64,6 +67,12 @@ class VectorStoreDatasetConfig(BaseModel):
     text_cols: list[str] | None = None
     text_max_len: PositiveInt | None = None
     pad_token_id: int = 0
+    # v2.12 "F"/"G" variants, additive only (defaults keep existing stores
+    # byte identical): when ``id_col`` is set, the store ALSO loads that
+    # column as an int64 tensor ``ids`` row-aligned with ``db``. The F and G
+    # models use it as an id -> own-embedding lookup table (each example's
+    # own precomputed abstract embedding, gathered by ``TokenBatch.id``).
+    id_col: str | None = None
     name: str
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -125,6 +134,10 @@ class VectorStoreDataset(Dataset):
         if config.filter is not None:
             # The predicate may reference columns beyond the embedding column.
             needed += [c for c in config.filter.meta.root_names() if c not in needed]
+        # Id column joins the scan BEFORE filtering/sampling so ``ids`` stays
+        # row-aligned with ``db`` (same argument as text_cols above).
+        if config.id_col is not None and config.id_col not in needed:
+            needed.append(config.id_col)
         # Text columns join the scan BEFORE filtering/sampling (v2.6.0): the
         # uniform predicate application keeps ``texts`` row-aligned with
         # ``db``, and dropping null-text rows keeps text retrieval total.
@@ -136,8 +149,10 @@ class VectorStoreDataset(Dataset):
             lf = lf.filter(config.filter)
         if config.time_col is not None:
             if config.t_start is not None:
+                #config.t_start = date(1920,1,1)
                 lf = lf.filter(pl.col(config.time_col) >= config.t_start)
             if config.t_end is not None:
+                #config.t_end = date(2015,1,1)
                 lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
         lf = lf.select(needed)
@@ -179,6 +194,16 @@ class VectorStoreDataset(Dataset):
             f"{config.name}: vector db {tuple(db.shape)}, {n_corpus} corpus"
             f" rows{max_rows_note}{window_note}"
         )
+
+        self.ids: Tensor | None = None
+        if config.id_col is not None:
+            self.ids = torch.from_numpy(
+                df[config.id_col].to_numpy().astype("int64", copy=False)
+            )
+            logger.info(
+                f"{config.name}: ids {tuple(self.ids.shape)} "
+                f"(id_col={config.id_col!r})"
+            )
 
         self.texts: Tensor | None = None
         if config.text_cols is not None:
@@ -297,3 +322,180 @@ class RetrievalDataset(TextTokenDataset):
     """
 
     config = TextTokenDatasetConfig
+
+
+class EmbeddingDatasetConfig(BaseModel):
+    """Config for the embedding-column example dataset.
+
+    Serves the training/eval rows themselves as raw precomputed embedding
+    vectors (one row per example): the same ``embedding_col``-loading
+    machinery as :class:`VectorStoreDataset`, but row-per-example and
+    carrying the binary threshold target (same ``theta`` semantics as
+    :class:`TextTokenDatasetConfig`), the row id and optional loss weights.
+    No token columns, no corpus store semantics, no recency filter -- the
+    rows ARE the examples.
+    """
+
+    loc: str
+    embedding_col: str
+    y: str  # scalar target column, thresholded at ``theta`` -> y in {0, 1}
+    id_col: str = "id"
+    filter: pl.Expr | None = None
+    # Optional loss weights, indexed by the binary target (same convention
+    # as TextTokenDatasetConfig.weights: weights[y.long()], length 2).
+    weights: Tensor | None = None
+    theta: float = 0.0
+    time_col: str | None = "publication_date"
+    t_start: date | None = None
+    t_end: date | None = None
+    max_rows: int | None = None
+    subsample: int | None = None
+    name: str
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+@component
+class EmbeddingDataset(Dataset[EmbeddingBatch]):
+    """Row-per-example dataset over a precomputed embedding column.
+
+    Loads ``config.embedding_col`` (list-of-floats) for every row passing
+    the filter / time window / max_rows / subsample selection, together with
+    the thresholded target and the row id, and yields per-item
+    :class:`~data.datasets.types.EmbeddingBatch` records
+    (collated by :func:`embedding_batch_collate`).
+
+    Rows with a null in ANY loaded column (embedding, target, id, time) are
+    dropped, exactly like the token datasets' ``drop_nulls`` -- every batch
+    row is total. Loading reuses :class:`VectorStoreDataset`'s
+    explode-to-numpy path so large embedding columns do not materialise as
+    boxed Python lists.
+    """
+
+    config = EmbeddingDatasetConfig
+
+    def __init__(
+        self,
+        *,
+        config: EmbeddingDatasetConfig,
+        source: DataSource,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        self.source = source
+        self.weights = config.weights
+        self.theta = config.theta
+        self.name = config.name
+        self.id_col = config.id_col
+
+        data_path = Path(source.resolve())
+        files = list(data_path.glob("*.par*"))
+        if not files:
+            raise FileNotFoundError(f"No parquet files under {data_path}")
+
+        needed = [config.embedding_col, config.y, config.id_col]
+        if config.filter is not None:
+            # The predicate may reference columns beyond the loaded ones.
+            needed += [
+                c for c in config.filter.meta.root_names() if c not in needed
+            ]
+        if config.time_col is not None and config.time_col not in needed:
+            needed.append(config.time_col)
+
+        lf = pl.scan_parquet(files).select(needed).drop_nulls(needed)
+        if config.filter is not None:
+            lf = lf.filter(config.filter)
+        if config.time_col is not None:
+            if config.t_start is not None:
+                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+            if config.t_end is not None:
+                lf = lf.filter(pl.col(config.time_col) < config.t_end)
+
+        if config.subsample is not None:
+            logger.info(f"{config.name}: taking {config.subsample} subsamples")
+            lf = (
+                lf.collect(engine="streaming")
+                .sample(n=config.subsample)
+                .lazy()
+            )
+
+        df = lf.collect(engine="streaming")
+        n_rows = len(df)
+        if n_rows == 0:
+            raise ValueError(
+                f"{config.name}: no rows after filter/window (embedding "
+                "column, y, id and time columns all null-dropped); an empty "
+                "example set cannot form a dataset"
+            )
+        if config.max_rows is not None and n_rows > config.max_rows:
+            df = df.sample(n=config.max_rows, shuffle=True, seed=0)
+            n_rows = len(df)
+
+        # Same explode-to-numpy trick as VectorStoreDataset: per-element
+        # boxed floats cost ~24 B each, so ``to_list()`` would blow up on
+        # large embedding columns.
+        flat = (
+            df[config.embedding_col]
+            .list.explode()
+            .to_numpy()
+            .astype("float32", copy=False)
+        )
+        self.emb: Tensor = torch.from_numpy(
+            flat.reshape(n_rows, flat.size // n_rows).copy()
+        )
+        self.ids: Tensor = torch.from_numpy(
+            df[config.id_col].to_numpy().astype("int64", copy=False)
+        )
+        raw_y = torch.tensor(
+            df[config.y].to_numpy().astype("float32", copy=False)
+        )
+        self.y: Tensor = (raw_y > config.theta).float().unsqueeze(1)
+        logger.info(
+            f"{config.name}: loaded {n_rows} embedding rows, dim "
+            f"{self.emb.size(-1)}, positives {float(self.y.mean()):.3f}"
+        )
+
+    def with_window(
+        self,
+        *,
+        t_start: date | None = None,
+        t_end: date | None = None,
+    ) -> "EmbeddingDataset":
+        """Return a new dataset over the same source with updated time bounds."""
+        new_config = self.config.model_copy(
+            update={"t_start": t_start, "t_end": t_end}
+        )
+        return EmbeddingDataset(config=new_config, source=self.source)
+
+    def __len__(self) -> int:
+        return self.emb.size(0)
+
+    def __getitem__(self, idx: int) -> EmbeddingBatch:
+        weight: Tensor | None = None
+        if self.weights is not None:
+            weight = torch.tensor(
+                self.weights[self.y[idx].long()].item(), dtype=torch.float32
+            )
+        return EmbeddingBatch(
+            id=self.ids[idx],
+            emb=self.emb[idx],
+            y=self.y[idx],
+            weight=weight,
+        )
+
+
+def embedding_batch_collate(batches: list[EmbeddingBatch]) -> EmbeddingBatch:
+    """Collate a list of per-item ``EmbeddingBatch`` into a single batch.
+
+    ``default_collate`` cannot stack a ``None`` weight field, so (as in
+    :func:`token_batch_collate`) ``weight`` stays ``None`` when the dataset
+    emits none, else stacks into ``(B,)``.
+    """
+    weight: Tensor | None = batches[0].weight
+    if weight is not None:
+        weight = default_collate([b.weight for b in batches])  # type: ignore[arg-type]
+    return EmbeddingBatch(
+        id=default_collate([b.id for b in batches]),  # type: ignore[arg-type]
+        emb=default_collate([b.emb for b in batches]),  # type: ignore[arg-type]
+        y=default_collate([b.y for b in batches]),  # type: ignore[arg-type]
+        weight=weight,
+    )
