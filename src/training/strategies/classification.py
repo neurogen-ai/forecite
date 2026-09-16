@@ -21,6 +21,19 @@ class _ForwardOutput(Protocol):
 T_Batch = TypeVar("T_Batch", bound=TokenBatch)
 
 
+def _batch_size(batch: TokenBatch) -> int:
+    """Batch size of either canonical batch type.
+
+    ``TokenBatch`` carries its size on ``x`` (the token sequence);
+    :class:`~data.datasets.types.EmbeddingBatch` has no token sequence and
+    carries it on ``emb``. Everything else the strategy touches (``id``,
+    ``y``, ``weight``) is shared by both NamedTuples, so this is the only
+    field-name divergence.
+    """
+    seq = batch.x if hasattr(batch, "x") else batch.emb  # type: ignore[attr-defined]
+    return int(seq.shape[0])
+
+
 class ClassificationStrategy(BaseStrategy[TokenBatch]):
     """Binary classification strategy over :class:`TokenBatch`.
 
@@ -65,14 +78,14 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
 
         if (
             self.batch_i + 1
-        ) % self.accumulation_steps == 0 or self.examples_per_epoch - batch.x.shape[
-            0
-        ] == self._batch_steps_i:
+        ) % self.accumulation_steps == 0 or self.examples_per_epoch - _batch_size(
+            batch
+        ) == self._batch_steps_i:
             self.optimizer.step()
             self.optimizer.zero_grad(set_to_none=True)
 
         loss_cpu_item = loss_cpu.item()
-        self.tracker.log_metric("train_loss", loss_cpu_item, batch.x.shape[0])
+        self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         self.tracker.process_values(
             (out.logits.detach().clone(), torch.sigmoid(out.logits.detach().clone())),
             ("train_logits", "train_probs"),
@@ -88,8 +101,8 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
         )
 
         self._batch_i += 1
-        self._batch_steps_i += batch.x.shape[0]
-        self._total_steps_i += batch.x.shape[0]
+        self._batch_steps_i += _batch_size(batch)
+        self._total_steps_i += _batch_size(batch)
 
         return loss_cpu_item
 
@@ -107,7 +120,7 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
             loss_cpu = loss.detach().clone()
 
         loss_cpu_item = loss_cpu.item()
-        self.tracker.log_metric("val_loss", loss_cpu_item, batch.x.shape[0])
+        self.tracker.log_metric("val_loss", loss_cpu_item, _batch_size(batch))
         self.tracker.process_values(
             (torch.sigmoid(out.logits.detach().clone()), out.logits.detach().clone()),
             ("val_probs", "val_logits"),

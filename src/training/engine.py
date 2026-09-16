@@ -22,9 +22,14 @@ from training.tracking.log_lrs import log_lrs
 
 
 class _HasBatchSize(Protocol):
-    """Minimal batch shape used by the engine to advance progress bars."""
+    """Minimal batch shape used by the engine to advance progress bars.
 
-    x: Tensor
+    Either canonical batch type satisfies it structurally: ``TokenBatch``
+    carries its size on ``x`` (the token sequence),
+    :class:`~data.datasets.types.EmbeddingBatch` on ``emb``.
+    """
+
+    y: Tensor
 
 
 T_Batch = TypeVar("T_Batch", bound=_HasBatchSize)
@@ -88,7 +93,15 @@ class Engine[T_Batch: _HasBatchSize]:
 
     @staticmethod
     def _batch_size(batch: T_Batch) -> int:
-        return int(batch.x.shape[0])
+        """Batch size of either canonical batch type.
+
+        ``TokenBatch`` carries its size on ``x`` (the token sequence);
+        :class:`~data.datasets.types.EmbeddingBatch` has no token sequence
+        and carries it on ``emb``. Byte-identical behaviour for
+        ``TokenBatch``.
+        """
+        seq = batch.x if hasattr(batch, "x") else batch.emb  # type: ignore[attr-defined]
+        return int(seq.shape[0])
 
     def train_epoch(self, epoch: int) -> None:
         """Run one training epoch and advance the train progress bar."""
