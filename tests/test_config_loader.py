@@ -27,14 +27,21 @@ def _make_stub_module_text(
     *,
     experiment_name: object = "stub",
     build_returns: object = None,
+    module_seed: object = None,
+    experiment_seed: object = None,
 ) -> str:
     """Return a stub experiment module; ``build`` returns a real Experiment
-    when ``build_returns`` is a string, otherwise the raw value."""
+    when ``build_returns`` is a string, otherwise the raw value.
+
+    ``module_seed`` writes a module-level ``seed`` declaration (None omits
+    the line, which the loader treats as ``None``). ``experiment_seed`` sets
+    the ``seed`` field on the constructed Experiment (None omits it)."""
     if isinstance(build_returns, str):
+        seed_line = "" if experiment_seed is None else f" seed={experiment_seed!r},"
         returns = (
             "Experiment(\n"
-            f"    experiment_name={build_returns!r}, model=None, strategy=None,\n"
-            "    tracker=None, train_loader=None, val_loader=None,\n"
+            f"    experiment_name={build_returns!r},{seed_line} model=None,\n"
+            "    strategy=None, tracker=None, train_loader=None, val_loader=None,\n"
             "    checkpoints=None, epochs=1, eval_interval=1,\n"
             "    checkpoint_interval=1,\n"
             ")"
@@ -43,8 +50,9 @@ def _make_stub_module_text(
     else:
         returns = repr(build_returns)
         header = ""
+    seed_decl = "" if module_seed is None else f"\nseed = {module_seed!r}\n"
     return (
-        f"{header}experiment_name = {experiment_name!r}\n\n\n"
+        f"{header}experiment_name = {experiment_name!r}\n{seed_decl}\n\n"
         f"def build(runtime, env):\n    return {returns}\n"
     )
 
@@ -142,5 +150,71 @@ class TestLoadExperiment:
         with pytest.raises(
             ValueError,
             match=r"^Experiment 'stub'\.build\(\) must return an Experiment instance$",
+        ):
+            load_experiment("stub", RUNTIME, env=ENV)
+
+
+class TestModuleSeed:
+    """The module seed contract: declaration, validation, and equality."""
+
+    def test_declared_seed_copies_through_when_build_wires_it(self, tmp_path: Path):
+        module = tmp_path / "stub.py"
+        module.write_text(
+            _make_stub_module_text(
+                build_returns="stub", module_seed=7, experiment_seed=7
+            )
+        )
+
+        experiment = load_experiment_from_path(module, RUNTIME, env=ENV)
+
+        assert experiment.seed == 7
+
+    def test_non_int_seed_message(self, tmp_path: Path):
+        module = tmp_path / "bad_seed.py"
+        module.write_text(
+            _make_stub_module_text(
+                build_returns="stub", module_seed="not an int", experiment_seed=None
+            )
+        )
+        with pytest.raises(
+            ValueError, match=r"^Experiment file must declare an int or None 'seed'$"
+        ):
+            load_experiment_from_path(module, RUNTIME, env=ENV)
+
+    def test_mismatch_between_declared_and_built_seed_message(self, tmp_path: Path):
+        module = tmp_path / "forgetful.py"
+        module.write_text(
+            _make_stub_module_text(
+                build_returns="stub", module_seed=7, experiment_seed=None
+            )
+        )
+        with pytest.raises(
+            ValueError,
+            match=(
+                r"^Experiment file declared seed 7 but build\(\) returned seed None;"
+                r" a module declaring a seed must copy it onto the Experiment$"
+            ),
+        ):
+            load_experiment_from_path(module, RUNTIME, env=ENV)
+
+    def test_no_declared_seed_stays_none(self, tmp_path: Path):
+        module = tmp_path / "stub.py"
+        module.write_text(_make_stub_module_text(build_returns="stub"))
+
+        experiment = load_experiment_from_path(module, RUNTIME, env=ENV)
+
+        assert experiment.seed is None
+
+    def test_name_path_mismatch_message(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        (tmp_path / "stub.py").write_text(
+            _make_stub_module_text(
+                build_returns="stub", module_seed=7, experiment_seed=None
+            )
+        )
+        monkeypatch.setattr(loader, "_EXPERIMENTS_DIR", tmp_path)
+        with pytest.raises(
+            ValueError, match=r"^Experiment 'stub' declared seed 7 but"
         ):
             load_experiment("stub", RUNTIME, env=ENV)

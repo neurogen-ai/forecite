@@ -20,6 +20,7 @@ class Experiment[T_Batch]:
     """
 
     experiment_name: str
+    seed: int | None = None
     model: nn.Module
     strategy: Strategy[T_Batch]
     tracker: MetricTracker

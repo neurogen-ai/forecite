@@ -109,10 +109,13 @@ def _validate_and_build(
     (e.g. seed application) belong here, not in the callers.
     """
     experiment_name = getattr(module, "experiment_name", None)
+    seed = getattr(module, "seed", None)
     build = getattr(module, "build", None)
 
     if not isinstance(experiment_name, str):
         raise ValueError(f"{subject} must declare a string 'experiment_name'")
+    if seed is not None and not isinstance(seed, int):
+        raise ValueError(f"{subject} must declare an int or None 'seed'")
     if not callable(build):
         raise ValueError(
             f"{subject} must define a callable 'build(runtime, env)'"
@@ -121,6 +124,12 @@ def _validate_and_build(
     experiment = build(runtime, env)
     if not isinstance(experiment, Experiment):
         raise ValueError(f"{subject}{build_desc} must return an Experiment instance")
+    if experiment.seed != seed:
+        raise ValueError(
+            f"{subject} declared seed {seed!r} but build() returned seed"
+            f" {experiment.seed!r}; a module declaring a seed must copy it onto"
+            " the Experiment"
+        )
     return experiment
 
 
