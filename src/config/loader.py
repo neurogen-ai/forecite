@@ -7,6 +7,9 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import torch
+
 from utils.get_root_dir import get_root_dir
 
 from .env import Env
@@ -120,6 +123,12 @@ def _validate_and_build(
         raise ValueError(
             f"{subject} must define a callable 'build(runtime, env)'"
         )
+
+    if seed is not None:
+        # torch stubs type manual_seed loosely in this torch build; the call is
+        # still the documented way to seed the global generator.
+        torch.manual_seed(seed)  # pyright: ignore[reportUnknownMemberType]
+        np.random.seed(seed)
 
     experiment = build(runtime, env)
     if not isinstance(experiment, Experiment):

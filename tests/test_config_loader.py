@@ -218,3 +218,39 @@ class TestModuleSeed:
             ValueError, match=r"^Experiment 'stub' declared seed 7 but"
         ):
             load_experiment("stub", RUNTIME, env=ENV)
+
+    def test_declared_seed_seeds_torch_and_numpy_before_build(self, tmp_path: Path):
+        """build() sees the torch and numpy globals already seeded."""
+        capture = tmp_path / "seen.json"
+        module = tmp_path / "stub.py"
+        module.write_text(
+            _make_stub_module_text(
+                build_returns="stub", module_seed=42, experiment_seed=42
+            )
+            + "def _capture():\n"
+            "    import json\n"
+            "    import numpy\n"
+            "    import torch\n"
+            "    seen_torch = torch.initial_seed()\n"
+            "    numpy_first = int.from_bytes(numpy.random.bytes(8), 'little')\n"
+            "    numpy_reset = numpy.random.RandomState(42).bytes(8)\n"
+            "    numpy_match = numpy_first == int.from_bytes(numpy_reset, 'little')\n"
+            f"    with open({str(capture)!r}, 'w') as fh:\n"
+            "        json.dump([seen_torch, numpy_match], fh)\n"
+        )
+        # Wrap build so the capture runs inside the loader's build() call.
+        module.write_text(
+            module.read_text()
+            + "\n_orig_build = build\n\n\n"
+            "def build(runtime, env):\n"
+            "    _capture()\n"
+            "    return _orig_build(runtime, env)\n"
+        )
+
+        load_experiment_from_path(module, RUNTIME, env=ENV)
+
+        import json
+
+        seen_torch, numpy_match = json.loads(capture.read_text())
+        assert seen_torch == 42
+        assert numpy_match is True
