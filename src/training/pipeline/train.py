@@ -21,6 +21,7 @@ from training.pipeline._common import (
 from training.tracking import collect_scalars, log_params_guarded, resolve_keys
 
 from dataclasses import dataclass, is_dataclass
+from typing import Any
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -76,21 +77,80 @@ def _is_config_instance(cfg: object) -> bool:
     return isinstance(cfg, BaseModel)
 
 
+def _loader_settings(loader: object) -> dict[str, object]:
+    """The explicit DataLoader mapping root (AD8). ``shuffle`` is not an
+    attribute on a real DataLoader; it reads back off the sampler."""
+    sampler = getattr(loader, "sampler", None)
+    return {
+        "num_workers": getattr(loader, "num_workers", None),
+        "drop_last": getattr(loader, "drop_last", None),
+        "shuffle": (
+            isinstance(sampler, torch.utils.data.RandomSampler)
+            if sampler is not None
+            else None
+        ),
+        "prefetch_factor": getattr(loader, "prefetch_factor", None),
+        "pin_memory": getattr(loader, "pin_memory", None),
+    }
+
+
+def _dataset_config(loader: object) -> object:
+    """The dataset config riding the loader's dataset, or None."""
+    dataset = getattr(loader, "dataset", None)
+    return getattr(dataset, "config", None) if dataset is not None else None
+
+
+def _experiment_module_constants(exp: Any) -> dict[str, object] | None:
+    """Harvest the experiment module's UPPERCASE constants (AD8).
+
+    The module object is not stored on the Experiment, so resolve it at
+    run start by matching ``experiment_name`` against loaded modules. The
+    harvest is experiment-module-only and admits non-callable values; the
+    walker absorbs scalars, dates, filter expressions, and tensors.
+    """
+    import sys
+    from types import ModuleType
+
+    for module in sys.modules.values():
+        if getattr(module, "experiment_name", None) != exp.experiment_name:
+            continue
+        return {
+            key: value
+            for key, value in vars(module).items()
+            if key.isupper()
+            and not callable(value)
+            and not isinstance(value, ModuleType)
+        }
+    return None
+
+
 def compose_train_params(
-    exp, runtime
+    exp: Any, runtime: Any
 ) -> list[tuple[str, object]]:
     """Assemble the walker roots for a train run's hyperparameter log.
 
-    Reads only: experiment_name, model, train_loader, val_loader,
+    Reads only: experiment_name, model, tracker, train_loader, val_loader,
+    checkpoints, epochs, eval_interval, checkpoint_interval, seed,
     strategy.config, and the runtime passed in. New param sources are new
     roots here; the walker and rename table absorb everything else.
     """
+    checkpoints = getattr(exp, "checkpoints", None)
+    tracker = getattr(exp, "tracker", None)
     roots: list[tuple[str, object]] = [
         (
             "experiment",
             {
                 "experiment_name": exp.experiment_name,
                 "model_class": type(exp.model).__name__,
+                "strategy_class": type(exp.strategy).__name__,
+                "tracker_class": (
+                    type(tracker).__name__ if tracker is not None else "None"
+                ),
+                "checkpoints_class": (
+                    type(checkpoints).__name__
+                    if checkpoints is not None
+                    else "None"
+                ),
             },
         ),
         (
@@ -107,9 +167,65 @@ def compose_train_params(
                 "batch_size": exp.val_loader.batch_size,
             },
         ),
+        (
+            "experiment_scalars",
+            {
+                "seed": getattr(exp, "seed", None),
+                # Cadence scalars log when the Experiment declares them.
+                **{
+                    name: value
+                    for name in (
+                        "epochs",
+                        "eval_interval",
+                        "checkpoint_interval",
+                    )
+                    if (value := getattr(exp, name, None)) is not None
+                },
+            },
+        ),
         ("runtime", runtime),
         ("strategy", exp.strategy.config),
     ]
+    for name, loader in (
+        ("train", exp.train_loader),
+        ("val", exp.val_loader),
+    ):
+        config = _dataset_config(loader)
+        if config is not None:
+            roots.append((f"{name}.dataset", config))
+        roots.append((f"{name}.loader", _loader_settings(loader)))
+    if tracker is not None:
+        roots.append(
+            (
+                "tracker",
+                {
+                    "class": type(tracker).__name__,
+                    "device": getattr(tracker, "device", None),
+                    "dtype": getattr(tracker, "dtype", None),
+                    "export": getattr(tracker, "export", None),
+                    "export_loc": getattr(tracker, "export_loc", None),
+                },
+            )
+        )
+    if checkpoints is not None:
+        # tracking_uri and artifact_loc are machine-level values the walker
+        # never logs (AD9); only the run-wiring scalars land here.
+        roots.append(
+            (
+                "checkpoints",
+                {
+                    "experiment_name": getattr(checkpoints, "experiment_name", None),
+                    "include_optimizer": getattr(
+                        checkpoints, "include_optimizer", None
+                    ),
+                    "include_scheduler": getattr(
+                        checkpoints, "include_scheduler", None
+                    ),
+                },
+            )
+        )
+    if (module_constants := _experiment_module_constants(exp)) is not None:
+        roots.append(("module", module_constants))
     model_config = getattr(exp.model, "config", None)
     if _is_config_instance(model_config):
         roots.append(("model", model_config))

@@ -98,18 +98,63 @@ class RunContextStub:
 
 
 class _Dataset:
+    def __init__(self, config: object) -> None:
+        self.config = config
+
     def __len__(self) -> int:
         return 42
 
 
+@dataclass
+class DatasetConfigStub:
+    name: str
+    t_start: str
+    t_end: str
+    max_len: int = 256
+
+
+def _make_loader(batch_size: int, shuffle: bool) -> SimpleNamespace:
+    config = DatasetConfigStub(
+        name="train-retrieval" if shuffle else "val-retrieval",
+        t_start="1950-01-01" if shuffle else "2015-01-01",
+        t_end="2015-01-01" if shuffle else "2018-01-01",
+    )
+    dataset = _Dataset(config)
+    sampler = (
+        torch.utils.data.RandomSampler(dataset)
+        if shuffle
+        else torch.utils.data.SequentialSampler(dataset)
+    )
+    return SimpleNamespace(
+        dataset=dataset,
+        batch_size=batch_size,
+        num_workers=2,
+        drop_last=shuffle,
+        prefetch_factor=4,
+        pin_memory=True,
+        sampler=sampler,
+    )
+
+
 def _make_exp(model, examples: int = 42):
-    loader = SimpleNamespace(dataset=_Dataset(), batch_size=8)
-    val_loader = SimpleNamespace(dataset=_Dataset(), batch_size=16)
     return SimpleNamespace(
         experiment_name="graph_embed_class",
+        seed=None,
+        epochs=12,  # matches scheduler_spec.epochs, as the real graph keeps
         model=model,
-        train_loader=loader,
-        val_loader=val_loader,
+        train_loader=_make_loader(8, shuffle=True),
+        val_loader=_make_loader(16, shuffle=False),
+        tracker=SimpleNamespace(
+            device=torch.device("cpu"),
+            dtype=torch.bfloat16,
+            export=False,
+            export_loc=None,
+        ),
+        checkpoints=SimpleNamespace(
+            experiment_name="graph_embed_class",
+            include_optimizer=True,
+            include_scheduler=True,
+        ),
         strategy=SimpleNamespace(config=StrategyConfigStub()),
         eval_interval=2,
         checkpoint_interval=5,
@@ -128,9 +173,14 @@ def test_legacy_four_keys_fold_into_new_scheme():
     # disambiguation, identical across runs. Live objects appear as their
     # class names; the milestones tuple records its repr.
     assert keys == {
-        # experiment root
+        # experiment root: one class-name leaf per instantiated component
         "experiment_name",
         "model_class",
+        "strategy_class",
+        "tracker_class",
+        "checkpoints_class",
+        # experiment scalars: seed plus the declared cadence scalars
+        "seed",
         "eval_interval",
         "checkpoint_interval",
         # train/val roots, folded per AD7
@@ -140,12 +190,41 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "examples-val",
         "batch_size-train",
         "batch_size-val",
+        # train/val dataset-config roots (AD8)
+        "name",
+        "name-train",
+        "name-val",
+        "t_start",
+        "t_start-train",
+        "t_start-val",
+        "t_end",
+        "t_end-train",
+        "t_end-val",
+        "max_len",
+        # train/val DataLoader mapping roots (AD8)
+        "num_workers",
+        "prefetch_factor",
+        "pin_memory",
+        "shuffle",
+        "shuffle-train",
+        "shuffle-val",
+        "drop_last",
+        "drop_last-train",
+        "drop_last-val",
         # runtime root
         "device",
         "dtype",
         "compile_mode",
         "fullgraph",
         "subsample",
+        # tracker component root: class name plus scalars
+        "class",
+        "export",
+        "export_loc",
+        # checkpoint processor component root: run-wiring scalars only;
+        # tracking_uri and artifact_loc are never logged (AD9)
+        "include_optimizer",
+        "include_scheduler",
         # strategy root: live objects as class names, spec dataclasses flat
         "model",
         "loss_fn",
@@ -165,6 +244,8 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "embed_dim-embedder",
         "embed_dim-forecaster",
     }
+    assert "tracking_uri" not in keys
+    assert "artifact_loc" not in keys
     # The legacy model.class / train.examples / val.examples dotted keys are
     # gone; AD7 folds them in as bare model_class and suffixed examples.
     assert "model.class" not in keys
@@ -281,3 +362,22 @@ def test_log_params_guarded_exported_contract():
     assert logged == {"lr": "0.0003"}
     # and the module-level lazy import still resolves the real one later
     assert params_mod is not None
+
+
+def test_module_uppercase_constants_harvested_as_one_root(monkeypatch):
+    # The experiment module's UPPERCASE constants land as one harvested
+    # mapping root (AD8); callables and modules are excluded.
+    import sys
+    import types
+    from datetime import date
+
+    module = types.ModuleType("fake_experiment_module")
+    module.experiment_name = "graph_embed_class"
+    module._THETA = 0.75
+    module._STORE_T_START = date(1950, 1, 1)
+    module._build_helper = lambda: None  # callables never harvest
+    monkeypatch.setitem(sys.modules, "fake_experiment_module", module)
+    keys = _keys(_make_exp(ModelWithConfig()))
+    assert keys["_THETA"] == "0.75"
+    assert keys["_STORE_T_START"] == "1950-01-01"
+    assert "_build_helper" not in keys
