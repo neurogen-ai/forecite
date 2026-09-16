@@ -16,6 +16,13 @@ A valid experiment module must define two module-level names (enforced by
 - `build(runtime, env) -> Experiment` - constructs and returns
   the object graph
 
+It may optionally declare a third:
+
+- `seed: int | None` - run seed; absent or `None` leaves the run unseeded.
+  When declared, the loader seeds the torch and numpy globals before calling
+  `build()`, and `build()` must copy the declared value onto the built
+  `Experiment`'s `seed` field so the loader can verify the wiring.
+
 The file name (without `.py`) is what you pass to `--experiment` or set as
 `experiment` in `config/config.toml`. Resolution order: CLI flag > config.toml >
 error listing available experiments.
@@ -27,6 +34,7 @@ Defined in `config/experiment.py`:
 | Field | Purpose |
 | --- | --- |
 | `experiment_name` | MLflow experiment name |
+| `seed` | run seed applied to the torch and numpy globals before `build()`; `None` = unseeded |
 | `model` | `nn.Module`; must expose `.compile(mode=...)` for the `train --compile` flag |
 | `strategy` | owns the training step: loss, optimizer, scheduler, grad accumulation |
 | `tracker` | computes/logs epoch metrics |
