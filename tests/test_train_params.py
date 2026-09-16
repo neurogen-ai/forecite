@@ -377,7 +377,9 @@ def test_module_uppercase_constants_harvested_as_one_root(monkeypatch):
     module._STORE_T_START = date(1950, 1, 1)
     module._build_helper = lambda: None  # callables never harvest
     monkeypatch.setitem(sys.modules, "fake_experiment_module", module)
-    keys = _keys(_make_exp(ModelWithConfig()))
-    assert keys["_THETA"] == "0.75"
-    assert keys["_STORE_T_START"] == "1950-01-01"
-    assert "_build_helper" not in keys
+    resolved = resolve_keys(
+        collect_scalars(*compose_train_params(_make_exp(ModelWithConfig()), RunContextStub()))
+    )
+    assert resolved["_THETA"] == "0.75"
+    assert resolved["_STORE_T_START"] == "1950-01-01"
+    assert "_build_helper" not in resolved
