@@ -1,26 +1,28 @@
 """Modal runtime: volumes, image, GPU embedder, and remote job dispatch."""
 
+from __future__ import annotations
+
 from dataclasses import replace
 from logging import getLogger
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import modal
 
 from config.env import Env, load_env, modal_runtime_config
 from config.loader import read_experiment_name
-from data.pipeline.describe import DescribeJob, run_describe_pipeline
-from data.pipeline.engineer import EngineerJob, run_engineer_pipeline
-from data.preprocess.embed_modal import ModalEmbedder
-from data.preprocess.embed_huggingface import EMBEDDERS, EmbedderConfig
-from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
+from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from data.sources.base import DataSource
 from runtime.base import RunResult, Runtime, TextEmbedder
 from runtime.modal_env import container_env, remote_tracking_uri
-from runtime.run_lifecycle import create_run
-from training.pipeline.eval import EvalJob, run_eval_pipeline
-from training.pipeline.train import TrainJob, run_train_pipeline
 from utils.logging import setup_logger
+
+if TYPE_CHECKING:
+    from data.pipeline.describe import DescribeJob
+    from data.pipeline.engineer import EngineerJob
+    from data.preprocess.pipeline import PreprocessJob
+    from training.pipeline.eval import EvalJob
+    from training.pipeline.train import TrainJob
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -203,11 +205,15 @@ class ModalTrainingGPU:
 
     @modal.method()
     def train(self, job: TrainJob) -> RunResult:
+        from training.pipeline.train import run_train_pipeline
+
         logger.info("ModalTrainingGPU.train: starting train job")
         return run_train_pipeline(job)
 
     @modal.method()
     def eval(self, job: EvalJob) -> RunResult:
+        from training.pipeline.eval import run_eval_pipeline
+
         logger.info("ModalTrainingGPU.eval: starting eval job")
         return run_eval_pipeline(job)
 
@@ -226,6 +232,8 @@ class _InContainerRuntime:
         return _build_modal_embedder(key, **kwargs)
 
     def run_preprocess(self, job: PreprocessJob) -> DataSource:
+        from data.preprocess.pipeline import run_preprocess_pipeline
+
         logger.info("_InContainerRuntime.run_preprocess: starting job")
         return run_preprocess_pipeline(job, self)
 
@@ -262,6 +270,8 @@ def run_preprocess_remote(job: PreprocessJob) -> DataSource:
         "run_preprocess_remote: step tags=%r",
         [getattr(s, "tag", type(s).__name__) for s in job.steps],
     )
+    from data.preprocess.pipeline import run_preprocess_pipeline
+
     result = run_preprocess_pipeline(job, _in_container_runtime())
     logger.info("run_preprocess_remote: preprocess job completed")
     return result
@@ -283,6 +293,8 @@ def run_describe_remote(job: DescribeJob) -> None:
         "run_describe_remote: starting describe job source=%r",
         getattr(job.source, "name", job.source),
     )
+    from data.pipeline.describe import run_describe_pipeline
+
     run_describe_pipeline(job)
     logger.info("run_describe_remote: describe job completed")
 
@@ -300,6 +312,8 @@ def run_engineer_remote(job: EngineerJob) -> DataSource:
         getattr(job.origin, "name", job.origin),
         getattr(job.output, "name", job.output),
     )
+    from data.pipeline.engineer import run_engineer_pipeline
+
     result = run_engineer_pipeline(job)
     logger.info("run_engineer_remote: engineer job completed")
     return result
@@ -369,6 +383,8 @@ class ModalRuntime:
         the MLflow run id and the Modal FunctionCall id so the caller can keep
         following the job via ``modal.FunctionCall.from_id``.
         """
+        from runtime.run_lifecycle import create_run
+
         cfg = modal_runtime_config(self._env, require_checkpoint_volume=True)
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
@@ -414,6 +430,8 @@ class ModalRuntime:
 
     def run_eval(self, job: EvalJob) -> RunResult:
         """Create the eval run client-side, then spawn a remote eval container."""
+        from runtime.run_lifecycle import create_run
+
         cfg = modal_runtime_config(self._env, require_checkpoint_volume=True)
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
@@ -478,10 +496,12 @@ def _resolve_output_dim(model_name: str) -> int:
 
     raise ValueError(
         f"Unknown output dimension for {model_name!r}. "
-        "Add it to EMBEDDERS in src/runtime/modal_runtime.py."
+        "Add it to EMBEDDERS in src/data/preprocess/embed_registry.py."
     )
 
 def _build_modal_embedder(key: str, **kwargs: Any) -> TextEmbedder:
+    from data.preprocess.embed_modal import ModalEmbedder
+
     logger.debug("_build_modal_embedder: key=%r kwargs=%r", key, kwargs)
     model_name = kwargs.get("model_name") or _key_to_model_name(key)
     output_dim = _resolve_output_dim(model_name)

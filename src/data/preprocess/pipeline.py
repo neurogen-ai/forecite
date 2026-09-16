@@ -23,7 +23,7 @@ from rich.progress import (
 from collections.abc import Callable
 
 from data.preprocess.clean import run_clean
-from data.preprocess.embed_huggingface import EMBEDDERS
+from data.preprocess.embed_registry import EMBEDDERS
 from data.preprocess.steps import (
     CleanStep,
     DropNaStep,
