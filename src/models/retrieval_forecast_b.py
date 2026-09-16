@@ -77,16 +77,6 @@ from .protocols import Model
 # exists).
 MIXED_RANDOM_RATIO = 0.75
 
-# Backend-only Gumbel temperature for the random/mixed perturbation
-# (AD3): sampling scores are (scores / GUMBEL_TAU) + gumbel, so tau
-# controls how flat the draw is over the eligible rows. 1.0 preserves
-# the cosine-proportional weighting; larger values smooth toward
-# uniform (tau -> 0 would sharpen to nearest). Deliberately hardcoded
-# and not a config field yet — vet the behaviour first, expose via
-# config in a later minor release only if adopted.
-GUMBEL_TAU = 1.0
-
-
 class CrossSchedule(NamedTuple):
     """Where cross-attention sub-layers sit inside a stack of blocks.
 
@@ -136,6 +126,12 @@ class RetrievalModelConfigB(BaseModel):
     # Gumbel-perturbed top-k over the eligible rows; "mixed" is one pool of
     # nearest majority + Gumbel-random minority at MIXED_RANDOM_RATIO.
     candidate_strategy: Literal["nearest", "random", "mixed"] = "nearest"
+    # Gumbel smoothing temperature for the random/mixed perturbation (AD3,
+    # v2.5.0 F7): sampling scores are (scores / gumbel_tau) + gumbel. 1.0
+    # preserves the cosine-proportional weighting; larger values smooth
+    # toward uniform (tau -> 0 would sharpen to nearest). Named gumbel_tau,
+    # not bare tau: the CLaRa temperature ``scale`` occupies that name.
+    gumbel_tau: PositiveFloat = 1.0
     # --- v2.5 "B" interleaving schedules ---------------------------------
     # Per-sub-model control over where cross-attention sub-layers sit inside
     # a stack of self-attention blocks (see CrossSchedule). Defaults are
@@ -496,10 +492,12 @@ class VectorRetriever(nn.Module):
         delta_years: float = 0.0,
         dtype: torch.dtype = torch.float32,
         candidate_strategy: str = "nearest",
+        gumbel_tau: float = 1.0,
     ):
         super().__init__()
         self.top_k = top_k
         self.candidate_strategy = candidate_strategy
+        self.gumbel_tau = gumbel_tau
         self._store_search = store_search
         self.compute_dtype = dtype
         # The db buffer is stored in the compute dtype so the stage-2 pool
@@ -663,7 +661,7 @@ class VectorRetriever(nn.Module):
         # scores reuses torch.topk (no multinomial: no graph-break risk
         # and no per-row host sync); -inf slots stay -inf under the
         # perturbation, so pool purity is preserved exactly.
-        # GUMBEL_TAU smooths the sampling distribution (see its comment);
+        # gumbel_tau smooths the sampling distribution (see its comment);
         # -inf / tau stays -inf, so the masked rows can never win.
         gumbel = -torch.log(
             -torch.log(
@@ -677,7 +675,7 @@ class VectorRetriever(nn.Module):
             + 1e-12
         )
         if strategy == "random":
-            _, idx = torch.topk(scores / GUMBEL_TAU + gumbel, k=k_pool, dim=-1)
+            _, idx = torch.topk(scores / self.gumbel_tau + gumbel, k=k_pool, dim=-1)
             return idx.reshape(B, N, k_pool)
         # "mixed" (AD4): ONE pool of width k_pool - nearest majority plus
         # a Gumbel-random minority at the fixed MIXED_RANDOM_RATIO, not two
@@ -693,7 +691,7 @@ class VectorRetriever(nn.Module):
         nearest_mask.scatter_(1, nearest, True)
         # Random minority: best perturbed picks outside the nearest set.
         fill = torch.topk(
-            (scores / GUMBEL_TAU + gumbel).masked_fill(
+            (scores / self.gumbel_tau + gumbel).masked_fill(
                 nearest_mask, float("-inf")
             ),
             k=n_rand,
@@ -950,6 +948,7 @@ class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Out
             db, config.top_k, store_search, device,
             dates=store_dates, delta_years=delta_years, dtype=dtype,
             candidate_strategy=config.candidate_strategy,
+            gumbel_tau=config.gumbel_tau,
         )
 
         # Shared position table across both padded sequences.

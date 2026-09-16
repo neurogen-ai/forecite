@@ -1010,6 +1010,7 @@
       "forecaster_cross_after": 0,
       "forecaster_cross_every": 2,
       "forecaster_cross_until": null,
+      "gumbel_tau": 1.0,
       "hidden_dim": 2048,
       "max_len": 256,
       "n_candidates": 2000,
