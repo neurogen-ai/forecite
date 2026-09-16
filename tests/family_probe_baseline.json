@@ -1,0 +1,2529 @@
+{
+  "config.experiments.retrieval_forecast": {
+    "checkpoints": {
+      "class": "MlflowCheckpointProcessor",
+      "experiment_name": "RetrievalForecast-cited-gr-1-theta-5",
+      "include_optimizer": true,
+      "include_scheduler": true
+    },
+    "experiment": {
+      "checkpoint_interval": 2,
+      "epochs": 10,
+      "eval_interval": 1,
+      "experiment_name": "RetrievalForecast-cited-gr-1-theta-5",
+      "seed": null
+    },
+    "model_config": {
+      "candidate_strategy": "nearest",
+      "dropout": 0.1,
+      "embed_dim": 768,
+      "hidden_dim": 2048,
+      "max_len": 256,
+      "n_candidates": 10000,
+      "n_heads": 4,
+      "n_layers": 8,
+      "n_out": 1,
+      "n_queries": 64,
+      "rope_base": 10000.0,
+      "scale": 0.07,
+      "top_k": 2,
+      "vocab_size": 201088
+    },
+    "model_parameters": {
+      "cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.016643959767634442
+      },
+      "cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -18.39951972536535
+      },
+      "cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 1.4219124359515263
+      },
+      "cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 0.4852307728623906
+      },
+      "cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.7471946551027031
+      },
+      "cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -9.02265305017563
+      },
+      "cross_norm.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 768.0
+      },
+      "embedder.cross_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.cross_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": -59.71646994803539
+      },
+      "embedder.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -27.843955179052926
+      },
+      "embedder.latents": {
+        "dtype": "torch.float32",
+        "shape": [
+          64,
+          768
+        ],
+        "sum": -2.0689245286912126
+      },
+      "embedder.norm.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 768.0
+      },
+      "embedder.token_embed.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          201088,
+          768
+        ],
+        "sum": -11320.475259697043
+      },
+      "head.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1
+        ],
+        "sum": 0.025243667885661125
+      },
+      "head.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1,
+          768
+        ],
+        "sum": 0.3879268904347555
+      },
+      "head_scorer.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.6832731631620845
+      },
+      "head_scorer.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 13.934646253095003
+      },
+      "head_scorer.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.820232705649687
+      },
+      "head_scorer.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -2.971595383845278
+      },
+      "head_scorer.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.44833958968592924
+      },
+      "head_scorer.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -20.179709593353046
+      },
+      "head_scorer.out.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1
+        ],
+        "sum": 0.03307757154107094
+      },
+      "head_scorer.out.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1,
+          768
+        ],
+        "sum": 0.9339072547163596
+      },
+      "layers.0.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.18342257348194835
+      },
+      "layers.0.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 3.483617980437529
+      },
+      "layers.0.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.20308563652123723
+      },
+      "layers.0.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 16.774083702620224
+      },
+      "layers.0.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.06904228530402179
+      },
+      "layers.0.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -9.060046214054829
+      },
+      "layers.0.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.5763451568518576
+      },
+      "layers.0.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -35.1203887781063
+      },
+      "layers.0.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.1957392994190741
+      },
+      "layers.0.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 24.954808855916504
+      },
+      "layers.1.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.7841129857970373
+      },
+      "layers.1.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -24.298914430513218
+      },
+      "layers.1.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.4571385245617421
+      },
+      "layers.1.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -12.333830775149679
+      },
+      "layers.1.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -1.5715266588736085
+      },
+      "layers.1.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -8.726939245044077
+      },
+      "layers.1.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.24188362806989971
+      },
+      "layers.1.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 52.895104751157966
+      },
+      "layers.1.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.39118109578362237
+      },
+      "layers.1.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -17.410556601483872
+      },
+      "layers.2.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.26661980344761105
+      },
+      "layers.2.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -16.93046124244583
+      },
+      "layers.2.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -1.1893929694924736
+      },
+      "layers.2.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -21.696896841726577
+      },
+      "layers.2.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.0350568859030318
+      },
+      "layers.2.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 25.84740297162885
+      },
+      "layers.2.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.2748181790648232
+      },
+      "layers.2.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -3.240135212719963
+      },
+      "layers.2.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.05037295571401046
+      },
+      "layers.2.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 9.569432259127398
+      },
+      "layers.3.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.9927694536647778
+      },
+      "layers.3.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -14.676631926868666
+      },
+      "layers.3.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.29823359378860914
+      },
+      "layers.3.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 23.14667103614442
+      },
+      "layers.3.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.20508167541629518
+      },
+      "layers.3.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 36.63551403007067
+      },
+      "layers.3.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.7668254408199573
+      },
+      "layers.3.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -1.2547325282060626
+      },
+      "layers.3.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.18881242739723803
+      },
+      "layers.3.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 11.181846176488119
+      },
+      "layers.4.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -1.3264778391055643
+      },
+      "layers.4.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 2.3447041402536257
+      },
+      "layers.4.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.6898114372197597
+      },
+      "layers.4.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -13.683027017240478
+      },
+      "layers.4.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.1613507403562835
+      },
+      "layers.4.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -23.230486274461132
+      },
+      "layers.4.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.17002549862445449
+      },
+      "layers.4.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -51.10361053246456
+      },
+      "layers.4.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.04102883482164543
+      },
+      "layers.4.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 34.65527948186053
+      },
+      "layers.5.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.17639680813044833
+      },
+      "layers.5.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 23.5573742195429
+      },
+      "layers.5.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.5568871803989168
+      },
+      "layers.5.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 13.976333392361575
+      },
+      "layers.5.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.15783373116573785
+      },
+      "layers.5.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -1.7501409838609376
+      },
+      "layers.5.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.3457670847565169
+      },
+      "layers.5.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 12.849054131153231
+      },
+      "layers.5.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.28578376639052294
+      },
+      "layers.5.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 0.19037196819604318
+      },
+      "layers.6.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.7599961735313627
+      },
+      "layers.6.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -36.49114180048718
+      },
+      "layers.6.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.07767530748969875
+      },
+      "layers.6.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 24.75691777769502
+      },
+      "layers.6.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.3503358550151461
+      },
+      "layers.6.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 2.069960009640841
+      },
+      "layers.6.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.4488175378719461
+      },
+      "layers.6.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 29.898916489767288
+      },
+      "layers.6.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.10031984732631827
+      },
+      "layers.6.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 9.543982954089504
+      },
+      "layers.7.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.54968861431189
+      },
+      "layers.7.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 9.974622846063735
+      },
+      "layers.7.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.19952172309240268
+      },
+      "layers.7.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -6.422501327233988
+      },
+      "layers.7.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.49169813674780016
+      },
+      "layers.7.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 16.04955430269188
+      },
+      "layers.7.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.7869112455809955
+      },
+      "layers.7.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -59.55861051208907
+      },
+      "layers.7.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.09334067906058863
+      },
+      "layers.7.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 43.91124119708994
+      }
+    },
+    "module_constants": {
+      "_BATCH_SIZE_TRAIN": 16,
+      "_BATCH_SIZE_VAL": 8,
+      "_CORPUS_FILTER_EXPR": "[(col(\"cited_by_count\")) >= (dyn int: 1)]",
+      "_DB_MAX_ROWS": 250000,
+      "_DELTA_YEARS": 1.0,
+      "_EMBEDDING_COL": "abstract_embedding",
+      "_EMBEDDING_DIM": 768,
+      "_EPOCHS": 10,
+      "_EXAMPLES_FILTER_EXPR": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Medicine\")])]",
+      "_MAX_LEN": 256,
+      "_NUM_WORKERS": 2,
+      "_N_CANDIDATES": 10000,
+      "_N_QUERIES": 64,
+      "_PAD_TOKEN_ID": 0,
+      "_SOURCE_NAME": "all-lowercase-2-embedded",
+      "_STORE_T_END": "2018-01-01",
+      "_STORE_T_START": "1950-01-01",
+      "_THETA": 0.75,
+      "_TOP_K": 2,
+      "_X_COLS": [
+        "title_tokens",
+        "abstract_tokens"
+      ],
+      "_Y_COL": [
+        "citation_normalized_percentile"
+      ]
+    },
+    "store": {
+      "class": "VectorStoreDataset",
+      "config": {
+        "delta_years": 1.0,
+        "embedding_col": "abstract_embedding",
+        "filter": "[(col(\"cited_by_count\")) >= (dyn int: 1)]",
+        "id_col": null,
+        "loc": "all-lowercase-2-embedded",
+        "max_rows": 250000,
+        "name": "vector-store",
+        "normalize": true,
+        "pad_token_id": 0,
+        "t_end": "2018-01-01",
+        "t_start": "1950-01-01",
+        "text_cols": null,
+        "text_max_len": null,
+        "time_col": "publication_date"
+      },
+      "db_dtype": "torch.float32",
+      "db_shape": [
+        14,
+        768
+      ]
+    },
+    "strategy": {
+      "accumulation_steps": 1,
+      "class": "ClassificationStrategy",
+      "device": "cpu",
+      "examples_per_epoch": 6,
+      "loss_fn": "BinaryCrossEntropyLoss",
+      "mat_mul_precision": "high",
+      "optimizer_spec": {
+        "lr": 1e-05,
+        "weight_decay": 0.001
+      },
+      "scheduler_spec": {
+        "epochs": 10,
+        "eta_min": 1e-06,
+        "milestones": [
+          2
+        ],
+        "warmup_start_factor": 1e-05
+      },
+      "tracker": {
+        "class": "BinaryClassificationTracker",
+        "device": "cpu",
+        "dtype": "torch.float32"
+      }
+    },
+    "train_loader": {
+      "batch_size": 16,
+      "collate_fn": "function",
+      "dataset_config": {
+        "auto_remove": true,
+        "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Medicine\")])]",
+        "id_col": "id",
+        "loc": "all-lowercase-2-embedded",
+        "max_len": 256,
+        "meta_cols": [
+          "field_name",
+          "cited_by_count"
+        ],
+        "name": "train-retrieval",
+        "pad": true,
+        "pad_token_id": 0,
+        "return_date": true,
+        "return_id": true,
+        "subsample": null,
+        "t_end": "2015-01-01",
+        "t_start": "1950-01-01",
+        "theta": 0.75,
+        "time_col": "publication_date",
+        "truncate": true,
+        "truncate_method": "drop",
+        "weights": {
+          "dtype": "torch.float32",
+          "sum": 2.10699999332428,
+          "tensor": [
+            2
+          ]
+        },
+        "x": [
+          "title_tokens",
+          "abstract_tokens"
+        ],
+        "y": [
+          "citation_normalized_percentile"
+        ]
+      },
+      "drop_last": true,
+      "n_examples": 6,
+      "num_workers": 2,
+      "persistent_workers": false,
+      "pin_memory": true,
+      "prefetch_factor": 4,
+      "shuffle": true
+    },
+    "val_loader": {
+      "batch_size": 8,
+      "collate_fn": "function",
+      "dataset_config": {
+        "auto_remove": true,
+        "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Medicine\")])]",
+        "id_col": "id",
+        "loc": "all-lowercase-2-embedded",
+        "max_len": 256,
+        "meta_cols": [
+          "field_name",
+          "cited_by_count"
+        ],
+        "name": "val-retrieval",
+        "pad": true,
+        "pad_token_id": 0,
+        "return_date": true,
+        "return_id": true,
+        "subsample": null,
+        "t_end": "2018-01-01",
+        "t_start": "2015-01-01",
+        "theta": 0.75,
+        "time_col": "publication_date",
+        "truncate": true,
+        "truncate_method": "drop",
+        "weights": {
+          "dtype": "torch.float32",
+          "sum": 2.10699999332428,
+          "tensor": [
+            2
+          ]
+        },
+        "x": [
+          "title_tokens",
+          "abstract_tokens"
+        ],
+        "y": [
+          "citation_normalized_percentile"
+        ]
+      },
+      "drop_last": false,
+      "n_examples": 2,
+      "num_workers": 2,
+      "persistent_workers": false,
+      "pin_memory": true,
+      "prefetch_factor": 4,
+      "shuffle": false
+    }
+  },
+  "config.experiments.retrieval_forecast_b": {
+    "checkpoints": {
+      "class": "MlflowCheckpointProcessor",
+      "experiment_name": "RetrievalForecastB-cited-gr-1-theta-5",
+      "include_optimizer": true,
+      "include_scheduler": true
+    },
+    "experiment": {
+      "checkpoint_interval": 20,
+      "epochs": 8,
+      "eval_interval": 1,
+      "experiment_name": "RetrievalForecastB-cited-gr-1-theta-5",
+      "seed": null
+    },
+    "model_config": {
+      "candidate_strategy": "mixed",
+      "dropout": 0.1,
+      "embed_dim": 768,
+      "embedder_cross_after": 0,
+      "embedder_cross_every": 1,
+      "embedder_cross_until": null,
+      "embedder_n_layers": 2,
+      "forecaster_cross_after": 0,
+      "forecaster_cross_every": 2,
+      "forecaster_cross_until": null,
+      "hidden_dim": 2048,
+      "max_len": 256,
+      "n_candidates": 2000,
+      "n_heads": 4,
+      "n_layers": 8,
+      "n_out": 1,
+      "n_queries": 64,
+      "rope_base": 10000.0,
+      "scale": 0.07,
+      "top_k": 2,
+      "vocab_size": 201088
+    },
+    "model_parameters": {
+      "cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.42515546319282294
+      },
+      "cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -5.581586439445493
+      },
+      "cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.2677049055091629
+      },
+      "cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 18.671481822092638
+      },
+      "cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.8638097106304485
+      },
+      "cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -6.154044646259322
+      },
+      "cross_norm.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 768.0
+      },
+      "embedder.blocks.0.cross_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.0.cross_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": 37.02765888199731
+      },
+      "embedder.blocks.0.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.0.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -22.08762425371494
+      },
+      "embedder.blocks.0.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.6789617100130272
+      },
+      "embedder.blocks.0.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -26.95778695732025
+      },
+      "embedder.blocks.0.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.10469823896369235
+      },
+      "embedder.blocks.0.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 10.763697332745036
+      },
+      "embedder.blocks.0.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.1672333146984784
+      },
+      "embedder.blocks.0.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -20.549477386954003
+      },
+      "embedder.blocks.0.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.06735443774402938
+      },
+      "embedder.blocks.0.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 18.91823706391766
+      },
+      "embedder.blocks.0.self_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.0.self_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": -21.57352844730172
+      },
+      "embedder.blocks.0.self_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.0.self_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -9.02265305017563
+      },
+      "embedder.blocks.1.cross_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.1.cross_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": 24.91995288354379
+      },
+      "embedder.blocks.1.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.1.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -16.998013182906895
+      },
+      "embedder.blocks.1.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.6828041110838967
+      },
+      "embedder.blocks.1.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 17.88265140948986
+      },
+      "embedder.blocks.1.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.18895888601400657
+      },
+      "embedder.blocks.1.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 19.256729147467908
+      },
+      "embedder.blocks.1.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.7423599719036247
+      },
+      "embedder.blocks.1.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 3.957573682249727
+      },
+      "embedder.blocks.1.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -1.076392702283556
+      },
+      "embedder.blocks.1.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -2.9877489417251084
+      },
+      "embedder.blocks.1.self_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.1.self_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": -47.66027323405207
+      },
+      "embedder.blocks.1.self_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.blocks.1.self_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 23.64514158513612
+      },
+      "embedder.cross_attn.in_proj_bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304
+        ],
+        "sum": 0.0
+      },
+      "embedder.cross_attn.in_proj_weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2304,
+          768
+        ],
+        "sum": -59.71646994803539
+      },
+      "embedder.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0
+      },
+      "embedder.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -27.843955179052926
+      },
+      "embedder.latents": {
+        "dtype": "torch.float32",
+        "shape": [
+          64,
+          768
+        ],
+        "sum": -2.0689245286912126
+      },
+      "embedder.norm.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 768.0
+      },
+      "embedder.token_embed.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          201088,
+          768
+        ],
+        "sum": -11320.475259697043
+      },
+      "head.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1
+        ],
+        "sum": 0.0008931013871915638
+      },
+      "head.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1,
+          768
+        ],
+        "sum": 0.6905770429548284
+      },
+      "head_scorer.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.5872327459260305
+      },
+      "head_scorer.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -27.12225511654149
+      },
+      "head_scorer.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 1.2781416940906638
+      },
+      "head_scorer.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 2.9181265215107928
+      },
+      "head_scorer.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.37078144073075237
+      },
+      "head_scorer.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -16.959191562555233
+      },
+      "head_scorer.out.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1
+        ],
+        "sum": -0.005988512188196182
+      },
+      "head_scorer.out.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1,
+          768
+        ],
+        "sum": 0.6310304579584454
+      },
+      "layers.0.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.9354173711915337
+      },
+      "layers.0.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 1.119491910224852
+      },
+      "layers.0.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.14775861020143566
+      },
+      "layers.0.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -14.930383200850713
+      },
+      "layers.0.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.23157581104896963
+      },
+      "layers.0.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -21.351715643026214
+      },
+      "layers.0.cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.5272891814720424
+      },
+      "layers.0.cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 19.494279704085436
+      },
+      "layers.0.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.20065722498839023
+      },
+      "layers.0.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 14.138307006267532
+      },
+      "layers.0.cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.48713279450385016
+      },
+      "layers.0.cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 0.03332345755229227
+      },
+      "layers.0.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.9646516392926969
+      },
+      "layers.0.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 20.195827487954126
+      },
+      "layers.0.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.03668966969144094
+      },
+      "layers.0.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -3.535748486388041
+      },
+      "layers.0.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.4970761186150412
+      },
+      "layers.0.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -45.23868659453646
+      },
+      "layers.0.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.005545189509575721
+      },
+      "layers.0.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 31.389839432497354
+      },
+      "layers.1.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.27336445109540364
+      },
+      "layers.1.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -37.24763824910132
+      },
+      "layers.1.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.1718053889235307
+      },
+      "layers.1.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 21.38843332602259
+      },
+      "layers.1.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.02824223462084774
+      },
+      "layers.1.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 3.4883177567636956
+      },
+      "layers.1.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.6686795059795259
+      },
+      "layers.1.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 31.28871117742321
+      },
+      "layers.1.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.5544490639440482
+      },
+      "layers.1.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 12.987424204293324
+      },
+      "layers.2.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 1.4199851208154541
+      },
+      "layers.2.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 7.6818054849393
+      },
+      "layers.2.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -1.1243768376157277
+      },
+      "layers.2.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -3.8876898104875224
+      },
+      "layers.2.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.19742023717117263
+      },
+      "layers.2.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 15.593279364968161
+      },
+      "layers.2.cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -1.257725069701337
+      },
+      "layers.2.cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 16.345925228161683
+      },
+      "layers.2.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 1.441588882014912
+      },
+      "layers.2.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -1.1697642492608598
+      },
+      "layers.2.cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.8109731098847988
+      },
+      "layers.2.cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -22.294067638357042
+      },
+      "layers.2.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 1.506412684051611
+      },
+      "layers.2.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -11.746104259254583
+      },
+      "layers.2.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.33716562592780974
+      },
+      "layers.2.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -7.471930799949067
+      },
+      "layers.2.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.9226566071492925
+      },
+      "layers.2.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -58.36298134940657
+      },
+      "layers.2.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.05488420770416269
+      },
+      "layers.2.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 43.813104040486316
+      },
+      "layers.3.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 1.798458220295288
+      },
+      "layers.3.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 12.912240020211769
+      },
+      "layers.3.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.0570565330926911
+      },
+      "layers.3.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -6.62669219732367
+      },
+      "layers.3.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.39674600392572756
+      },
+      "layers.3.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -35.08064006116345
+      },
+      "layers.3.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -0.27661280289271417
+      },
+      "layers.3.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -29.518958475677465
+      },
+      "layers.3.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.1658310931888991
+      },
+      "layers.3.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -15.804128658147206
+      },
+      "layers.4.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.3258645384969441
+      },
+      "layers.4.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 8.527481306147433
+      },
+      "layers.4.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.2016493170085596
+      },
+      "layers.4.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -3.9548344825726076
+      },
+      "layers.4.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 1.003281355402578
+      },
+      "layers.4.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -6.813371550889954
+      },
+      "layers.4.cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.2679035886831116
+      },
+      "layers.4.cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -33.05292022898908
+      },
+      "layers.4.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.5496582620983759
+      },
+      "layers.4.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 30.66336169725441
+      },
+      "layers.4.cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.5762872468421847
+      },
+      "layers.4.cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 16.1534438760282
+      },
+      "layers.4.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 1.0217885888378078
+      },
+      "layers.4.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 25.87838513785175
+      },
+      "layers.4.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.48970105207990855
+      },
+      "layers.4.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 16.934574820233856
+      },
+      "layers.4.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 1.0855297374773727
+      },
+      "layers.4.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -13.092826658914483
+      },
+      "layers.4.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.676600704966404
+      },
+      "layers.4.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 15.531604991570768
+      },
+      "layers.5.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -1.1292223765613016
+      },
+      "layers.5.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 5.415434974215717
+      },
+      "layers.5.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.8294709344154398
+      },
+      "layers.5.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -24.07077591878018
+      },
+      "layers.5.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -1.0508458806070848
+      },
+      "layers.5.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -7.994327866526675
+      },
+      "layers.5.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.7312468269465171
+      },
+      "layers.5.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -1.5800084674354693
+      },
+      "layers.5.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.5120434011223551
+      },
+      "layers.5.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -0.9938265297564683
+      },
+      "layers.6.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.6746461178481695
+      },
+      "layers.6.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": -39.69218652961768
+      },
+      "layers.6.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.4687620030454127
+      },
+      "layers.6.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -25.739819961352865
+      },
+      "layers.6.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.978270666251774
+      },
+      "layers.6.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": -9.219290855080885
+      },
+      "layers.6.cross_attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": 0.8399610104597741
+      },
+      "layers.6.cross_attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 3.3233354442959104
+      },
+      "layers.6.cross_attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.06101587201737857
+      },
+      "layers.6.cross_attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 5.796531506515201
+      },
+      "layers.6.cross_attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.44779789373569656
+      },
+      "layers.6.cross_attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 24.806372957679315
+      },
+      "layers.6.cross_mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -1.0764443094049057
+      },
+      "layers.6.cross_mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": -29.66318355414831
+      },
+      "layers.6.cross_mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.1091539662447758
+      },
+      "layers.6.cross_mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": 25.666082751214066
+      },
+      "layers.6.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": -2.5674926858855542
+      },
+      "layers.6.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 14.873998243999281
+      },
+      "layers.6.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.5606811554789601
+      },
+      "layers.6.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -8.034393839658838
+      },
+      "layers.7.attn.kv_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536
+        ],
+        "sum": -0.23439887291169725
+      },
+      "layers.7.attn.kv_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          1536,
+          768
+        ],
+        "sum": 53.63384882079315
+      },
+      "layers.7.attn.out_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": -0.29213712500131805
+      },
+      "layers.7.attn.out_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 23.95158533694623
+      },
+      "layers.7.attn.q_proj.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.39330230934137944
+      },
+      "layers.7.attn.q_proj.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          768
+        ],
+        "sum": 8.22339684373322
+      },
+      "layers.7.mlp.0.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048
+        ],
+        "sum": 0.5130483766179168
+      },
+      "layers.7.mlp.0.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          2048,
+          768
+        ],
+        "sum": 31.063995704563624
+      },
+      "layers.7.mlp.2.bias": {
+        "dtype": "torch.float32",
+        "shape": [
+          768
+        ],
+        "sum": 0.44007062074524583
+      },
+      "layers.7.mlp.2.weight": {
+        "dtype": "torch.float32",
+        "shape": [
+          768,
+          2048
+        ],
+        "sum": -20.95134792888278
+      }
+    },
+    "module_constants": {
+      "_ACC_STEPS": 32,
+      "_BATCH_SIZE_TRAIN": 32,
+      "_BATCH_SIZE_VAL": 64,
+      "_CORPUS_FILTER_EXPR": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Chemistry\")])]",
+      "_DB_MAX_ROWS": 2000000,
+      "_DELTA_YEARS": 1.0,
+      "_EMBEDDER_CROSS_AFTER": 0,
+      "_EMBEDDER_CROSS_EVERY": 1,
+      "_EMBEDDER_CROSS_UNTIL": null,
+      "_EMBEDDER_N_LAYERS": 2,
+      "_EMBEDDING_COL": "title_abstract_embedding",
+      "_EMBEDDING_DIM": 768,
+      "_EPOCHS": 8,
+      "_EXAMPLES_FILTER_EXPR": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Chemistry\")])]",
+      "_FORECASTER_CROSS_AFTER": 0,
+      "_FORECASTER_CROSS_EVERY": 2,
+      "_FORECASTER_CROSS_UNTIL": null,
+      "_MAX_LEN": 256,
+      "_NUM_WORKERS": 2,
+      "_N_CANDIDATES": 2000,
+      "_N_QUERIES": 64,
+      "_PAD_TOKEN_ID": 0,
+      "_SOURCE_NAME": "chemistry-lowercase-2-preprocessed",
+      "_STORE_T_END": "2020-01-01",
+      "_STORE_T_START": "1970-01-01",
+      "_THETA": 0.9,
+      "_TOP_K": 2,
+      "_X_COLS": [
+        "title_tokens",
+        "abstract_tokens"
+      ],
+      "_Y_COL": [
+        "citation_normalized_percentile"
+      ]
+    },
+    "store": {
+      "class": "VectorStoreDataset",
+      "config": {
+        "delta_years": 1.0,
+        "embedding_col": "title_abstract_embedding",
+        "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Chemistry\")])]",
+        "id_col": null,
+        "loc": "chemistry-lowercase-2-preprocessed",
+        "max_rows": 2000000,
+        "name": "vector-store",
+        "normalize": true,
+        "pad_token_id": 0,
+        "t_end": "2020-01-01",
+        "t_start": "1970-01-01",
+        "text_cols": null,
+        "text_max_len": null,
+        "time_col": "publication_date"
+      },
+      "db_dtype": "torch.float32",
+      "db_shape": [
+        8,
+        768
+      ]
+    },
+    "strategy": {
+      "accumulation_steps": 32,
+      "class": "ClassificationStrategy",
+      "device": "cpu",
+      "examples_per_epoch": 2,
+      "loss_fn": "BinaryCrossEntropyLoss",
+      "mat_mul_precision": "high",
+      "optimizer_spec": {
+        "lr": 0.0001,
+        "weight_decay": 0.001
+      },
+      "scheduler_spec": {
+        "epochs": 8,
+        "eta_min": 1e-06,
+        "milestones": [
+          2
+        ],
+        "warmup_start_factor": 0.01
+      },
+      "tracker": {
+        "class": "BinaryClassificationTracker",
+        "device": "cpu",
+        "dtype": "torch.float32"
+      }
+    },
+    "train_loader": {
+      "batch_size": 32,
+      "collate_fn": "function",
+      "dataset_config": {
+        "auto_remove": true,
+        "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Chemistry\")])]",
+        "id_col": "id",
+        "loc": "chemistry-lowercase-2-preprocessed",
+        "max_len": 256,
+        "meta_cols": [
+          "field_name",
+          "cited_by_count"
+        ],
+        "name": "train-retrieval",
+        "pad": true,
+        "pad_token_id": 0,
+        "return_date": true,
+        "return_id": true,
+        "subsample": null,
+        "t_end": "2005-01-01",
+        "t_start": "1990-01-01",
+        "theta": 0.9,
+        "time_col": "publication_date",
+        "truncate": true,
+        "truncate_method": "drop",
+        "weights": {
+          "dtype": "torch.float32",
+          "sum": 3.3747280836105347,
+          "tensor": [
+            2
+          ]
+        },
+        "x": [
+          "title_tokens",
+          "abstract_tokens"
+        ],
+        "y": [
+          "citation_normalized_percentile"
+        ]
+      },
+      "drop_last": true,
+      "n_examples": 2,
+      "num_workers": 2,
+      "persistent_workers": true,
+      "pin_memory": true,
+      "prefetch_factor": 4,
+      "shuffle": true
+    },
+    "val_loader": {
+      "batch_size": 64,
+      "collate_fn": "function",
+      "dataset_config": {
+        "auto_remove": true,
+        "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Chemistry\")])]",
+        "id_col": "id",
+        "loc": "chemistry-lowercase-2-preprocessed",
+        "max_len": 256,
+        "meta_cols": [
+          "field_name",
+          "cited_by_count"
+        ],
+        "name": "val-retrieval",
+        "pad": true,
+        "pad_token_id": 0,
+        "return_date": true,
+        "return_id": true,
+        "subsample": null,
+        "t_end": "2020-01-01",
+        "t_start": "2015-01-01",
+        "theta": 0.9,
+        "time_col": "publication_date",
+        "truncate": true,
+        "truncate_method": "drop",
+        "weights": {
+          "dtype": "torch.float32",
+          "sum": 3.3747280836105347,
+          "tensor": [
+            2
+          ]
+        },
+        "x": [
+          "title_tokens",
+          "abstract_tokens"
+        ],
+        "y": [
+          "citation_normalized_percentile"
+        ]
+      },
+      "drop_last": false,
+      "n_examples": 3,
+      "num_workers": 2,
+      "persistent_workers": true,
+      "pin_memory": true,
+      "prefetch_factor": 4,
+      "shuffle": false
+    }
+  }
+}
