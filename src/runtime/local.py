@@ -4,21 +4,19 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from builders import build_eval_example_progress, build_progress_bars
-from data.pipeline.describe import DescribeJob, run_describe_pipeline
-from data.pipeline.engineer import EngineerJob, run_engineer_pipeline
-from data.preprocess.embed import get_embedder
-from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
 from data.sources.base import DataSource
-from data.sources.local import LocalDataSource
-from runtime.run_lifecycle import create_run
-from training.pipeline.eval import EvalJob, run_eval_pipeline
-from training.pipeline.train import TrainJob, run_train_pipeline
-
 from .base import RunResult, Runtime, TextEmbedder
 from config.loader import read_experiment_name
+
+if TYPE_CHECKING:
+    from data.pipeline.describe import DescribeJob
+    from data.pipeline.engineer import EngineerJob
+    from data.preprocess.pipeline import PreprocessJob
+    from training.pipeline.eval import EvalJob
+    from training.pipeline.train import TrainJob
 
 
 class LocalRuntime:
@@ -28,22 +26,35 @@ class LocalRuntime:
 
     def get_source(self, root: str | Path, name: str) -> DataSource:
         # No existence check: output sources do not exist until written.
+        from data.sources.local import LocalDataSource
+
         return LocalDataSource(base_dir=Path(root), name=name)
 
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
+        from data.preprocess.embed import get_embedder
+
         return get_embedder(key, **kwargs)
 
     def run_preprocess(self, job: PreprocessJob) -> DataSource:
+        from data.preprocess.pipeline import run_preprocess_pipeline
+
         return run_preprocess_pipeline(job, self)
 
     def run_describe(self, job: DescribeJob) -> None:
+        from data.pipeline.describe import run_describe_pipeline
+
         run_describe_pipeline(job)
 
     def run_engineer(self, job: EngineerJob) -> DataSource:
+        from data.pipeline.engineer import run_engineer_pipeline
+
         return run_engineer_pipeline(job)
 
     def run_train(self, job: TrainJob) -> RunResult:
         """Create the run client-side (P6), then execute in-process."""
+        from runtime.run_lifecycle import create_run
+        from training.pipeline.train import run_train_pipeline
+
         mlflow_experiment = read_experiment_name(job.experiment_name)
         provisional_name = (
             job.run_name or job.run_suffix or "train"
@@ -69,6 +80,9 @@ class LocalRuntime:
 
     def run_eval(self, job: EvalJob) -> RunResult:
         """Create the eval run client-side (P6), then execute in-process."""
+        from runtime.run_lifecycle import create_run
+        from training.pipeline.eval import run_eval_pipeline
+
         training_experiment = (
             read_experiment_name(job.module_name) if job.module_name else None
         )
