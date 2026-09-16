@@ -3,16 +3,14 @@
 Variants A and B differ only in their module constants and their model
 wiring; everything else here — source resolution, the shared dataset
 kwargs, the train/val configs, the vector store, strategy wiring, both
-DataLoaders, and the checkpoint processor — is family plumbing. Loss and tracker are helper
-internals because A and B pass the same pair today (the ratified F1 scope);
-if a variant ever needs its own pair, that variant's wiring outgrows this
-helper and should stay standalone.
+DataLoaders, and the checkpoint processor — is family plumbing. Loss and
+tracker are variant-owned parameters of :func:`assemble_experiment` per the
+contract: they are model wiring the variant owns, not helper internals.
 
 Two phases, because the model is variant wiring that needs the store: the
 variant builds its spec, calls :func:`prepare_parts`, constructs its model
-from ``parts.store``, then calls :func:`assemble_experiment`. Loss and tracker are helper internals
-because A and B pass the same pair today (the ratified F1 scope); a
-variant with its own loss/tracker pair has outgrown this helper.
+from ``parts.store``, then calls :func:`assemble_experiment`, passing its own
+loss and tracker.
 
 This module is imported only by experiment modules at build time, never on
 the CLI import path, so its module-level heavy imports are legal under
@@ -189,15 +187,13 @@ def assemble_experiment(
     spec: FamilySpec,
     parts: FamilyParts,
     model: nn.Module,
+    loss_fn: BinaryCrossEntropyLoss,
+    tracker: BinaryClassificationTracker,
     runtime: RunContext,
     env: Env,
 ) -> Experiment[TokenBatch]:
     """Strategy wiring, both DataLoaders, the checkpoint processor, and the
     Experiment, including the seed copy and the cadence scalars."""
-    loss_fn = BinaryCrossEntropyLoss(config=None)
-    tracker = BinaryClassificationTracker(
-        device=runtime.device, dtype=runtime.dtype
-    )
 
     strategy = ClassificationStrategy(
         config=StrategyConfig(

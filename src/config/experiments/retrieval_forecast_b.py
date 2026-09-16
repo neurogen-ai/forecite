@@ -61,6 +61,8 @@ from config.env import Env
 from config.experiment import Experiment
 from config.family_build import FamilySpec, assemble_experiment, prepare_parts
 from config.runtime import RunContext
+from training.losses import BinaryCrossEntropyLoss
+from training.tracking import BinaryClassificationTracker
 from data.datasets.types import TokenBatch
 from models.retrieval_forecast_b import (
     DeepQueryEmbedder,
@@ -227,4 +229,9 @@ def build(
         delta_years=parts.store.config.delta_years,
     )
 
-    return assemble_experiment(spec, parts, model, runtime, env)
+    loss_fn = BinaryCrossEntropyLoss(config=None)
+    tracker = BinaryClassificationTracker(device=device, dtype=dtype)
+
+    return assemble_experiment(
+        spec, parts, model, loss_fn, tracker, runtime, env
+    )
