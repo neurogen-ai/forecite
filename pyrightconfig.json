@@ -23,5 +23,7 @@
   "reportUndefinedVariable": true,
   "reportAttributeAccessIssue": true,
   "pythonVersion": "3.13",
+  "venvPath": ".",
+  "venv": ".venv",
   "pythonPlatform": "Linux"
 }
