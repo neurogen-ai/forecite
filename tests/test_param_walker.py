@@ -208,3 +208,46 @@ def test_tabled_differing_value_collision_is_allowed():
         ("model.config.forecaster", {"embed_dim": 16}),
     )
     assert len(leaves) == 2
+
+
+def test_train_val_rows_allow_differing_dataset_and_loader_leaves():
+    # The v2.5.0 rows (name, t_start, t_end, shuffle, drop_last) must let
+    # the train/val dataset-config and DataLoader roots coexist with
+    # differing values instead of tripping the collision raise.
+    leaves = collect_scalars(
+        ("train.dataset", {"name": "train-retrieval", "t_start": "1950-01-01"}),
+        ("val.dataset", {"name": "val-retrieval", "t_start": "2015-01-01"}),
+        ("train.loader", {"shuffle": True, "drop_last": True}),
+        ("val.loader", {"shuffle": False, "drop_last": False}),
+    )
+    assert len(leaves) == 8
+
+
+def test_train_val_rows_emit_suffixed_keys_from_origin_segments():
+    from training.tracking.param_keys import resolve_keys
+
+    leaves = collect_scalars(
+        ("train.dataset", {"name": "train-retrieval", "t_end": "2015-01-01"}),
+        ("val.dataset", {"name": "val-retrieval", "t_end": "2018-01-01"}),
+    )
+    keys = resolve_keys(leaves)
+    assert keys["name-train"] == "train-retrieval"
+    assert keys["name-val"] == "val-retrieval"
+    assert keys["t_end-train"] == "2015-01-01"
+    assert keys["t_end-val"] == "2018-01-01"
+    # Bare keys keep the first origin's value (declaration order).
+    assert keys["name"] == "train-retrieval"
+
+
+def test_equal_values_through_different_origins_still_dedup_silently():
+    from training.tracking.param_keys import resolve_keys
+
+    leaves = collect_scalars(
+        ("train.loader", {"shuffle": True, "num_workers": 2}),
+        ("val.loader", {"shuffle": True, "num_workers": 2}),
+    )
+    keys = resolve_keys(leaves)
+    # Equal values never raise; the tabled suffix emits only for the
+    # origins that contain the segment.
+    assert keys["shuffle"] == "True"
+    assert keys["num_workers"] == "2"

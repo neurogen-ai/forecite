@@ -81,4 +81,13 @@ def test_key_set_is_identical_across_runs():
 
 
 def test_suffix_rules_table_shape():
-    assert set(SUFFIX_RULES) == {"embed_dim", "batch_size", "examples"}
+    assert set(SUFFIX_RULES) == {
+        "embed_dim",
+        "batch_size",
+        "examples",
+        "name",
+        "t_start",
+        "t_end",
+        "shuffle",
+        "drop_last",
+    }

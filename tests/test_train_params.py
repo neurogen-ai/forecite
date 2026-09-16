@@ -241,7 +241,16 @@ def test_is_config_instance_rejects_classes_and_none():
 
 
 def test_resolve_keys_is_pure_in_suffix_table_terms():
-    assert set(SUFFIX_RULES) == {"embed_dim", "batch_size", "examples"}
+    assert set(SUFFIX_RULES) == {
+        "embed_dim",
+        "batch_size",
+        "examples",
+        "name",
+        "t_start",
+        "t_end",
+        "shuffle",
+        "drop_last",
+    }
 
 
 def test_log_params_guarded_exported_contract():

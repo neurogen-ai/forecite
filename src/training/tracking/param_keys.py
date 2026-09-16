@@ -18,6 +18,16 @@ SUFFIX_RULES: dict[str, tuple[str, ...]] = {
     "embed_dim": ("embedder", "forecaster"),
     "batch_size": ("train", "val"),
     "examples": ("train", "val"),
+    # Registered with the full-graph root growth (v2.5.0-param-roots): the
+    # dataset-config and DataLoader roots carry these ambiguous leaves, and
+    # the rows must exist before those roots land or the walker's collision
+    # raise blocks them. Equal values through different origins still dedup
+    # silently; the table only disambiguates differing values.
+    "name": ("train", "val"),
+    "t_start": ("train", "val"),
+    "t_end": ("train", "val"),
+    "shuffle": ("train", "val"),
+    "drop_last": ("train", "val"),
 }
 
 
