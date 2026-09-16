@@ -15,9 +15,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields, is_dataclass
+from datetime import date, datetime
 from typing import NamedTuple
 
 import torch
+
+try:  # polars support degrades gracefully; filter expressions log repr
+    import polars as pl
+except ImportError:  # pragma: no cover - polars is a hard dependency
+    pl = None  # type: ignore[assignment]
 
 from .param_keys import SUFFIX_RULES
 
@@ -30,6 +36,15 @@ LeafValue = bool | int | float | str
 # exotic fields can hit this (release doc, friction points).
 MLFLOW_MAX_PARAM_KEY_LENGTH = 250
 MLFLOW_MAX_PARAM_VALUE_LENGTH = 6000
+
+# Marker appended inside the value cap when a param is truncated, so a
+# shortened filter expression is never mistaken for the whole expression.
+_TRUNCATION_MARKER = "[truncated]"
+
+# Machine-level values the checkpoint processor carries but that are never
+# run wiring; the full-graph roots expose the processor, so these bare keys
+# are dropped by the walker itself (AD9).
+_NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc"})
 
 _SCALAR_TYPES = (bool, int, float, str)
 
@@ -85,6 +100,8 @@ def _add_leaf(
 
 
 def _visit(obj: object, path: tuple[str, ...], leaves: dict[str, Leaf]) -> None:
+    if path and path[-1] in _NEVER_LOG_KEYS:
+        return
     if obj is None:
         _add_leaf(leaves, "None", path)
     elif isinstance(obj, _SCALAR_TYPES):
@@ -95,6 +112,17 @@ def _visit(obj: object, path: tuple[str, ...], leaves: dict[str, Leaf]) -> None:
     elif (fields := _instance_fields(obj)):
         for name in fields:
             _visit(getattr(obj, name, None), (*path, name), leaves)
+    elif isinstance(obj, (date, datetime)):
+        # Dates stringify as their ISO form (e.g. "2015-01-01"), the value
+        # the config source declares.
+        _add_leaf(leaves, obj.isoformat(), path)
+    elif pl is not None and isinstance(obj, pl.Expr):
+        # Filter expressions log their repr under the existing cap;
+        # log_params_guarded marks the truncation honestly.
+        _add_leaf(leaves, repr(obj), path)
+    elif isinstance(obj, torch.Tensor):
+        # Tensors log shape and dtype, never values.
+        _add_leaf(leaves, f"shape={tuple(obj.shape)}, dtype={obj.dtype}", path)
     elif isinstance(obj, (torch.device, torch.dtype)):
         # Allow list of torch scalars whose str() form is the run
         # information. Admission rule: add a type here only together with
@@ -158,7 +186,12 @@ def log_params_guarded(params: dict[str, str]) -> None:
     payload: dict[str, str] = {}
     for raw_key, raw_value in params.items():
         key = str(raw_key)[:MLFLOW_MAX_PARAM_KEY_LENGTH]
-        value = str(raw_value)[:MLFLOW_MAX_PARAM_VALUE_LENGTH]
+        value = str(raw_value)
+        if len(value) > MLFLOW_MAX_PARAM_VALUE_LENGTH:
+            value = (
+                value[: MLFLOW_MAX_PARAM_VALUE_LENGTH - len(_TRUNCATION_MARKER)]
+                + _TRUNCATION_MARKER
+            )
         if value == "":
             logger.warning(
                 "param %s has an empty value; skipping it (some MLflow "

@@ -251,3 +251,55 @@ def test_equal_values_through_different_origins_still_dedup_silently():
     # origins that contain the segment.
     assert keys["shuffle"] == "True"
     assert keys["num_workers"] == "2"
+
+
+def test_dates_stringify_as_iso():
+    from datetime import date, datetime
+
+    leaves = collect_scalars(
+        ("train.dataset", {"t_start": date(1950, 1, 1)}),
+        ("runtime", {"stamp": datetime(2015, 6, 1, 12, 30)}),
+    )
+    assert leaves["train.dataset.t_start"].value == "1950-01-01"
+    assert leaves["runtime.stamp"].value == "2015-06-01T12:30:00"
+
+
+def test_filter_expression_logs_repr():
+    pl = pytest.importorskip("polars")
+    expr = (pl.col("cited_by_count") >= 1) & (pl.col("field_name") == "Medicine")
+    leaves = collect_scalars(("train.dataset", {"filter": expr}))
+    assert leaves["train.dataset.filter"].value == repr(expr)
+
+
+def test_tensor_logs_shape_and_dtype_never_values():
+    import torch
+
+    tensor = torch.tensor([1.0, 2.0, 3.0])
+    leaves = collect_scalars(("train.dataset", {"weights": tensor}))
+    assert leaves["train.dataset.weights"].value == (
+        "shape=(3,), dtype=torch.float32"
+    )
+
+
+def test_tracking_uri_and_artifact_loc_are_never_logged():
+    leaves = collect_scalars(
+        (
+            "checkpoints",
+            {
+                "tracking_uri": "file:///tmp/mlruns",
+                "artifact_loc": "/tmp/artifacts",
+                "include_optimizer": True,
+            },
+        )
+    )
+    assert "checkpoints.tracking_uri" not in leaves
+    assert "checkpoints.artifact_loc" not in leaves
+    assert leaves["checkpoints.include_optimizer"].value is True
+
+
+def test_truncation_marker_is_appended_inside_the_cap(mlflow_stub):
+    _, calls = mlflow_stub
+    log_params_guarded({"filter_expr": "x" * (MLFLOW_MAX_PARAM_VALUE_LENGTH + 10)})
+    logged = calls["logged"]["filter_expr"]
+    assert len(logged) == MLFLOW_MAX_PARAM_VALUE_LENGTH
+    assert logged.endswith("[truncated]")
