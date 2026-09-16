@@ -27,44 +27,36 @@ Recency filter: the vector store loads ``publication_date`` for every db row
 (``delta_years=1.0``), and each example's batch date (``return_date=True``)
 restricts search to rows published at least one year before the example, so
 no paper retrieves neighbours from its own future (or itself).
+
+Shared plumbing (source resolution, dataset kwargs, train/val configs, the
+vector store, strategy wiring, both DataLoaders, checkpointing) lives in
+``config.family_build``; this module keeps only its constants and its model
+wiring. It does not declare a ``seed`` and is unseeded.
 """
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from datetime import date
 
 import polars as pl
 import torch
-from torch.utils.data import DataLoader
 
 from config.env import Env
 from config.experiment import Experiment
+from config.family_build import FamilySpec, assemble_experiment, prepare_parts
 from config.runtime import RunContext
-from data.datasets.retrieval_dataset import (
-    RetrievalDataset,
-    VectorStoreDataset,
-    VectorStoreDatasetConfig,
-)
-from data.datasets.text_token_dataset import (
-    TextTokenDatasetConfig,
-    token_batch_collate,
-)
 from data.datasets.types import TokenBatch
-from data.sources import build_default_source_backend
 from models.retrieval_forecast import (
     AbstractQueryEmbedder,
     RetrievalForecast,
     RetrievalModelConfig,
 )
-from training.checkpointing import MlflowCheckpointProcessor
-from training.losses import BinaryCrossEntropyLoss
 from training.optimizers.specs import AdamWSpec
 from training.schedulers import WarmupCosineSpec
-from training.strategies import ClassificationStrategy, StrategyConfig
-from training.tracking import BinaryClassificationTracker
 
 experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
+
+seed: int | None = None
 
 _SOURCE_NAME = "all-lowercase-2-embedded"
 _X_COLS = ["title_tokens", "abstract_tokens"]
@@ -112,67 +104,45 @@ def build(
     """Build the retrieval-forecast experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
 
-    source = build_default_source_backend(env).get_source(_SOURCE_NAME)
-
-    # Training rows: Medicine only; corpus: all fields with >= 1 citation
-    # (the two filters are deliberately separate expressions so example
-    # scope and corpus scope can differ).
-    examples_filter_expr = _EXAMPLES_FILTER_EXPR
-    corpus_filter_expr = _CORPUS_FILTER_EXPR
-
-    base_dataset_kwargs = {
-        "loc": _SOURCE_NAME,
-        "x": _X_COLS,
-        "y": _Y_COL,
-        "meta_cols": ['field_name', 'cited_by_count'],
-        "filter": examples_filter_expr,
-        "weights": torch.tensor([0.816, 1.291]),
-        "max_len": _MAX_LEN,
-        "pad_token_id": _PAD_TOKEN_ID,
-        "pad": True,
-        "truncate": True,
-        "truncate_method": "drop",
-        "auto_remove": True,
-        "time_col": "publication_date",
-        "id_col": "id",
-        "return_id": True,
-        "return_date": True,
-        "theta": _THETA,
-    }
-
-    train_config = TextTokenDatasetConfig(
-        **base_dataset_kwargs,
-        name="train-retrieval",
-        t_start=date(1950, 1, 1),
-        t_end=date(2015, 1, 1),
-        subsample=subsample,
-    )
-    val_config = TextTokenDatasetConfig(
-        **base_dataset_kwargs,
-        name="val-retrieval",
-        t_start=date(2015, 1, 1),
-        t_end=date(2018, 1, 1),
-        subsample=subsample,
-    )
-    # Vector database: precomputed embeddings of all papers with >= 1
-    # citation, loaded straight from the parquet embedding column.
-    store_config = VectorStoreDatasetConfig(
-        loc=_SOURCE_NAME,
+    spec = FamilySpec(
+        experiment_name=experiment_name,
+        seed=seed,
+        source_name=_SOURCE_NAME,
+        x_cols=_X_COLS,
+        y_col=_Y_COL,
+        meta_cols=['field_name', 'cited_by_count'],
+        examples_filter=_EXAMPLES_FILTER_EXPR,
+        corpus_filter=_CORPUS_FILTER_EXPR,
+        weights=torch.tensor([0.816, 1.291]),
+        theta=_THETA,
+        max_len=_MAX_LEN,
+        pad_token_id=_PAD_TOKEN_ID,
+        train_window=(date(1950, 1, 1), date(2015, 1, 1)),
+        val_window=(date(2015, 1, 1), date(2018, 1, 1)),
+        store_t_start=_STORE_T_START,
+        store_t_end=_STORE_T_END,
         embedding_col=_EMBEDDING_COL,
-        filter=corpus_filter_expr,
-        max_rows=_DB_MAX_ROWS,
-        normalize=True,
-        t_start=_STORE_T_START,
-        t_end=_STORE_T_END,
+        db_max_rows=_DB_MAX_ROWS,
         delta_years=_DELTA_YEARS,
-        name="vector-store",
+        batch_size_train=_BATCH_SIZE_TRAIN,
+        batch_size_val=_BATCH_SIZE_VAL,
+        num_workers=_NUM_WORKERS,
+        persistent_workers=False,
+        accumulation_steps=1,
+        optimizer_spec=AdamWSpec(lr=1e-5, weight_decay=1e-3),
+        scheduler_spec=WarmupCosineSpec(
+            milestones=(2,),
+            warmup_start_factor=1e-5,
+            eta_min=1e-6,
+            epochs=_EPOCHS,
+        ),
+        epochs=_EPOCHS,
+        eval_interval=1,
+        checkpoint_interval=2,
     )
-    store = VectorStoreDataset(config=store_config, source=source)
 
-    train_dataset = RetrievalDataset(config=train_config, source=source)
-    val_dataset = RetrievalDataset(config=val_config, source=source)
+    parts = prepare_parts(spec, runtime, env)
 
     model_config = RetrievalModelConfig(
         n_heads=4,
@@ -199,84 +169,12 @@ def build(
     model = RetrievalForecast(
         config=model_config,
         embedder=embedder,
-        db=store.db,
-        store_search=store.search,
+        db=parts.store.db,
+        store_search=parts.store.search,
         device=device,
         dtype=dtype,
-        store_dates=store.dates,
-        delta_years=store.config.delta_years,
+        store_dates=parts.store.dates,
+        delta_years=parts.store.config.delta_years,
     )
 
-    loss_fn = BinaryCrossEntropyLoss(config=None)
-    tracker = BinaryClassificationTracker(device=device, dtype=dtype)
-
-    if device.type == "cuda":
-        stream = torch.cuda.Stream()
-        stream_context = torch.cuda.stream(stream)
-    else:
-        stream_context = nullcontext()
-
-    optimizer_spec = AdamWSpec(lr=1e-5, weight_decay=1e-3)
-    scheduler_spec = WarmupCosineSpec(
-        milestones=(2,),
-        warmup_start_factor=1e-5,
-        eta_min=1e-6,
-        epochs=_EPOCHS,
-    )
-
-    strategy = ClassificationStrategy(
-        config=StrategyConfig(
-            model=model,
-            loss_fn=loss_fn,
-            tracker=tracker,
-            optimizer_spec=optimizer_spec,
-            scheduler_spec=scheduler_spec,
-            stream=stream_context,
-            device=device,
-            accumulation_steps=1,
-            examples_per_epoch=len(train_dataset),
-            mat_mul_precision="high",
-        )
-    )
-
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=_BATCH_SIZE_TRAIN,
-        num_workers=_NUM_WORKERS,
-        prefetch_factor=4,
-        persistent_workers=False,
-        pin_memory=True,
-        shuffle=True,
-        drop_last=True,
-        collate_fn=token_batch_collate,
-    )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=_BATCH_SIZE_VAL,
-        num_workers=_NUM_WORKERS,
-        prefetch_factor=4,
-        persistent_workers=False,
-        pin_memory=True,
-        shuffle=False,
-        drop_last=False,
-        collate_fn=token_batch_collate,
-    )
-
-    checkpoints = MlflowCheckpointProcessor(
-        artifact_loc=env.artifact_loc,
-        tracking_uri=env.tracking_uri,
-        experiment_name=experiment_name,
-    )
-
-    return Experiment(
-        experiment_name=experiment_name,
-        model=model,
-        strategy=strategy,
-        tracker=tracker,
-        train_loader=train_loader,
-        val_loader=val_loader,
-        checkpoints=checkpoints,
-        epochs=_EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=2,
-    )
+    return assemble_experiment(spec, parts, model, runtime, env)
