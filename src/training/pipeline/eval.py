@@ -277,13 +277,14 @@ def run_eval_pipeline(
             )
             window_loader = DataLoader(
                 dataset=windowed,
-                batch_size=exp.val_loader.batch_size,
+                batch_size=16,  # HOTFIX: fixed windowed batch (was exp.val_loader.batch_size)
                 num_workers=exp.val_loader.num_workers,
                 prefetch_factor=exp.val_loader.prefetch_factor,
                 persistent_workers=exp.val_loader.persistent_workers,
                 pin_memory=exp.val_loader.pin_memory,
                 shuffle=False,
                 drop_last=exp.val_loader.drop_last,
+                collate_fn=exp.val_loader.collate_fn,
             )
 
             export_dir = export_root / f"{current_t_start.year}"
