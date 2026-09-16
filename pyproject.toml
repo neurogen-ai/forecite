@@ -41,7 +41,7 @@ dev = ["pytest>=8.2"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
-norecursedirs = ["worktrees"]
+norecursedirs = ["worktrees", ".*", "build", "dist"]
 
 [tool.uv]
 conflicts = [
