@@ -227,37 +227,6 @@ def test_text_cols_without_max_len_rejected() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _b_forward_picks(
-    retriever: VectorRetriever,
-    q: torch.Tensor,
-    scale: float,
-    dates: torch.Tensor | None,
-    n_candidates: int,
-    ids: torch.Tensor | None,
-    pool_width: int,
-) -> torch.Tensor:
-    """Recompute B's CLaRa hard picks (corpus rows) from VectorRetriever's
-    forward: match each returned vector to its nearest pool row, then map
-    pool slots back through the same masked-argmax loop the tests in
-    tests/test_retrieval_store.py use."""
-    B, N, _ = q.shape
-    selected = retriever(q, scale, dates, n_candidates=n_candidates, ids=ids)
-    out = torch.zeros(B, N, retriever.top_k, dtype=torch.long)
-    for b in range(B):
-        for n in range(N):
-            q_bn = q[b, n]
-            idx = retriever.search(
-                q[b : b + 1, n : n + 1].detach(), pool_width,
-                None if dates is None else dates[b : b + 1],
-                None if ids is None else ids[b : b + 1],
-            )  # (1, 1, pool)
-            pool = retriever.db[idx[0, 0]]  # (pool, DIM)
-            for j in range(retriever.top_k):
-                d = (pool - selected[b, n, j].detach()).abs().sum(-1).argmin()
-                out[b, n, j] = idx[0, 0, d]
-    return out
-
-
 def test_pick_equals_b_forward_hard_picks(tmp_path: Path) -> None:
     torch.manual_seed(30)
     path = tmp_path / "store"
@@ -276,10 +245,21 @@ def test_pick_equals_b_forward_hard_picks(tmp_path: Path) -> None:
         dim=-1,
     )
     dates = torch.tensor([store.dates.max().item() + 400.0] * 3)
-    ids = torch.tensor([5.0, 11.0, 42.0])
-    picks = c_ret.pick(q, 0.07, dates, n_candidates=8, ids=ids)
-    expected = _b_forward_picks(b_ret, q, 0.07, dates, 8, ids, 8)
-    assert torch.equal(picks, expected)
+    # Both retrievers draw from the run's global stream (F5): reseed before
+    # each call so both see identical noise and therefore identical pools.
+    torch.manual_seed(310)
+    selected = b_ret(q, 0.07, dates, n_candidates=8)  # (B, N, K, D)
+    torch.manual_seed(310)
+    picks = c_ret.pick(q, 0.07, dates, n_candidates=8)  # (B, N, K)
+    # C's forward value is the picked corpus rows' vectors, exactly what
+    # B's ST forward gathers (z_hard @ pool). Comparing the gathered
+    # vectors, not slot indices: the fixture contains duplicate vectors,
+    # so a vector -> slot match is not injective.
+    expected = store.db[picks].to(selected.dtype)
+    # allclose, not equal: B's gathered value rides through its einsum
+    # path and picks up ~1e-8 fp rounding; a genuinely different pick
+    # would differ at O(1).
+    assert torch.allclose(selected, expected, atol=1e-6)
 
 
 def test_pick_respects_delta_cutoff(tmp_path: Path) -> None:
@@ -301,8 +281,7 @@ def test_pick_respects_delta_cutoff(tmp_path: Path) -> None:
         store.dates.max().item(),          # full delta applies
         store.dates.min().item() - 10.0,   # ladder 2 drops the filter
     ])
-    picks = retriever.pick(q, 0.07, example_dates, n_candidates=8,
-                           ids=torch.tensor([1.0, 2.0]))
+    picks = retriever.pick(q, 0.07, example_dates, n_candidates=8)
     cutoff = example_dates[0] - 365.25
     row0 = picks[0].reshape(-1)
     assert (store.dates[row0] <= cutoff).all()
@@ -323,8 +302,7 @@ def test_pick_distinct_per_query(tmp_path: Path) -> None:
         torch.randn(1, 2, DIM, generator=torch.Generator().manual_seed(33)),
         dim=-1,
     )
-    picks = retriever.pick(q, 0.07, None, n_candidates=8,
-                           ids=torch.tensor([1.0]))
+    picks = retriever.pick(q, 0.07, None, n_candidates=8)
     assert picks.shape == (1, 2, 3)
     for n in range(2):
         assert len(set(picks[0, n].tolist())) == 3
@@ -496,7 +474,7 @@ def test_c_variant_kv_length_and_mask() -> None:
 
     q = model.embedder(batch.x, batch.mask)
     picks = model.retriever.pick(
-        q, cfg.scale, None, n_candidates=cfg.n_candidates, ids=batch.id
+        q, cfg.scale, None, n_candidates=cfg.n_candidates
     )
     assert picks.shape == (3, cfg.n_queries, cfg.top_k)
     kv_len = cfg.n_queries * cfg.top_k * cfg.contract_len
@@ -537,7 +515,7 @@ def test_all_pad_doc_keeps_gradients_finite_on_backward() -> None:
     batch = _tiny_batch(cfg, dates=None)
     q = model.embedder(batch.x, batch.mask)
     picks = model.retriever.pick(
-        q, cfg.scale, None, n_candidates=cfg.n_candidates, ids=batch.id
+        q, cfg.scale, None, n_candidates=cfg.n_candidates
     )
     # Deterministically force one picked doc all-pad.
     model.store_texts[picks[0, 0, 0]] = 0
@@ -594,7 +572,7 @@ def test_c_variant_with_delta_filter(tmp_path: Path) -> None:
     # Every pick (example 0 and 1) is at least delta_years old.
     picks = model.retriever.pick(
         model.embedder(x, mask), cfg.scale, dates,
-        n_candidates=cfg.n_candidates, ids=batch.id,
+        n_candidates=cfg.n_candidates,
     )
     cutoffs = dates - 365.25
     for b in range(2):
