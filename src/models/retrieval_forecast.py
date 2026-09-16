@@ -373,22 +373,6 @@ class VectorRetriever(nn.Module):
             )
         return cutoff
 
-    @staticmethod
-    def _batch_seed(ids: Tensor) -> int:
-        """Deterministic per-batch seed folded from the batch's example ids.
-
-        Pool selection must be a pure function of (batch ids, corpus state)
-        so a resumed run (whose checkpoint payload carries no RNG state,
-        verified for src/training/checkpointing/mlflow_store.py) selects
-        the same pools for the same batches. Python's ``hash()`` is
-        salted per process, so the fold uses wrapping int64 arithmetic
-        (a splitmix-style multiply-add) on the ids themselves; torch
-        integer overflow wraps deterministically on every backend.
-        """
-        ids64 = ids.detach().reshape(-1).long()
-        mixed = ids64 * 6364136223846793005 + 1442695040888963407
-        return int(mixed.sum().item()) % (2**63 - 1)
-
     @torch.no_grad()
     def search(
         self,
@@ -408,9 +392,10 @@ class VectorRetriever(nn.Module):
         ``-1`` labels for the missing slots (which index-wrap to the last
         row), so that corner raises instead.
 
-        ``ids`` is ``(B,)`` example ids, required for the "random" and
-        "mixed" strategies (the Gumbel seed is folded from them, so the
-        pool is reproducible across checkpoint resume). Strategy scope
+        Random and mixed draw their Gumbel noise from the run's seeded
+        global torch stream (the loader seeds it from the module seed
+        before ``build()``), not from a per-batch fold. ``ids`` is legacy
+        threading with no remaining consumer. Strategy scope
         (AD1): random/mixed apply ONLY to the date-filtered exact path
         below. On the no-dates path they fall back to "nearest" with a
         once-only warning: the FAISS store path returns indices only (no
@@ -467,34 +452,20 @@ class VectorRetriever(nn.Module):
         if strategy == "nearest":
             _, idx = torch.topk(scores, k=k_pool, dim=-1)
             return idx.reshape(B, N, k_pool)
-        if ids is None:
-            raise ValueError(
-                f"candidate_strategy={strategy!r} requires example ids "
-                "(the Gumbel seed is folded from the batch's ids so pool "
-                "selection survives checkpoint resume); thread TokenBatch.id "
-                "into the retriever"
-            )
-        # Seeded Gumbel noise (AD3): a pure function of the batch ids, so
-        # the pool is identical for the same batch on resume. Perturbing
-        # the masked fp32 scores reuses torch.topk (no multinomial: no
-        # graph-break risk and no per-row host sync); -inf slots stay -inf
-        # under the perturbation, so pool purity is preserved exactly.
+        # Run-stream Gumbel noise (F5): the draw joins the run's seeded
+        # global torch stream (seeded by the loader from the module seed
+        # before ``build()``), so pool selection shares the run's RNG
+        # instead of a per-batch id fold. Resume pool stability is
+        # consciously traded away (ratified). Perturbing the masked fp32
+        # scores reuses torch.topk (no multinomial: no graph-break risk
+        # and no per-row host sync); -inf slots stay -inf under the
+        # perturbation, so pool purity is preserved exactly.
         # GUMBEL_TAU smooths the sampling distribution (see its comment);
         # -inf / tau stays -inf, so the masked rows can never win.
-        # Noise is drawn on the scores' device with a same-device
-        # generator: the historical CPU-side (B*N, M) rand plus H2D copy
-        # ran on every search call and dominated the random/mixed path.
-        # Reproducibility across checkpoint resume is preserved (same seed
-        # folded from the batch ids on the same device); the draw differs
-        # from the historical CPU stream, so pools are not byte-identical
-        # across device types.
-        gen = torch.Generator(device=scores.device)
-        gen.manual_seed(self._batch_seed(ids))
         gumbel = -torch.log(
             -torch.log(
                 torch.rand(
                     scores.shape,
-                    generator=gen,
                     device=scores.device,
                     dtype=torch.float32,
                 )
@@ -541,8 +512,8 @@ class VectorRetriever(nn.Module):
         CLaRa straight-through top-k over the stage-1 candidate pool
         (Algorithm 1 of He et al., 2026). Forward value: exactly the
         hard-picked pool vectors. Backward: softmax gradient over the
-        masked pool, reaching ``q``. ``ids`` (the batch's example ids) is
-        forwarded to :meth:`search` for the seeded random/mixed strategies.
+        masked pool, reaching ``q``. Random and mixed pool selection
+        draws from the run's seeded global torch stream.
         """
         B, N, _ = q.shape
         C = n_candidates if n_candidates is not None else self.top_k

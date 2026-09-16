@@ -18,12 +18,11 @@ Covers:
   forward output equals the hard gather exactly (no soft contamination),
   the k hard picks are distinct, and the autograd gradient through the ST
   path matches a hand-derived gradient on a tiny fixture,
-- the v2.4.0 ``candidate_strategy`` pool selection (random = seeded
+- the v2.4.0 ``candidate_strategy`` pool selection (random =
   Gumbel-perturbed top-k, mixed = one nearest-majority pool with a fixed
-  random minority): pool purity holds under random/mixed, pools are a
-  pure function of (batch ids, corpus state), the nearest path is
-  byte-identical to the pre-2.4 behaviour, and the no-dates path ignores
-  the strategy,
+  random minority): pool purity holds under random/mixed, the Gumbel
+  noise draws from the run's seeded global torch stream (F5), and the
+  no-dates path ignores the strategy,
 - ``return_date=True`` plumbing through ``RetrievalDataset`` and
   ``token_batch_collate``,
 - the ``RetrievalForecast`` dim guard and end-to-end gradient flow with the
@@ -357,7 +356,8 @@ def test_random_pool_excludes_disallowed_rows(tmp_path: Path) -> None:
         torch.randn(1, 2, DIM, generator=torch.Generator().manual_seed(16)),
         dim=-1,
     )
-    idx = retriever.search(q, 8, example_dates, ids=torch.tensor([7.0]))
+    torch.manual_seed(23)  # draw joins the run's global stream (F5)
+    idx = retriever.search(q, 8, example_dates)
 
     assert idx.shape == (1, 2, 5), "pool must shrink to the eligible count"
     assert (store.dates[idx.reshape(-1)] <= cutoff).all(), (
@@ -365,11 +365,14 @@ def test_random_pool_excludes_disallowed_rows(tmp_path: Path) -> None:
     )
 
 
-def test_random_pool_is_a_pure_function_of_ids(tmp_path: Path) -> None:
-    """Determinism: same batch ids + same corpus -> identical pool, across
-    repeat calls and across retriever instances (the Gumbel generator is
-    folded from the ids, not from global RNG state, so a resumed run whose
-    checkpoint carries no RNG state still reproduces the same pools)."""
+def test_random_pool_is_reproducible_under_seeded_stream(
+    tmp_path: Path,
+) -> None:
+    """Determinism (F5 contract): same global-stream position + same corpus
+    -> identical pool, across repeat calls and across retriever instances.
+    The draw joins the run's seeded torch stream, so reseeding to the same
+    position reproduces the pool; resume stability is consciously traded
+    away (ratified)."""
     _write_store_parquet(path := tmp_path / "store")
     store = _store(path)
     kwargs = dict(
@@ -385,15 +388,20 @@ def test_random_pool_is_a_pure_function_of_ids(tmp_path: Path) -> None:
         dim=-1,
     )
     dates = _all_eligible_date(store).expand(3)
-    ids = torch.tensor([3.0, 11.0, 42.0])
-    assert torch.equal(r1.search(q, 8, dates, ids), r1.search(q, 8, dates, ids))
-    assert torch.equal(r1.search(q, 8, dates, ids), r2.search(q, 8, dates, ids))
+    torch.manual_seed(24)
+    pool1 = r1.search(q, 8, dates)
+    torch.manual_seed(24)
+    pool2 = r1.search(q, 8, dates)
+    torch.manual_seed(24)
+    pool3 = r2.search(q, 8, dates)
+    assert torch.equal(pool1, pool2)
+    assert torch.equal(pool1, pool3)
 
 
-def test_random_pool_varies_with_ids(tmp_path: Path) -> None:
-    """Different batch ids -> (probabilistically) different random pools.
-    With 24 eligible rows and a pool of 8, two independent Gumbel draws
-    colliding on the whole pool is vanishingly unlikely."""
+def test_random_pool_varies_with_stream_position(tmp_path: Path) -> None:
+    """Different global-stream positions -> (probabilistically) different
+    random pools. With 24 eligible rows and a pool of 8, two independent
+    Gumbel draws colliding on the whole pool is vanishingly unlikely."""
     _write_store_parquet(path := tmp_path / "store")
     store = _store(path)
     retriever = VectorRetriever(
@@ -405,10 +413,12 @@ def test_random_pool_varies_with_ids(tmp_path: Path) -> None:
         dim=-1,
     )
     dates = _all_eligible_date(store)
-    idx_a = retriever.search(q, 8, dates, ids=torch.tensor([1.0]))
-    idx_b = retriever.search(q, 8, dates, ids=torch.tensor([2.0]))
+    torch.manual_seed(25)
+    idx_a = retriever.search(q, 8, dates)
+    torch.manual_seed(26)
+    idx_b = retriever.search(q, 8, dates)
     assert not torch.equal(idx_a, idx_b), (
-        "different batch ids must (probabilistically) change the pool"
+        "different stream positions must (probabilistically) change the pool"
     )
     # ...but stay valid pools over the same corpus.
     for idx in (idx_a, idx_b):
@@ -438,9 +448,9 @@ def test_mixed_pool_composition_at_fixed_ratio(tmp_path: Path) -> None:
         dim=-1,
     )
     dates = _all_eligible_date(store)
-    ids = torch.tensor([5.0])
     nearest_idx = nearest_r.search(q, n_cand, dates)  # (1, 2, 8)
-    mixed_idx = mixed_r.search(q, n_cand, dates, ids=ids)  # (1, 2, 8)
+    torch.manual_seed(27)  # draw joins the run's global stream (F5)
+    mixed_idx = mixed_r.search(q, n_cand, dates)  # (1, 2, 8)
 
     n_rand = int(n_cand * MIXED_RANDOM_RATIO)  # 2 of 8
     n_nearest = n_cand - n_rand  # 6 of 8
@@ -476,16 +486,15 @@ def test_mixed_degrades_to_nearest_when_pool_equals_topk(tmp_path: Path) -> None
         dim=-1,
     )
     dates = _all_eligible_date(store)
-    ids = torch.tensor([9.0])
     assert torch.equal(
-        mixed_r.search(q, _TOP_K, dates, ids=ids),
+        mixed_r.search(q, _TOP_K, dates),
         nearest_r.search(q, _TOP_K, dates),
     )
 
 
-def test_nearest_path_is_byte_identical_with_ids(tmp_path: Path) -> None:
-    """AD2: the default 'nearest' strategy is unchanged - passing example
-    ids must not alter the pre-2.4 masked top-k at all."""
+def test_nearest_path_is_byte_identical_masked_topk(tmp_path: Path) -> None:
+    """AD2: the default 'nearest' strategy is the plain pre-2.4 masked
+    top-k - the strategy plumbing must not perturb it at all."""
     _write_store_parquet(path := tmp_path / "store")
     store = _store(path)
     retriever = VectorRetriever(
@@ -500,24 +509,16 @@ def test_nearest_path_is_byte_identical_with_ids(tmp_path: Path) -> None:
         store.dates.min().item() + 750.0,
         store.dates.max().item() + 400.0,
     ])
-    with_ids = retriever.search(q, 8, example_dates, ids=torch.tensor([1.0, 2.0]))
-    without_ids = retriever.search(q, 8, example_dates)
-    assert torch.equal(with_ids, without_ids)
-
-
-def test_random_and_mixed_require_ids(tmp_path: Path) -> None:
-    """The Gumbel seed is folded from the batch ids; random/mixed without
-    ids cannot be reproducible, so they raise instead of silently degrading."""
-    _write_store_parquet(path := tmp_path / "store")
-    store = _store(path)
-    for strategy in ("random", "mixed"):
-        retriever = VectorRetriever(
-            store.db, _TOP_K, None, torch.device("cpu"),
-            dates=store.dates, delta_years=1.0, candidate_strategy=strategy,
-        )
-        q = torch.randn(1, 1, DIM)
-        with pytest.raises(ValueError, match="example ids"):
-            retriever.search(q, _TOP_K, _all_eligible_date(store))
+    idx = retriever.search(q, 8, example_dates)
+    flat = q.detach().reshape(4, -1).float()
+    cutoff = retriever._effective_cutoffs(example_dates, 4)
+    allowed = retriever.dates_buf[None, :] <= cutoff[:, None]
+    scores = (flat @ retriever.db.float().T).masked_fill(
+        ~allowed, float("-inf")
+    )
+    k_pool = min(8, int(allowed.sum(dim=1).min().item()))
+    expected = torch.topk(scores, k=k_pool, dim=-1).indices.reshape(2, 2, k_pool)
+    assert torch.equal(idx, expected)
 
 
 def test_no_dates_path_ignores_strategy(tmp_path: Path) -> None:
@@ -538,7 +539,7 @@ def test_no_dates_path_ignores_strategy(tmp_path: Path) -> None:
         dim=-1,
     )
     assert torch.equal(
-        random_r.search(q, _TOP_K, None, ids=torch.tensor([1.0, 2.0])),
+        random_r.search(q, _TOP_K, None),
         nearest_r.search(q, _TOP_K, None),
     )
 
@@ -584,12 +585,11 @@ def test_st_forward_random_pool_respects_delta_filter() -> None:
             db_dates.max().item(), db_dates.max().item() - 300.0
         ])
         cutoffs = example_dates - 365.25
-        ids = torch.tensor([3.0, 8.0])
-        selected = retriever(q, 0.07, example_dates, n_candidates=8, ids=ids)
+        selected = retriever(q, 0.07, example_dates, n_candidates=8)
         assert selected.shape == (2, 2, 3, DIM)
         for b in range(2):
             pool_idx = retriever.search(
-                q[b : b + 1], 8, example_dates[b : b + 1], ids=ids[b : b + 1]
+                q[b : b + 1], 8, example_dates[b : b + 1]
             )
             pool = retriever.db[pool_idx]  # (1, 2, 8, DIM)
             for n in range(2):
