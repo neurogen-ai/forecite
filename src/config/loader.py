@@ -94,6 +94,36 @@ def _load_module_from_path(module_name: str, path: Path) -> Any:
     return module
 
 
+def _validate_and_build(
+    module: Any,
+    subject: str,
+    build_desc: str,
+    runtime: RunContext,
+    env: Env,
+) -> Experiment[Any]:
+    """Shared validate-and-build block behind both load paths.
+
+    ``subject`` names the experiment in error messages (``"Experiment 'name'"``
+    vs ``"Experiment file"``); ``build_desc`` is ``".build()"`` or
+    ``" build()"`` matching each path's existing wording. Future shared steps
+    (e.g. seed application) belong here, not in the callers.
+    """
+    experiment_name = getattr(module, "experiment_name", None)
+    build = getattr(module, "build", None)
+
+    if not isinstance(experiment_name, str):
+        raise ValueError(f"{subject} must declare a string 'experiment_name'")
+    if not callable(build):
+        raise ValueError(
+            f"{subject} must define a callable 'build(runtime, env)'"
+        )
+
+    experiment = build(runtime, env)
+    if not isinstance(experiment, Experiment):
+        raise ValueError(f"{subject}{build_desc} must return an Experiment instance")
+    return experiment
+
+
 def load_experiment(
     name: str,
     runtime: RunContext,
@@ -109,24 +139,9 @@ def load_experiment(
 
     module = _load_module_from_path(f"config.experiments.{name}", module_path)
 
-    experiment_name = getattr(module, "experiment_name", None)
-    build = getattr(module, "build", None)
-
-    if not isinstance(experiment_name, str):
-        raise ValueError(
-            f"Experiment {name!r} must declare a string 'experiment_name'"
-        )
-    if not callable(build):
-        raise ValueError(
-            f"Experiment {name!r} must define a callable 'build(runtime, env)'"
-        )
-
-    experiment = build(runtime, env)
-    if not isinstance(experiment, Experiment):
-        raise ValueError(
-            f"Experiment {name!r}.build() must return an Experiment instance"
-        )
-    return experiment
+    return _validate_and_build(
+        module, f"Experiment {name!r}", ".build()", runtime, env
+    )
 
 
 def load_experiment_from_path(
@@ -144,17 +159,4 @@ def load_experiment_from_path(
     module_name = f"config.experiments._artifact.{path.stem}"
     module = _load_module_from_path(module_name, path)
 
-    experiment_name = getattr(module, "experiment_name", None)
-    build = getattr(module, "build", None)
-
-    if not isinstance(experiment_name, str):
-        raise ValueError("Experiment file must declare a string 'experiment_name'")
-    if not callable(build):
-        raise ValueError(
-            "Experiment file must define a callable 'build(runtime, env)'"
-        )
-
-    experiment = build(runtime, env)
-    if not isinstance(experiment, Experiment):
-        raise ValueError("Experiment file build() must return an Experiment instance")
-    return experiment
+    return _validate_and_build(module, "Experiment file", " build()", runtime, env)
