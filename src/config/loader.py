@@ -5,16 +5,15 @@ from __future__ import annotations
 import importlib.util
 import tomllib
 from pathlib import Path
-from typing import Any
-
-import numpy as np
-import torch
+from typing import TYPE_CHECKING, Any
 
 from utils.get_root_dir import get_root_dir
 
 from .env import Env
-from .experiment import Experiment
-from .runtime import RunContext
+
+if TYPE_CHECKING:
+    from .experiment import Experiment
+    from .runtime import RunContext
 
 
 _EXPERIMENTS_DIR = Path(__file__).with_name("experiments")
@@ -125,12 +124,19 @@ def _validate_and_build(
         )
 
     if seed is not None:
+        # Body imports keep the loader torch-free on the CLI import path
+        # (docs/design/lazy-import-boundary.md); seeding needs the heavies.
+        import numpy as np
+        import torch
+
         # torch stubs type manual_seed loosely in this torch build; the call is
         # still the documented way to seed the global generator.
         torch.manual_seed(seed)  # pyright: ignore[reportUnknownMemberType]
         np.random.seed(seed)
 
     experiment = build(runtime, env)
+    from .experiment import Experiment
+
     if not isinstance(experiment, Experiment):
         raise ValueError(f"{subject}{build_desc} must return an Experiment instance")
     if experiment.seed != seed:
