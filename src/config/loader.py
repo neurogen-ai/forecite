@@ -108,8 +108,8 @@ def _validate_and_build(
 
     ``subject`` names the experiment in error messages (``"Experiment 'name'"``
     vs ``"Experiment file"``); ``build_desc`` is ``".build()"`` or
-    ``" build()"`` matching each path's existing wording. Future shared steps
-    (e.g. seed application) belong here, not in the callers.
+    ``" build()"`` matching each path's existing wording. Future shared contract
+    steps belong here, not in the callers (seed application already lives here).
     """
     experiment_name = getattr(module, "experiment_name", None)
     seed = getattr(module, "seed", None)
