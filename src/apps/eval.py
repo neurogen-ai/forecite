@@ -7,8 +7,6 @@ from pathlib import Path
 import typer
 
 from config.env import load_env
-from runtime.factory import build_runtime
-from training.pipeline.eval import EvalJob
 from utils.logging import setup_logger
 
 logger = getLogger(__name__)
@@ -71,6 +69,9 @@ def main(
     assert interval is not None, "Provide an interval"
     assert start_date or not interval, "Specify an interval with start_date"
     assert interval or not end_date, "Specify an end_date with interval"
+
+    from runtime.factory import build_runtime
+    from training.pipeline.eval import EvalJob
 
     env = load_env(
         overrides={

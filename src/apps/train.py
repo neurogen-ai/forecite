@@ -7,8 +7,6 @@ from pathlib import Path
 import typer
 
 from config.env import load_env
-from runtime.factory import build_runtime
-from training.pipeline.train import TrainJob
 from utils import get_root_dir
 from utils.logging import setup_logger
 
@@ -125,6 +123,9 @@ def main(
     assert (load_id and load_epoch is not None) or (
         load_epoch is None and not load_id
     ), "load id/epoch only work together"
+
+    from runtime.factory import build_runtime
+    from training.pipeline.train import TrainJob
 
     env = load_env(
         overrides={
