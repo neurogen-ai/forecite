@@ -40,4 +40,7 @@ weights/
 
 # Per-experiment config files: instance values stay out of history.
 src/config/experiment_configs/*
+
+# The owner's sweep spec: instance values stay out of history (AD5).
+src/config/tune.py
 !src/config/experiment_configs/__init__.py
