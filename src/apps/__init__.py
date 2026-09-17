@@ -3,9 +3,11 @@ from .engineer import app as engineer
 from .eval import app as eval
 from .preprocess import app as preprocess
 from .train import app as train
+from .tune import app as tune
 
 __all__ = [
     "train",
+    "tune",
     "preprocess",
     "describe",
     "engineer",

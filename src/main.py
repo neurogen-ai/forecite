@@ -2,7 +2,7 @@
 import tomllib
 import typer
 
-from apps import describe, engineer, eval, train
+from apps import describe, engineer, eval, train, tune
 from apps.preprocess import main as preprocess_main
 from config.loader import available_experiments, resolve_experiment_name
 from utils.get_root_dir import get_root_dir
@@ -17,6 +17,7 @@ app.add_typer(engineer, name="engineer")
 app.add_typer(eval, name="eval")
 # app.add_typer(chat, name="chat")
 app.add_typer(train, name="train")
+app.add_typer(tune, name="tune")
 
 
 def _toml_experiment() -> str | None:
