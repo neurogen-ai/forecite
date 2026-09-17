@@ -84,7 +84,6 @@ from data.datasets.types import TokenBatch
 from data.sources import build_default_source_backend
 from models.retrieval_forecast_e2 import (
     RetrievalForecastE2,
-    RetrievalModelConfigE2,
 )
 from training.checkpointing import MlflowLocalCheckpointProcessor
 from training.losses import BinaryCrossEntropyLoss

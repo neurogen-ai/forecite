@@ -25,6 +25,7 @@ the example's precomputed ``abstract_embedding``.
 from __future__ import annotations
 
 from contextlib import nullcontext
+from datetime import date
 
 import torch
 from torch.utils.data import DataLoader

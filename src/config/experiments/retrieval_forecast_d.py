@@ -99,6 +99,7 @@ from config.experiment_configs.retrieval_forecast_d import (
     _EMBEDDING_COL,
     _EMBEDDING_DIM,
     _EPOCHS,
+    _EVAL_INTERVAL,
     _EXAMPLES_FILTER_EXPR,
     _FORECASTER_CROSS_AFTER,
     _FORECASTER_CROSS_EVERY,

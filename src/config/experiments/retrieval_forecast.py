@@ -40,8 +40,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import torch
-
 from config.env import Env
 from config.experiment import Experiment
 from config.experiment_configs.retrieval_forecast import (

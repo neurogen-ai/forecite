@@ -99,6 +99,7 @@ from config.experiment_configs.retrieval_forecast_c import (
     _EMBEDDER_N_LAYERS,
     _ENCODER_N_LAYERS,
     _EPOCHS,
+    _EVAL_INTERVAL,
     _EXAMPLES_FILTER_EXPR,
     _FORECASTER_CROSS_AFTER,
     _FORECASTER_CROSS_EVERY,

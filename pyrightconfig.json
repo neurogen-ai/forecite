@@ -5,7 +5,8 @@
     "**/node_modules",
     "**/__pycache__",
     "src/experimental",
-    "src/typestubs"
+    "src/typestubs",
+    "src/config/experiment_configs"
   ],
 
   "ignore": ["src/oldstuff"],
