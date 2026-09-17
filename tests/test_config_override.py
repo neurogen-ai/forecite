@@ -1,13 +1,101 @@
-"""Tests for the exec-and-pin config redirect (v2.6a branch A, commit 1)."""
+"""Tests for the exec-and-pin config redirect (v2.6a branch A).
+
+``TestRedirectedBuild`` pins success criterion 1 (and checks descope
+trigger 1): a real experiment module loads with one config value overridden
+via ``config_override`` and ``build()`` succeeds, following the build-probe
+pattern of ``tests/test_family_freeze_probe.py`` (its synthetic corpus
+fixture is mirrored here so no staged data is needed).
+"""
 
 from __future__ import annotations
 
 import importlib
 import sys
+from datetime import date
+from pathlib import Path
 
+import numpy as np
+import polars as pl
 import pytest
 
 from config.override import config_override
+
+_EXPERIMENT_STEM = "retrieval_forecast"
+_SOURCE_DIR = "all-lowercase-2-embedded"
+
+
+def _synthetic_corpus() -> pl.DataFrame:
+    """A tiny corpus covering the variant's filters and time windows
+    (mirrors tests/test_family_freeze_probe.py::_synthetic_corpus)."""
+    rng = np.random.default_rng(0)
+    rows = []
+    for i, year in enumerate([1951, 1960, 1975, 1990, 2000, 2010, 2016, 2017]):
+        rows.append(
+            {
+                "id": f"me-{i}",
+                "title_tokens": [10, 11, 12][: 1 + i % 3],
+                "abstract_tokens": [20, 21, 22, 23][: 1 + i % 4],
+                "citation_normalized_percentile": 0.1 + 0.1 * i,
+                "cited_by_count": i + 1,
+                "field_name": "Medicine",
+                "publication_date": date(year, 6, 15),
+                "abstract_embedding": [
+                    float(x) for x in rng.standard_normal(768)
+                ],
+                "title_abstract_embedding": [
+                    float(x) for x in rng.standard_normal(768)
+                ],
+            }
+        )
+    return pl.DataFrame(rows)
+
+
+@pytest.fixture(scope="module")
+def probe_env(tmp_path_factory: pytest.TempPathFactory):
+    from config.env import Env
+
+    root = tmp_path_factory.mktemp("config-override-probe")
+    target = root / _SOURCE_DIR
+    target.mkdir()
+    _synthetic_corpus().write_parquet(target / "part.0.parquet")
+    return Env(
+        tracking_uri="file:///nonexistent-config-override-probe-mlruns",
+        artifact_loc=root / "artifacts",
+        source={"default": "local", "local": {"base_dir": str(root)}},
+    )
+
+
+class TestRedirectedBuild:
+    def test_build_succeeds_with_one_overridden_config_value(
+        self, probe_env
+    ) -> None:
+        import torch
+
+        from config.loader import load_experiment_from_path
+        from config.runtime import RunContext
+
+        base = (
+            Path("src/config/experiment_configs/retrieval_forecast.py")
+            .read_bytes()
+        )
+        assert b"_EPOCHS = 10" in base
+        overridden = base.replace(b"_EPOCHS = 10", b"_EPOCHS = 11")
+        runtime = RunContext(device=torch.device("cpu"), dtype=torch.float32)
+        with config_override(_EXPERIMENT_STEM, overridden):
+            experiment = load_experiment_from_path(
+                Path("src/config/experiments/retrieval_forecast.py"),
+                runtime,
+                env=probe_env,
+            )
+            # The override reached the built graph: the temp config's
+            # _EPOCHS (11) wins over the base file's 10.
+            assert experiment.epochs == 11
+        # Prior binding restored, so later loads see the base config again.
+        from config.experiment_configs.retrieval_forecast import (  # noqa: PLC0415
+            _EPOCHS,
+        )
+
+        assert _EPOCHS == 10  # noqa: SLF001
 
 
 def _config_module(stem: str) -> object:
