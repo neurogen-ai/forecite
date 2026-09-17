@@ -45,98 +45,103 @@ no paper retrieves neighbours from its own future (or itself).
 
 Shared plumbing (source resolution, dataset kwargs, train/val configs, the
 vector store, strategy wiring, both DataLoaders, checkpointing) lives in
-``config.family_build``; this module keeps only its constants and its model
-wiring. It declares ``seed = None`` (unseeded today); the helper's assemble
-step copies the declared seed onto the Experiment.
+``config.family_build``; this module keeps only its identity and its model
+wiring. Every constant and config object comes from the per-experiment
+config file ``config/experiment_configs/retrieval_forecast_b.py``. It
+declares ``seed = None`` (unseeded today) in the config file, imported here;
+the helper's assemble step copies the declared seed onto the Experiment.
 """
 
 from __future__ import annotations
 
-from datetime import date
-
-import polars as pl
-import torch
+from dataclasses import replace
 
 from config.env import Env
 from config.experiment import Experiment
-from config.family_build import FamilySpec, assemble_experiment, prepare_parts
+from config.experiment_configs.retrieval_forecast_b import (
+    FAMILY_SPEC as _family_spec,
+    MODEL_CONFIG as _model_config,
+    _ACC_STEPS,
+    _BATCH_SIZE_TRAIN,
+    _BATCH_SIZE_VAL,
+    _CORPUS_FILTER_EXPR,
+    _DB_MAX_ROWS,
+    _DELTA_YEARS,
+    _EMBEDDING_COL,
+    _EMBEDDING_DIM,
+    _EMBEDDER_CROSS_AFTER,
+    _EMBEDDER_CROSS_EVERY,
+    _EMBEDDER_CROSS_UNTIL,
+    _EMBEDDER_N_LAYERS,
+    _EPOCHS,
+    _EXAMPLES_FILTER_EXPR,
+    _FORECASTER_CROSS_AFTER,
+    _FORECASTER_CROSS_EVERY,
+    _FORECASTER_CROSS_UNTIL,
+    _MAX_LEN,
+    _N_CANDIDATES,
+    _N_QUERIES,
+    _NUM_WORKERS,
+    _PAD_TOKEN_ID,
+    _SOURCE_NAME,
+    _STORE_T_END,
+    _STORE_T_START,
+    _THETA,
+    _TOP_K,
+    _X_COLS,
+    _Y_COL,
+)
+from config.family_build import assemble_experiment, prepare_parts
 from config.runtime import RunContext
+from data.datasets.types import TokenBatch
+from models.retrieval_forecast_b import DeepQueryEmbedder, RetrievalForecastB
 from training.losses import BinaryCrossEntropyLoss
 from training.tracking import BinaryClassificationTracker
-from data.datasets.types import TokenBatch
-from models.retrieval_forecast_b import (
-    DeepQueryEmbedder,
-    RetrievalForecastB,
-    RetrievalModelConfigB,
-)
-from training.optimizers.specs import AdamWSpec
-from training.schedulers import WarmupCosineSpec
 
 experiment_name: str = "RetrievalForecastB-cited-gr-1-theta-5"
 
 seed: int | None = None
 
-_SOURCE_NAME = "chemistry-lowercase-2-preprocessed"
-_X_COLS = ["title_tokens", "abstract_tokens"]
-_Y_COL = ["citation_normalized_percentile"]
-_MAX_LEN = 256
-_PAD_TOKEN_ID = 0  # Must match the tokenizer used during preprocessing.
-_BATCH_SIZE_TRAIN = 32
-_BATCH_SIZE_VAL = 64
-_ACC_STEPS = 1024 // _BATCH_SIZE_TRAIN
-_NUM_WORKERS = 2
-_EPOCHS = 8
+spec = replace(_family_spec, experiment_name=experiment_name, seed=seed)
 
-# Retrieval hyperparameters.
-_N_QUERIES = 64  # N: query embeddings per paper
-_TOP_K = 2  # vectors selected per query -> retrieved sequence length 32
+model_config = _model_config
 
-# Deep ("B") interleaving schedules (v2.5). Layer i of a sub-model's block
-# stack carries a cross-attention sub-layer iff after <= i < until and
-# (i - after) % every == 0 (after inclusionary, until exclusionary, matching
-# Python range; None until means the whole stack). The embedder schedule
-# governs latent self-attention blocks AFTER the single cross-read; the
-# forecaster schedule governs cross-attention inside the stacked predictor
-# blocks (the entry cross-attention is always present, as in "A").
-_EMBEDDER_N_LAYERS = 2  # latent self-attention blocks in the deep embedder
-_EMBEDDER_CROSS_EVERY = 1
-_EMBEDDER_CROSS_AFTER = 0
-_EMBEDDER_CROSS_UNTIL = None  # None -> every embedder block re-crosses
-_FORECASTER_CROSS_EVERY = 2
-_FORECASTER_CROSS_AFTER = 0
-_FORECASTER_CROSS_UNTIL = None  # None -> up to n_layers
-_N_CANDIDATES = 2_000  # stage-1 pool size for the CLaRa ST top-k (paper: 20)
-_DB_MAX_ROWS = 2_000_000  # cap on corpus vectors loaded into the database
-_EMBEDDING_COL = "title_abstract_embedding"  # precomputed parquet embedding column
-_EMBEDDING_DIM = 768  # output dim of the registered preprocess embedders
-_DELTA_YEARS = 1.0  # retrieved rows must be >= this many years older
-
-# Corpus time bounds (independent of the example datasets' windows). The
-# store defaults to no bound; pinning t_end to the val window's end keeps
-# future papers out of the corpus even for ladder-relaxed examples.
-_STORE_T_START = date(1970, 1, 1)
-_STORE_T_END = date(2020, 1, 1)
-
-# Corpus scope vs example scope: two deliberately separate filter
-# expressions so the corpus can stay wider than the training rows (AD4:
-# widening is a config change here, not a CLI surface).
-# - Examples: Medicine papers with >= 1 citation.
-# - Corpus: all papers with >= 1 citation, no field restriction.
-_EXAMPLES_FILTER_EXPR = (
-    (pl.col('cited_by_count') >= 1) & (pl.col('field_name') == 'Chemistry')
-)
-_CORPUS_FILTER_EXPR = (
-    (pl.col('cited_by_count') >= 1) & (pl.col('field_name') == 'Chemistry') \
-#     &(
-#        pl.col('field_name').is_in([
-#            'Medicine',
-#            'Chemistry',
-#            'Chemical Engineering',
-#        ])\
-#        |(pl.col('domain_name') == 'Health Sciences')
-#    )
-)
-_THETA = 0.90
+# Re-exports: the constants live in the config file; binding them here keeps
+# the module namespace identical for the param-log UPPERCASE harvest, the
+# freeze probe, and the eval store-bounds reader.
+__all__ = [
+    "_ACC_STEPS",
+    "_BATCH_SIZE_TRAIN",
+    "_BATCH_SIZE_VAL",
+    "_CORPUS_FILTER_EXPR",
+    "_DB_MAX_ROWS",
+    "_DELTA_YEARS",
+    "_EMBEDDING_COL",
+    "_EMBEDDING_DIM",
+    "_EMBEDDER_CROSS_AFTER",
+    "_EMBEDDER_CROSS_EVERY",
+    "_EMBEDDER_CROSS_UNTIL",
+    "_EMBEDDER_N_LAYERS",
+    "_EPOCHS",
+    "_EXAMPLES_FILTER_EXPR",
+    "_FORECASTER_CROSS_AFTER",
+    "_FORECASTER_CROSS_EVERY",
+    "_FORECASTER_CROSS_UNTIL",
+    "_MAX_LEN",
+    "_N_CANDIDATES",
+    "_N_QUERIES",
+    "_NUM_WORKERS",
+    "_PAD_TOKEN_ID",
+    "_SOURCE_NAME",
+    "_STORE_T_END",
+    "_STORE_T_START",
+    "_THETA",
+    "_TOP_K",
+    "_X_COLS",
+    "_Y_COL",
+    "experiment_name",
+    "seed",
+]
 
 
 def build(
@@ -147,66 +152,8 @@ def build(
     device = runtime.device
     dtype = runtime.dtype
 
-    spec = FamilySpec(
-        experiment_name=experiment_name,
-        seed=seed,
-        source_name=_SOURCE_NAME,
-        x_cols=_X_COLS,
-        y_col=_Y_COL,
-        meta_cols=['field_name', 'cited_by_count'],
-        examples_filter=_EXAMPLES_FILTER_EXPR,
-        corpus_filter=_CORPUS_FILTER_EXPR,
-        weights=torch.tensor([0.6104084383424236, 2.7643196820214353]),
-        theta=_THETA,
-        max_len=_MAX_LEN,
-        pad_token_id=_PAD_TOKEN_ID,
-        train_window=(date(1990, 1, 1), date(2005, 1, 1)),
-        val_window=(date(2015, 1, 1), date(2020, 1, 1)),
-        store_t_start=_STORE_T_START,
-        store_t_end=_STORE_T_END,
-        embedding_col=_EMBEDDING_COL,
-        db_max_rows=_DB_MAX_ROWS,
-        delta_years=_DELTA_YEARS,
-        batch_size_train=_BATCH_SIZE_TRAIN,
-        batch_size_val=_BATCH_SIZE_VAL,
-        num_workers=_NUM_WORKERS,
-        persistent_workers=True,
-        accumulation_steps=_ACC_STEPS,
-        optimizer_spec=AdamWSpec(lr=1e-4, weight_decay=1e-3),
-        scheduler_spec=WarmupCosineSpec(
-            milestones=(2,),
-            warmup_start_factor=1e-2,
-            eta_min=1e-6,
-            epochs=_EPOCHS,
-        ),
-        epochs=_EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=20,
-    )
-
     parts = prepare_parts(spec, runtime, env)
 
-    model_config = RetrievalModelConfigB(
-        n_heads=4,
-        n_layers=8,
-        vocab_size=201_088,
-        embed_dim=_EMBEDDING_DIM,  # must match the precomputed embedding dim
-        hidden_dim=2048,
-        n_out=1,
-        dropout=0.1,
-        n_queries=_N_QUERIES,
-        top_k=_TOP_K,
-        n_candidates=_N_CANDIDATES,
-        candidate_strategy="mixed",
-        max_len=_MAX_LEN,
-        embedder_n_layers=_EMBEDDER_N_LAYERS,
-        embedder_cross_every=_EMBEDDER_CROSS_EVERY,
-        embedder_cross_after=_EMBEDDER_CROSS_AFTER,
-        embedder_cross_until=_EMBEDDER_CROSS_UNTIL,
-        forecaster_cross_every=_FORECASTER_CROSS_EVERY,
-        forecaster_cross_after=_FORECASTER_CROSS_AFTER,
-        forecaster_cross_until=_FORECASTER_CROSS_UNTIL,
-    )
     embedder = DeepQueryEmbedder(
         vocab_size=model_config.vocab_size,
         embed_dim=model_config.embed_dim,

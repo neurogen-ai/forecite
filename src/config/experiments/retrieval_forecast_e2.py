@@ -63,9 +63,7 @@ last step, into the forecaster). The sequence length is constant at
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import date
 
-import polars as pl
 import torch
 from torch.utils.data import DataLoader
 
@@ -90,76 +88,99 @@ from models.retrieval_forecast_e2 import (
 )
 from training.checkpointing import MlflowLocalCheckpointProcessor
 from training.losses import BinaryCrossEntropyLoss
-from training.optimizers.specs import AdamWSpec
-from training.schedulers import WarmupCosineSpec
 from training.strategies import ClassificationStrategy, StrategyConfig
 from training.tracking import BinaryClassificationTracker
 
+from config.experiment_configs.retrieval_forecast_e2 import (
+    MODEL_CONFIG as _model_config,
+    OPTIMIZER_SPEC as _optimizer_spec,
+    SCHEDULER_SPEC as _scheduler_spec,
+    _ACC_STEPS,
+    _BATCH_SIZE_TRAIN,
+    _BATCH_SIZE_VAL,
+    _CHECKPOINT_INTERVAL,
+    _CORPUS_FILTER_EXPR,
+    _DB_MAX_ROWS,
+    _DELTA_YEARS,
+    _EMBEDDING_COL,
+    _EMBEDDING_DIM,
+    _EPOCHS,
+    _EVAL_INTERVAL,
+    _EXAMPLES_FILTER_EXPR,
+    _FORECASTER_CROSS_AFTER,
+    _FORECASTER_CROSS_EVERY,
+    _FORECASTER_CROSS_UNTIL,
+    _MAX_LEN,
+    _NUM_WORKERS,
+    _N_CANDIDATES,
+    _N_PRE_FFN_LAYERS,
+    _N_QUERIES,
+    _N_SEARCH_LAYERS,
+    _N_SEARCH_STEPS,
+    _N_SEARCH_VECTORS,
+    _PAD_TOKEN_ID,
+    _SOURCE_NAME,
+    _STORE_T_END,
+    _STORE_T_START,
+    _THETA,
+    _TOP_K,
+    _TRAIN_T_END,
+    _TRAIN_T_START,
+    _VAL_T_END,
+    _VAL_T_START,
+    _WEIGHTS,
+    _X_COLS,
+    _Y_COL,
+)
+
+
 experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
 
-_SOURCE_NAME = "chemistty-lowercase-2-embedded-2"
-_X_COLS = ["title_tokens", "abstract_tokens"]
-_Y_COL = ["citation_normalized_percentile"]
-_MAX_LEN = 256
-_PAD_TOKEN_ID = 0  # Must match the tokenizer used during preprocessing.
-_BATCH_SIZE_TRAIN = 32
-_BATCH_SIZE_VAL = 64
-_ACC_STEPS = 1024 // _BATCH_SIZE_TRAIN
-_NUM_WORKERS = 2
-_EPOCHS = 8
+model_config = _model_config
+optimizer_spec = _optimizer_spec
+scheduler_spec = _scheduler_spec
 
-# Retrieval hyperparameters.
-_N_QUERIES = 64  # N: query embeddings per paper
-_TOP_K = 2  # vectors selected per query -> retrieved sequence length 32
-
-# Multi-step search ("E2", replacing) parameters. Every pass shares the same
-# layer
-# count and query count ("...for now"); _N_SEARCH_VECTORS must equal
-# _N_QUERIES (config validator).
-_N_PRE_FFN_LAYERS = 2  # FFN-only blocks before the first search pass
-_N_SEARCH_STEPS = 2  # 1 = first pass only; 2 = one retrieval-segment reset
-_N_SEARCH_LAYERS = 2  # transformer layers per search pass
-_N_SEARCH_VECTORS = _N_QUERIES  # vectors each pass reduces the sequence to
-
-# Forecaster cross-attention schedule (same semantics as B/C; layer i of
-# the forecaster stack crosses iff after <= i < until and
-# (i - after) % every == 0; None until means the whole stack).
-_FORECASTER_CROSS_EVERY = 2
-_FORECASTER_CROSS_AFTER = 0
-_FORECASTER_CROSS_UNTIL = None  # None -> up to n_layers
-
-_N_CANDIDATES = 2_000  # stage-1 pool size for the CLaRa ST top-k (paper: 20)
-_DB_MAX_ROWS = 2_000_000  # cap on corpus vectors loaded into the database
-_EMBEDDING_COL = "abstract_embedding"  # precomputed parquet embedding column
-_EMBEDDING_DIM = 768  # output dim of the registered preprocess embedders
-_DELTA_YEARS = 1.0  # retrieved rows must be >= this many years older
-
-# Corpus time bounds (independent of the example datasets' windows). The
-# store defaults to no bound; pinning t_end to the val window's end keeps
-# future papers out of the corpus even for ladder-relaxed examples.
-_STORE_T_START = date(1920, 1, 1)
-_STORE_T_END = date(2010, 1, 1)
-
-# Corpus scope vs example scope: two deliberately separate filter
-# expressions so the corpus can stay wider than the training rows (AD4:
-# widening is a config change here, not a CLI surface).
-# - Examples: Medicine papers with >= 1 citation.
-# - Corpus: all papers with >= 1 citation, no field restriction.
-_EXAMPLES_FILTER_EXPR = (
-    (pl.col('cited_by_count') >= 1) & (pl.col('field_name') == 'Chemistry')
-)
-_CORPUS_FILTER_EXPR = (
-    (pl.col('cited_by_count') >= 1) & (pl.col('field_name') == 'Chemistry') \
-#     &(
-#        pl.col('field_name').is_in([
-#            'Medicine',
-#            'Chemistry',
-#            'Chemical Engineering',
-#        ])\
-#        |(pl.col('domain_name') == 'Health Sciences')
-#    )
-)
-_THETA = 0.90
+# Re-exports: the constants live in the config file; binding them here keeps
+# the module namespace identical for the param-log UPPERCASE harvest and the
+# eval store-bounds reader.
+__all__ = [
+    "_ACC_STEPS",
+    "_BATCH_SIZE_TRAIN",
+    "_BATCH_SIZE_VAL",
+    "_CHECKPOINT_INTERVAL",
+    "_CORPUS_FILTER_EXPR",
+    "_DB_MAX_ROWS",
+    "_DELTA_YEARS",
+    "_EMBEDDING_COL",
+    "_EMBEDDING_DIM",
+    "_EPOCHS",
+    "_EVAL_INTERVAL",
+    "_EXAMPLES_FILTER_EXPR",
+    "_FORECASTER_CROSS_AFTER",
+    "_FORECASTER_CROSS_EVERY",
+    "_FORECASTER_CROSS_UNTIL",
+    "_MAX_LEN",
+    "_NUM_WORKERS",
+    "_N_CANDIDATES",
+    "_N_PRE_FFN_LAYERS",
+    "_N_QUERIES",
+    "_N_SEARCH_LAYERS",
+    "_N_SEARCH_STEPS",
+    "_N_SEARCH_VECTORS",
+    "_PAD_TOKEN_ID",
+    "_SOURCE_NAME",
+    "_STORE_T_END",
+    "_STORE_T_START",
+    "_THETA",
+    "_TOP_K",
+    "_TRAIN_T_END",
+    "_TRAIN_T_START",
+    "_VAL_T_END",
+    "_VAL_T_START",
+    "_WEIGHTS",
+    "_X_COLS",
+    "_Y_COL",
+]
 
 
 def build(
@@ -185,9 +206,7 @@ def build(
         "y": _Y_COL,
         "meta_cols": ['field_name', 'cited_by_count'],
         "filter": examples_filter_expr,
-        "weights": torch.tensor([
-            0.6222258753904324, 2.5453934095494284
-        ]),
+        "weights": _WEIGHTS,
         "max_len": _MAX_LEN,
         "pad_token_id": _PAD_TOKEN_ID,
         "pad": True,
@@ -204,15 +223,15 @@ def build(
     train_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
         name="train-retrieval",
-        t_start=date(2000, 1, 1),
-        t_end=date(2005, 1, 1),
+        t_start=_TRAIN_T_START,
+        t_end=_TRAIN_T_END,
         subsample=subsample,
     )
     val_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
         name="val-retrieval",
-        t_start=date(2010, 1, 1),
-        t_end=date(2011, 1, 1),
+        t_start=_VAL_T_START,
+        t_end=_VAL_T_END,
         subsample=subsample,
     )
     # Vector database: precomputed embeddings of all papers with >= 1
@@ -235,27 +254,6 @@ def build(
 
     # E2 builds its own embedder from this single config source (no
     # separate embedder construction, no wiring guards).
-    model_config = RetrievalModelConfigE2(
-        n_heads=4,
-        n_layers=8,
-        vocab_size=201_088,
-        embed_dim=_EMBEDDING_DIM,  # must match the precomputed embedding dim
-        hidden_dim=2048,
-        n_out=1,
-        dropout=0.1,
-        n_queries=_N_QUERIES,
-        top_k=_TOP_K,
-        n_candidates=_N_CANDIDATES,
-        candidate_strategy="mixed",
-        max_len=_MAX_LEN,
-        forecaster_cross_every=_FORECASTER_CROSS_EVERY,
-        forecaster_cross_after=_FORECASTER_CROSS_AFTER,
-        forecaster_cross_until=_FORECASTER_CROSS_UNTIL,
-        n_pre_ffn_layers=_N_PRE_FFN_LAYERS,
-        n_search_steps=_N_SEARCH_STEPS,
-        n_search_layers=_N_SEARCH_LAYERS,
-        n_search_vectors=_N_SEARCH_VECTORS,
-    )
     model = RetrievalForecastE2(
         config=model_config,
         db=store.db,
@@ -276,14 +274,6 @@ def build(
         stream_context = torch.cuda.stream(stream)
     else:
         stream_context = nullcontext()
-
-    optimizer_spec = AdamWSpec(lr=1e-4, weight_decay=1e-3)
-    scheduler_spec = WarmupCosineSpec(
-        milestones=(2,),
-        warmup_start_factor=1e-2,
-        eta_min=1e-6,
-        epochs=_EPOCHS,
-    )
 
     strategy = ClassificationStrategy(
         config=StrategyConfig(
@@ -338,6 +328,6 @@ def build(
         val_loader=val_loader,
         checkpoints=checkpoints,
         epochs=_EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=1,
+        eval_interval=_EVAL_INTERVAL,
+        checkpoint_interval=_CHECKPOINT_INTERVAL,
     )

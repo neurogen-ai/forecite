@@ -25,9 +25,7 @@ the example's precomputed ``abstract_embedding``.
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import date
 
-import polars as pl
 import torch
 from torch.utils.data import DataLoader
 
@@ -40,41 +38,70 @@ from data.datasets.retrieval_dataset import (
     embedding_batch_collate,
 )
 from data.sources import build_default_source_backend
-from models.retrieval_forecast_f3 import (
-    RetrievalForecastF3,
-    RetrievalModelConfigF3,
-)
+from models.retrieval_forecast_f3 import RetrievalForecastF3
 from training.checkpointing import MlflowLocalCheckpointProcessor
 from training.losses import BinaryCrossEntropyLoss
-from training.optimizers.specs import AdamWSpec
-from training.schedulers import WarmupCosineSpec
 from training.strategies import ClassificationStrategy, StrategyConfig
 from training.tracking import BinaryClassificationTracker
 
+from config.experiment_configs.retrieval_forecast_f3 import (
+    MODEL_CONFIG as _model_config,
+    OPTIMIZER_SPEC as _optimizer_spec,
+    SCHEDULER_SPEC as _scheduler_spec,
+    _ACC_STEPS,
+    _BATCH_SIZE_TRAIN,
+    _BATCH_SIZE_VAL,
+    _CHECKPOINT_INTERVAL,
+    _EMBEDDING_COL,
+    _EMBEDDING_DIM,
+    _EPOCHS,
+    _EVAL_INTERVAL,
+    _EXAMPLES_FILTER_EXPR,
+    _HIDDEN_DIM,
+    _NUM_WORKERS,
+    _N_FFN_LAYERS,
+    _SOURCE_NAME,
+    _THETA,
+    _TRAIN_T_END,
+    _TRAIN_T_START,
+    _VAL_T_END,
+    _VAL_T_START,
+    _WEIGHTS,
+    _Y_COL,
+)
+
+
 experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
 
-_SOURCE_NAME = "chemistty-lowercase-2-embedded-2"
-_EMBEDDING_COL = "abstract_embedding"  # precomputed parquet embedding column
-_EMBEDDING_DIM = 768  # output dim of the registered preprocess embedders
-_Y_COL = "citation_normalized_percentile"
+model_config = _model_config
+optimizer_spec = _optimizer_spec
+scheduler_spec = _scheduler_spec
 
-_BATCH_SIZE_TRAIN = 32
-_BATCH_SIZE_VAL = 64
-_ACC_STEPS = 1024 // _BATCH_SIZE_TRAIN
-_NUM_WORKERS = 2
-_EPOCHS = 8
-
-# Deep-FFN baseline parameters: 12 residual FFN blocks (see module docstring).
-_N_FFN_LAYERS = 12
-_HIDDEN_DIM = 2048
-
-# Training/eval rows: same filter as the retrieval variants (Chemistry
-# papers with >= 1 citation); the binary target is the
-# ``citation_normalized_percentile > _THETA`` threshold.
-_EXAMPLES_FILTER_EXPR = (
-    (pl.col('cited_by_count') >= 1) & (pl.col('field_name') == 'Chemistry')
-)
-_THETA = 0.90
+# Re-exports: the constants live in the config file; binding them here keeps
+# the module namespace identical for the param-log UPPERCASE harvest and the
+# eval store-bounds reader.
+__all__ = [
+    "_ACC_STEPS",
+    "_BATCH_SIZE_TRAIN",
+    "_BATCH_SIZE_VAL",
+    "_CHECKPOINT_INTERVAL",
+    "_EMBEDDING_COL",
+    "_EMBEDDING_DIM",
+    "_EPOCHS",
+    "_EVAL_INTERVAL",
+    "_EXAMPLES_FILTER_EXPR",
+    "_HIDDEN_DIM",
+    "_NUM_WORKERS",
+    "_N_FFN_LAYERS",
+    "_SOURCE_NAME",
+    "_THETA",
+    "_TRAIN_T_END",
+    "_TRAIN_T_START",
+    "_VAL_T_END",
+    "_VAL_T_START",
+    "_WEIGHTS",
+    "_Y_COL",
+]
 
 
 def build(
@@ -95,9 +122,7 @@ def build(
         "embedding_col": _EMBEDDING_COL,
         "y": _Y_COL,
         "filter": examples_filter_expr,
-        "weights": torch.tensor([
-            0.6222258753904324, 2.5453934095494284
-        ]),
+        "weights": _WEIGHTS,
         "theta": _THETA,
         "time_col": "publication_date",
         "id_col": "id",
@@ -123,13 +148,6 @@ def build(
         source=source,
     )
 
-    model_config = RetrievalModelConfigF3(
-        embed_dim=_EMBEDDING_DIM,  # must match the embedding column dim
-        n_ffn_layers=_N_FFN_LAYERS,
-        hidden_dim=_HIDDEN_DIM,
-        n_out=1,
-        dropout=0.1,
-    )
     model = RetrievalForecastF3(model_config, device=device, dtype=dtype)
 
     loss_fn = BinaryCrossEntropyLoss(config=None)
@@ -140,14 +158,6 @@ def build(
         stream_context = torch.cuda.stream(stream)
     else:
         stream_context = nullcontext()
-
-    optimizer_spec = AdamWSpec(lr=1e-4, weight_decay=1e-3)
-    scheduler_spec = WarmupCosineSpec(
-        milestones=(2,),
-        warmup_start_factor=1e-2,
-        eta_min=1e-6,
-        epochs=_EPOCHS,
-    )
 
     strategy = ClassificationStrategy(
         config=StrategyConfig(
@@ -202,6 +212,6 @@ def build(
         val_loader=val_loader,
         checkpoints=checkpoints,
         epochs=_EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=1,
+        eval_interval=_EVAL_INTERVAL,
+        checkpoint_interval=_CHECKPOINT_INTERVAL,
     )

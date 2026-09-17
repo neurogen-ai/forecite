@@ -8,9 +8,7 @@ single self-contained experiment module per plan 1.0 (v3) phase 4.
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import date
 
-import polars as pl
 import torch
 from torch.utils.data import DataLoader
 
@@ -24,12 +22,58 @@ from data.sources import build_default_source_backend
 from models import EmbedGraphClass
 from training.checkpointing import MlflowCheckpointProcessor
 from training.losses import BinaryCrossEntropyLoss
-from training.optimizers.specs import AdamWSpec
-from training.schedulers import WarmupCosineSpec
 from training.strategies import ClassificationStrategy, StrategyConfig
 from training.tracking import BinaryClassificationTracker
 
+from config.experiment_configs.graph_embed_class import (
+    MODEL_CONFIG as _model_config,
+    OPTIMIZER_SPEC as _optimizer_spec,
+    SCHEDULER_SPEC as _scheduler_spec,
+    _BATCH_SIZE,
+    _CHECKPOINT_INTERVAL,
+    _DATASET_MAX_LEN,
+    _EPOCHS,
+    _EVAL_INTERVAL,
+    _EXAMPLES_FILTER_EXPR,
+    _GRAPH_MAX_LEN,
+    _NUM_WORKERS,
+    _PREFETCH_FACTOR,
+    _SOURCE_NAME,
+    _TOP_K,
+    _TRAIN_T_END,
+    _TRAIN_T_START,
+    _VAL_T_END,
+    _VAL_T_START,
+    _WEIGHTS,
+)
+
 experiment_name: str = "General-2-graph-embed"
+
+model_config = _model_config
+optimizer_spec = _optimizer_spec
+scheduler_spec = _scheduler_spec
+
+# Re-exports: the constants live in the config file; binding them here keeps
+# the module namespace identical for the param-log UPPERCASE harvest.
+__all__ = [
+    "_BATCH_SIZE",
+    "_CHECKPOINT_INTERVAL",
+    "_DATASET_MAX_LEN",
+    "_EPOCHS",
+    "_EVAL_INTERVAL",
+    "_EXAMPLES_FILTER_EXPR",
+    "_GRAPH_MAX_LEN",
+    "_NUM_WORKERS",
+    "_PREFETCH_FACTOR",
+    "_SOURCE_NAME",
+    "_TOP_K",
+    "_TRAIN_T_END",
+    "_TRAIN_T_START",
+    "_VAL_T_END",
+    "_VAL_T_START",
+    "_WEIGHTS",
+    "experiment_name",
+]
 
 
 def build(
@@ -41,13 +85,9 @@ def build(
     dtype = runtime.dtype
     subsample = runtime.subsample
 
-    source = build_default_source_backend(env).get_source(
-        "1920-2000-lowercase-2-embedded"
-    )
+    source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
-    filter_expr = (pl.col("cited_by_count") >= 1) & (
-        pl.col("referenced_works").list.len() >= 5
-    )
+    filter_expr = _EXAMPLES_FILTER_EXPR
 
     base_dataset_kwargs = {
         "x": ["title abstract_embedding"],
@@ -57,7 +97,7 @@ def build(
         "pad_value": torch.zeros(768, dtype=torch.float32),
         "shuffle": False,
         "sample": None,
-        "loc": "1920-2000-lowercase-2-embedded",
+        "loc": _SOURCE_NAME,
         "return_mask": True,
         "truncate": True,
         "truncate_method": "drop",
@@ -66,48 +106,48 @@ def build(
         "time_col": "publication_date",
         "category_cols": ["topic_name", "subfield_name", "field_name", "type"],
         "sort_cols": ["publication_date"],
-        "top_k": 15,
+        "top_k": _TOP_K,
         "add_x": ["title abstract_embedding"],
-        "graph_max_len": 100,
+        "graph_max_len": _GRAPH_MAX_LEN,
         "max_mem_rows": int(1e6),
     }
 
     train_config = CitationGraphDatasetConfig(
         **base_dataset_kwargs,
         name="train-dataset",
-        max_len=400,
-        t_start=date(1920, 1, 1),
-        t_end=date(1990, 1, 1),
+        max_len=_DATASET_MAX_LEN,
+        t_start=_TRAIN_T_START,
+        t_end=_TRAIN_T_END,
         return_id=False,
-        weights=torch.tensor([1.07, 0.93]),
+        weights=_WEIGHTS,
         subsample=subsample,
     )
     val_config = CitationGraphDatasetConfig(
         **base_dataset_kwargs,
         name="test-dataset",
-        max_len=400,
-        t_start=date(1990, 1, 1),
-        t_end=date(1991, 1, 1),
+        max_len=_DATASET_MAX_LEN,
+        t_start=_VAL_T_START,
+        t_end=_VAL_T_END,
         return_id=True,
         weights=None,
         subsample=subsample,
     )
 
     train_formater = GraphFormater(
-        max_len=400,
-        graph_max_len=100,
-        top_k=15,
+        max_len=_DATASET_MAX_LEN,
+        graph_max_len=_GRAPH_MAX_LEN,
+        top_k=_TOP_K,
         pad=True,
         truncate=True,
         truncate_method="drop",
         return_mask=True,
         return_id=False,
-        weights=torch.tensor([1.07, 0.93]),
+        weights=_WEIGHTS,
     )
     val_formater = GraphFormater(
-        max_len=400,
-        graph_max_len=100,
-        top_k=15,
+        max_len=_DATASET_MAX_LEN,
+        graph_max_len=_GRAPH_MAX_LEN,
+        top_k=_TOP_K,
         pad=True,
         truncate=True,
         truncate_method="drop",
@@ -127,19 +167,6 @@ def build(
         formater=val_formater,
     )
 
-    model_config = EmbedGraphClass.config(
-        vocab_size=201_088,
-        dtype=torch.float32,
-        n_heads=4,
-        input_seq_len=150,
-        latent_seq_len=1000,
-        n_layers=24,
-        embed_dim=768,
-        hidden_dim=768 * 4,
-        n_out=1,
-        causal_mask=False,
-        dropout=0.05,
-    )
     model = EmbedGraphClass(config=model_config, device=device, dtype=dtype)
 
     loss_fn = BinaryCrossEntropyLoss(config=None)
@@ -150,14 +177,6 @@ def build(
         stream_context = torch.cuda.stream(stream)
     else:
         stream_context = nullcontext()
-
-    optimizer_spec = AdamWSpec(lr=1e-3, weight_decay=1e-3)
-    scheduler_spec = WarmupCosineSpec(
-        milestones=(0,),
-        warmup_start_factor=1e-5,
-        eta_min=1e-6,
-        epochs=8,
-    )
 
     strategy = ClassificationStrategy(
         config=StrategyConfig(
@@ -176,9 +195,9 @@ def build(
 
     train_loader = DataLoader(
         train_dataset,
-        batch_size=16,
-        num_workers=2,
-        prefetch_factor=4,
+        batch_size=_BATCH_SIZE,
+        num_workers=_NUM_WORKERS,
+        prefetch_factor=_PREFETCH_FACTOR,
         persistent_workers=False,
         pin_memory=True,
         shuffle=False,
@@ -186,9 +205,9 @@ def build(
     )
     val_loader = DataLoader(
         val_dataset,
-        batch_size=16,
-        num_workers=2,
-        prefetch_factor=4,
+        batch_size=_BATCH_SIZE,
+        num_workers=_NUM_WORKERS,
+        prefetch_factor=_PREFETCH_FACTOR,
         persistent_workers=False,
         pin_memory=True,
         shuffle=False,
@@ -209,7 +228,7 @@ def build(
         train_loader=train_loader,
         val_loader=val_loader,
         checkpoints=checkpoints,
-        epochs=8,
-        eval_interval=1,
-        checkpoint_interval=2,
+        epochs=_EPOCHS,
+        eval_interval=_EVAL_INTERVAL,
+        checkpoint_interval=_CHECKPOINT_INTERVAL,
     )

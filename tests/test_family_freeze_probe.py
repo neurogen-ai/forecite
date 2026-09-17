@@ -21,6 +21,12 @@ Re-pinning (only after an owner-approved deliberate change): run
 
 and commit the regenerated ``tests/family_probe_baseline.json`` in the
 same commit as the change that justifies it.
+
+Per-experiment config files (``config/experiment_configs/<stem>.py``,
+gitignored) are the source of truth for the variants' constants: the probe
+runs against whatever those files contain, so a deliberate config edit is a
+deliberate baseline re-pin. A checkout without its config files cannot load
+the experiments at all (the import is unconditional by design).
 """
 
 from __future__ import annotations

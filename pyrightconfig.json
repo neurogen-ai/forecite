@@ -1,5 +1,4 @@
 {
-
   "include": ["src"],
 
   "exclude": [
@@ -25,5 +24,7 @@
   "pythonVersion": "3.13",
   "venvPath": ".",
   "venv": ".venv",
-  "pythonPlatform": "Linux"
+  "pythonPlatform": "Linux",
+
+  "reportPrivateUsage": "none"
 }

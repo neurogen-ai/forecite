@@ -76,19 +76,11 @@ def _validate(job: EvalJob) -> _DateTimeVals:
     return _T_DELTA_MAP[job.interval_unit](job.interval)
 
 
-def _read_local_store_bounds(module_name: str) -> tuple[date | None, date | None]:
-    """HOTFIX (one-off data pull): AST-read the vector-store t bounds from
-    the LOCAL experiment module without executing it (same pattern as
-    ``read_experiment_name``). Returns ``(t_start, t_end)``; either may be
-    None when the module doesn't pin it.
-    """
+def _parse_store_bounds(path: Path) -> tuple[date | None, date | None]:
     import ast
 
-    module_path = _EXPERIMENTS_DIR / f"{module_name}.py"
-    if not module_path.exists():
-        return None, None
     values: dict[str, date] = {}
-    for node in ast.parse(module_path.read_text()).body:
+    for node in ast.parse(path.read_text()).body:
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
         elif isinstance(node, ast.AnnAssign):
@@ -110,6 +102,28 @@ def _read_local_store_bounds(module_name: str) -> tuple[date | None, date | None
             values[name] = date(year, month, day)
     _start, _end = values.get("_STORE_T_START"), values.get("_STORE_T_END")
     return _start, _end
+
+
+def _read_local_store_bounds(module_name: str) -> tuple[date | None, date | None]:
+    """HOTFIX (one-off data pull): AST-read the vector-store t bounds without
+    executing anything (same pattern as ``read_experiment_name``). Returns
+    ``(t_start, t_end)``; either may be None when the module doesn't pin it.
+
+    Since the per-experiment config-file refactor, ``_STORE_T_START``/
+    ``_STORE_T_END`` live in ``config/experiment_configs/<stem>.py``; that
+    file is the source of truth and is read first. Experiment files without
+    a config file (external/path-loaded modules) fall back to the experiment
+    module itself, preserving the pre-refactor behaviour.
+    """
+    config_path = _EXPERIMENTS_DIR.parent / "experiment_configs" / f"{module_name}.py"
+    if config_path.exists():
+        start, end = _parse_store_bounds(config_path)
+        if start is not None or end is not None:
+            return start, end
+    module_path = _EXPERIMENTS_DIR / f"{module_name}.py"
+    if not module_path.exists():
+        return None, None
+    return _parse_store_bounds(module_path)
 
 
 def _apply_store_bounds(
