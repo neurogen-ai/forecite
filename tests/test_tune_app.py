@@ -158,7 +158,8 @@ def test_launches_one_train_subprocess_per_combination(
     assert len(launches) == 4
     for launch in launches:
         cmd = launch["cmd"]
-        assert cmd[:5] == [sys.executable, "-m", "main", "train", "-e"]
+        assert cmd[:5] == [sys.executable, "-m", "main", "-e", "retrieval_forecast"]
+        assert cmd[5] == "train"
         assert "retrieval_forecast" in cmd
         assert "--config-file" in cmd
         assert str(launch["cwd"]) == str(Path(__file__).resolve().parents[1])

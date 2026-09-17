@@ -159,9 +159,11 @@ def main(
                     sys.executable,
                     "-m",
                     "main",
-                    "train",
+                    # The experiment flag is a root-level option; it must
+                    # precede the `train` subcommand or Click rejects it.
                     "-e",
                     experiment,
+                    "train",
                     "--parent-id",
                     launch_parent,
                 ]
