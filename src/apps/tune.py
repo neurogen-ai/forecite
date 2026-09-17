@@ -175,7 +175,17 @@ def main(
                     cmd += ["--name", run_name]
                 cmd += ["--config-file", tmp_path]
                 cmd += _passthrough(subsample, progress, gpu, tracking_uri, artifact_loc)
-                completed = subprocess.run(cmd, cwd=_repo_root())
+                # `python -m main` cannot resolve this repo's main from the
+                # repo root alone; without PYTHONPATH it would import an
+                # installed (stale) copy from site-packages. Pin src/.
+                child_env = os.environ.copy()
+                src_dir = str(_repo_root() / "src")
+                child_env["PYTHONPATH"] = (
+                    src_dir + os.pathsep + child_env["PYTHONPATH"]
+                    if child_env.get("PYTHONPATH")
+                    else src_dir
+                )
+                completed = subprocess.run(cmd, cwd=_repo_root(), env=child_env)
                 if completed.returncode != 0:
                     label = run_name if samples == 1 else f"{run_name}/samp-{sample}"
                     raise RuntimeError(
