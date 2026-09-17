@@ -91,3 +91,158 @@ def test_tune_module_scope_stays_import_light() -> None:
         cwd=Path(__file__).resolve().parents[1],
         env={"PYTHONPATH": "src", "PATH": "/usr/bin:/bin"},
     )
+
+
+# --- commit 2: parent run tree and sequential train launches ---
+
+
+class _FakeCreateRun:
+    """Records create_run calls; returns deterministic ids."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def __call__(self, **kwargs: object) -> str:
+        self.calls.append(kwargs)
+        return f"run-{len(self.calls)}"
+
+
+def _invoke_tune(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_create_run: _FakeCreateRun,
+    launches: list[dict],
+    *,
+    extra_args: list[str] | None = None,
+    returncode: int = 0,
+) -> str:
+    """Invoke ``tune`` with the launch loop stubbed; return CliRunner output."""
+    import main
+
+    def fake_run(cmd: list[str], cwd: str) -> object:
+        # Capture the temp config's bytes before the finally deletes it.
+        config_file = cmd[cmd.index("--config-file") + 1]
+        with open(config_file, "rb") as f:
+            launches.append({"cmd": cmd, "config": f.read(), "cwd": cwd})
+        import subprocess
+
+        return subprocess.CompletedProcess(cmd, returncode)
+
+    monkeypatch.setattr("runtime.run_lifecycle.create_run", fake_create_run)
+    monkeypatch.setattr("subprocess.run", fake_run)
+    args = ["-e", "retrieval_forecast", "tune"] + list(extra_args or [])
+    result = runner.invoke(main.app, args)
+    assert result.exit_code == 0, result.output
+    return result.output
+
+
+def test_launches_one_train_subprocess_per_combination(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches)
+    assert len(launches) == 4
+    for launch in launches:
+        cmd = launch["cmd"]
+        assert cmd[:5] == [sys.executable, "-m", "main", "train", "-e"]
+        assert "retrieval_forecast" in cmd
+        assert "--config-file" in cmd
+        assert str(launch["cwd"]) == str(Path(__file__).resolve().parents[1])
+        # The temp file is deleted after the launch, success or failure.
+        assert not Path(cmd[cmd.index("--config-file") + 1]).exists()
+    configs = sorted(launch["config"] for launch in launches)
+    assert sum(b"_N_QUERIES = 32" in c for c in configs) == 2
+    assert sum(b"_N_QUERIES = 64" in c for c in configs) == 2
+    assert sum(b"_TOP_K = 1" in c for c in configs) == 2
+    assert sum(b"_TOP_K = 2" in c for c in configs) == 2
+    # Non-swept lines inherit unchanged (AD4 identity clause).
+    assert all(b'experiment_name: str = "RetrievalForecast-test"' in c for c in configs)
+
+
+def test_parent_run_created_with_default_and_override_name(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches)
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["run_name"] == "tune-retrieval_forecast"
+
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches, extra_args=["--name", "my-sweep"])
+    assert fake.calls[0]["run_name"] == "my-sweep"
+
+
+def test_parent_id_attaches_without_creating_a_run(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch, fake, launches, extra_args=["--parent-id", "existing-1"]
+    )
+    assert fake.calls == []
+    assert all("existing-1" in l["cmd"] for l in launches)
+
+
+def test_whitelist_passthrough_flags_are_forwarded(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch,
+        fake,
+        launches,
+        extra_args=[
+            "--subsample",
+            "5",
+            "--no-gpu",
+            "--no-progress",
+            "--tracking-uri",
+            "http://x",
+            "--artifact-loc",
+            "/tmp/a",
+        ],
+    )
+    for launch in launches:
+        cmd = launch["cmd"]
+        for flag, value in [
+            ("--subsample", "5"),
+            ("--no-gpu", None),
+            ("--no-progress", None),
+            ("--tracking-uri", "http://x"),
+            ("--artifact-loc", "/tmp/a"),
+        ]:
+            assert flag in cmd
+            if value is not None:
+                assert cmd[cmd.index(flag) + 1] == value
+
+
+def test_forbidden_flags_are_never_forwarded(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches)
+    for launch in launches:
+        for flag in ("--runtime", "--dtype", "--compile"):
+            assert flag not in launch["cmd"]
+
+
+def test_temp_file_deleted_when_the_train_launch_fails(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import main
+
+    failed: list[str] = []
+
+    def fake_run(cmd: list[str], cwd: str) -> object:
+        failed.append(cmd[cmd.index("--config-file") + 1])
+        import subprocess
+
+        return subprocess.CompletedProcess(cmd, 1)
+
+    fake = _FakeCreateRun()
+    monkeypatch.setattr("runtime.run_lifecycle.create_run", fake)
+    monkeypatch.setattr("subprocess.run", fake_run)
+    result = runner.invoke(main.app, ["-e", "retrieval_forecast", "tune"])
+    assert result.exit_code != 0
+    assert "sweep aborted" in str(result.exception)
+    assert len(failed) == 1  # sequential: the sweep stops at the first failure
+    assert not Path(failed[0]).exists()
