@@ -21,7 +21,11 @@ from training.pipeline._common import (
 from training.tracking import collect_scalars, log_params_guarded, resolve_keys
 
 from dataclasses import dataclass, is_dataclass
+from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
+
+from config.override import config_override
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,7 +52,23 @@ class TrainJob:
     gpu: bool = True
     progress: bool = True
     env: Env
+    config_override: bytes | None = None  # instance-config bytes; None = base config
     run_id: str = ""
+
+
+def _load_experiment_with_override(
+    job: TrainJob, path: Path, runtime: Any, *, env: Env
+) -> Any:
+    """Load the experiment module, installing the job's config override
+    (if any) so its hardcoded ``config.experiment_configs.<stem>`` import
+    resolves to the carried bytes."""
+    override = (
+        config_override(job.experiment_name, job.config_override)
+        if job.config_override is not None
+        else nullcontext()
+    )
+    with override:
+        return load_experiment_from_path(path, runtime, env=env)
 
 
 def _resolve_start_epoch(job: TrainJob) -> int:
@@ -111,17 +131,29 @@ def _experiment_module_constants(exp: Any) -> dict[str, object] | None:
     import sys
     from types import ModuleType
 
-    for module in sys.modules.values():
-        if getattr(module, "experiment_name", None) != exp.experiment_name:
-            continue
-        return {
-            key: value
-            for key, value in vars(module).items()
-            if key.isupper()
-            and not callable(value)
-            and not isinstance(value, ModuleType)
-        }
-    return None
+    matches = [
+        module
+        for module in sys.modules.values()
+        if getattr(module, "experiment_name", None) == exp.experiment_name
+    ]
+    if not matches:
+        return None
+    # Config modules carry the same experiment_name as the experiment module
+    # they feed; under a config override their values are stale, so prefer
+    # the actual experiment module (config.experiments.*) when present.
+    experiment_modules = [
+        module
+        for module in matches
+        if getattr(module, "__name__", "").startswith("config.experiments.")
+    ]
+    module = (experiment_modules or matches)[0]
+    return {
+        key: value
+        for key, value in vars(module).items()
+        if key.isupper()
+        and not callable(value)
+        and not isinstance(value, ModuleType)
+    }
 
 
 def compose_train_params(
@@ -256,7 +288,7 @@ def run_train_pipeline(
             subsample=job.subsample,
             dtype=job.dtype,
         )
-        exp = load_experiment_from_path(path, runtime, env=job.env)
+        exp = _load_experiment_with_override(job, path, runtime, env=job.env)
 
         if runtime.compile_mode:
             exp.model.compile(
@@ -293,6 +325,13 @@ def run_train_pipeline(
             model_file = model_source_file(exp.model)
             if model_file is not None and model_file.exists():
                 mlflow.log_artifact(str(model_file))
+
+            if job.config_override is not None:
+                # The instance-config bytes that produced this run, logged at
+                # artifact root next to experiment.py (v2.6a branch A).
+                mlflow.log_text(
+                    job.config_override.decode(), "config_override.py"
+                )
 
             log_params_guarded(
                 resolve_keys(

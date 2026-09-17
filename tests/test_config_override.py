@@ -156,3 +156,67 @@ def test_missing_or_non_string_experiment_name_raises(source: bytes) -> None:
     with pytest.raises(ValueError, match="'experiment_name'"):
         with config_override("__probe_invalid__", source):
             pass  # pragma: no cover - the manager raises before yielding
+
+
+class TestTrainPipelineArtifact:
+    def test_train_run_logs_config_override_artifact(
+        self, probe_env, monkeypatch, tmp_path
+    ) -> None:
+        """Success criterion 3: a train run carrying config_override bytes
+        logs config_override.py at artifact root, next to experiment.py."""
+        import mlflow
+        from mlflow.tracking import MlflowClient
+
+        from config.env import Env
+        from training.pipeline.train import TrainJob, run_train_pipeline
+
+        # No training loop: stub the engine; the run still exercises the
+        # full build + artifact-logging path.
+        monkeypatch.setattr(
+            "training.engine.Engine.fit",
+            lambda self, *, start_epoch, run_id: {},
+        )
+
+        tracking_uri = f"file://{tmp_path / 'mlruns'}"
+        mlflow.set_tracking_uri(tracking_uri)
+        experiment_id = mlflow.create_experiment("config-override-artifact")
+        run = MlflowClient().create_run(experiment_id)
+
+        source_root = tmp_path / "corpus"
+        target = source_root / _SOURCE_DIR
+        target.mkdir(parents=True)
+        _synthetic_corpus().write_parquet(target / "part.0.parquet")
+
+        base = (
+            Path("src/config/experiment_configs/retrieval_forecast.py")
+            .read_bytes()
+        )
+        env = Env(
+            tracking_uri=tracking_uri,
+            artifact_loc=tmp_path / "artifacts",
+            source={
+                "default": "local",
+                "local": {"base_dir": str(source_root)},
+            },
+        )
+        job = TrainJob(
+            experiment_name=_EXPERIMENT_STEM,
+            experiment_source=Path(
+                "src/config/experiments/retrieval_forecast.py"
+            ).read_bytes(),
+            run_name="config-override-artifact-probe",
+            env=env,
+            gpu=False,
+            # _THETA has a single param-log path, so the override cannot
+            # collide with the base config in the parameter walker.
+            config_override=base.replace(b"_THETA = 0.75", b"_THETA = 0.9"),
+            run_id=run.info.run_id,
+        )
+        result = run_train_pipeline(job)
+
+        assert result.status == "completed"
+        artifacts = [
+            a.path for a in MlflowClient().list_artifacts(run.info.run_id)
+        ]
+        assert "config_override.py" in artifacts
+        assert "experiment.py" in artifacts

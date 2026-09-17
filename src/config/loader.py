@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -92,7 +93,15 @@ def _load_module_from_path(module_name: str, path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise ImportError(f"Cannot create module spec for {path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Register during exec (standard importlib pattern) so introspection by
+    # module name works while the module runs, e.g. the train pipeline's
+    # module-constants harvest for a freshly loaded experiment file.
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(module_name, None)
+        raise
     return module
 
 
