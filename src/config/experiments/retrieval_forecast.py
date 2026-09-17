@@ -66,6 +66,7 @@ from config.experiment_configs.retrieval_forecast import (
     _TOP_K,
     _X_COLS,
     _Y_COL,
+    seed,
 )
 from config.family_build import assemble_experiment, prepare_parts
 from config.runtime import RunContext
@@ -76,9 +77,7 @@ from training.tracking import BinaryClassificationTracker
 
 experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
 
-seed: int | None = None
-
-spec = replace(_family_spec, experiment_name=experiment_name, seed=seed)
+spec = replace(_family_spec, experiment_name=experiment_name)
 
 model_config = _model_config
 
