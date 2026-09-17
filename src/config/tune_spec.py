@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+from itertools import product
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -96,3 +97,19 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
                 "(constructed calls and computed expressions cannot be swept)"
             )
 
+
+def grid(spec: SweepSpec) -> list[dict[str, Any]]:
+    """The cartesian product of the swept values, in declaration order."""
+    names = list(spec.variables)
+    return [dict(zip(names, combo)) for combo in product(*(spec.variables[n] for n in names))]
+
+
+def combination_name(overrides: dict[str, Any]) -> str:
+    """``{"lr": 1e-3, "bs": 32}`` -> ``lr=0.001-bs=32``."""
+    return "-".join(f"{name}={_format_value(value)}" for name, value in overrides.items())
+
+
+def _format_value(value: Any) -> str:
+    if isinstance(value, str):
+        return repr(value)
+    return str(value)

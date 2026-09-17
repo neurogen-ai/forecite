@@ -9,6 +9,8 @@ import pytest
 
 from config.tune_spec import (
     SweepSpec,
+    combination_name,
+    grid,
     load_sweep,
     validate_sweep,
 )
@@ -81,3 +83,24 @@ def test_load_sweep_rejects_unknown_experiment(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no sweep declared"):
         load_sweep("retrieval_forecast", spec_path=spec_file)
 
+
+def test_grid_is_cartesian_in_declaration_order() -> None:
+    spec = _spec(_N_QUERIES=[32, 64], _TOP_K=[1, 2])
+    assert grid(spec) == [
+        {"_N_QUERIES": 32, "_TOP_K": 1},
+        {"_N_QUERIES": 32, "_TOP_K": 2},
+        {"_N_QUERIES": 64, "_TOP_K": 1},
+        {"_N_QUERIES": 64, "_TOP_K": 2},
+    ]
+
+
+def test_grid_of_empty_spec_is_one_empty_combination() -> None:
+    assert grid(_spec()) == [{}]
+
+
+def test_combination_name_style() -> None:
+    assert combination_name({"lr": 1e-3, "bs": 32}) == "lr=0.001-bs=32"
+
+
+def test_combination_name_quotes_strings() -> None:
+    assert combination_name({"mode": "fast"}) == "mode='fast'"
