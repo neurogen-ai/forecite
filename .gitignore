@@ -37,3 +37,7 @@ torch_compile_debug/
 weights/
 *.pt
 *.db
+
+# Per-experiment config files: instance values stay out of history.
+src/config/experiment_configs/*
+!src/config/experiment_configs/__init__.py
