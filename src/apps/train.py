@@ -112,6 +112,12 @@ def main(
         "--artifact-loc",
         help="Override artifact storage location",
     ),
+    config_file: Path | None = typer.Option(
+        None,
+        "--config-file",
+        help="Instance config file to run against instead of the base "
+        "config (exec-and-pinned for this run; logged as config_override.py)",
+    ),
 ) -> None:
     """Train an experiment using dependency-injected configuration."""
     assert not (run_name and run_suffix), (
@@ -140,6 +146,14 @@ def main(
 
     runtime = build_runtime(runtime_name, env)
 
+    config_override: bytes | None = None
+    if config_file is not None:
+        if not config_file.is_file():
+            raise typer.BadParameter(
+                f"Config file not found: {config_file}"
+            )
+        config_override = config_file.read_bytes()
+
     root_obj = ctx.find_root().obj
     experiment_name: str = root_obj["experiment_name"]
 
@@ -160,6 +174,7 @@ def main(
         gpu=gpu,
         progress=progress,
         env=env,
+        config_override=config_override,
     )
 
     result = runtime.run_train(job)
