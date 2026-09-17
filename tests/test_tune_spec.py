@@ -12,6 +12,7 @@ from config.tune_spec import (
     combination_name,
     grid,
     load_sweep,
+    render_config,
     validate_sweep,
 )
 
@@ -104,3 +105,31 @@ def test_combination_name_style() -> None:
 
 def test_combination_name_quotes_strings() -> None:
     assert combination_name({"mode": "fast"}) == "mode='fast'"
+
+
+def test_render_config_splices_only_swept_segments(base_config: Path) -> None:
+    temp = render_config(
+        "retrieval_forecast",
+        {"_N_QUERIES": 32, "seed": 7},
+        base_config=base_config,
+    )
+    temp_lines = temp.decode("utf-8").splitlines()
+    base_lines = base_config.read_text(encoding="utf-8").splitlines()
+    assert len(temp_lines) == len(base_lines)
+    changed = [i for i, (a, b) in enumerate(zip(base_lines, temp_lines)) if a != b]
+    # Only the swept assignment lines differ (the AD4 identity clause).
+    assert len(changed) == 2
+    for i in changed:
+        assert "_N_QUERIES" in base_lines[i] or base_lines[i].startswith("seed")
+        assert temp_lines[i] in (
+            "_N_QUERIES = 32  # N: query embeddings per paper",
+            "seed: int | None = 7",
+        )
+
+
+def test_render_config_round_trips_through_validation(base_config: Path) -> None:
+    spec = _spec(_N_QUERIES=[32], _TOP_K=[4])
+    validate_sweep(spec, base_config=base_config)
+    for overrides in grid(spec):
+        temp = render_config("retrieval_forecast", overrides, base_config=base_config)
+        assert ast.parse(temp.decode("utf-8"))  # temp config still parses

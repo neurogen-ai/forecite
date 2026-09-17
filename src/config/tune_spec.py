@@ -113,3 +113,28 @@ def _format_value(value: Any) -> str:
     if isinstance(value, str):
         return repr(value)
     return str(value)
+
+
+def render_config(
+    experiment: str, overrides: dict[str, Any], *, base_config: Path | None = None
+) -> bytes:
+    """Splice the swept assignments into the base config text.
+
+    Every non-swept line of the base config is inherited unchanged (the AD4
+    identity clause); only the swept assignment segments differ.
+    """
+    path = base_config if base_config is not None else default_base_config(experiment)
+    source = path.read_text(encoding="utf-8")
+    assignments = _module_assignments(source)
+    lines = source.splitlines(keepends=True)
+    for name, value in overrides.items():
+        if name not in assignments:
+            raise ValueError(f"sweep variable {name!r} is not a module-level assignment in {path}")
+        node = assignments[name]
+        v = node.value
+        assert v is not None
+        if v.end_lineno is None or v.end_lineno != v.lineno:
+            raise ValueError(f"cannot splice multi-line assignment {name!r} in {path}")
+        line = lines[v.lineno - 1]
+        lines[v.lineno - 1] = line[: v.col_offset] + _format_value(value) + line[v.end_col_offset :]
+    return "".join(lines).encode("utf-8")
