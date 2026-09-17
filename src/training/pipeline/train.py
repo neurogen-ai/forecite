@@ -13,6 +13,7 @@ from runtime.run_lifecycle import set_run_name
 from training.checkpointing import CheckpointRef
 from training.checkpointing.base import ExperimentFileStore
 from training.engine import Engine, ProgressBars
+from training.tracking.best_metrics import seed_best_from_history
 from training.pipeline._common import (
     build_run_context,
     experiment_file,
@@ -58,17 +59,32 @@ class TrainJob:
 
 def _load_experiment_with_override(
     job: TrainJob, path: Path, runtime: Any, *, env: Env
-) -> Any:
+) -> tuple[Any, dict[str, str] | None]:
     """Load the experiment module, installing the job's config override
     (if any) so its hardcoded ``config.experiment_configs.<stem>`` import
-    resolves to the carried bytes."""
+    resolves to the carried bytes. Also harvests the config module's
+    ``_TOP_DIRECTIONS`` mapping (v2.6b, AD3) inside the override window,
+    since the pinned module is popped from ``sys.modules`` on exit; returns
+    ``(experiment, top_directions)`` where the second element is ``None``
+    when the instance config declares no mapping.
+    """
+    import sys
+
     override = (
         config_override(job.experiment_name, job.config_override)
         if job.config_override is not None
         else nullcontext()
     )
     with override:
-        return load_experiment_from_path(path, runtime, env=env)
+        exp = load_experiment_from_path(path, runtime, env=env)
+        module = sys.modules.get(
+            f"config.experiment_configs.{job.experiment_name}"
+        )
+        declared = getattr(module, "_TOP_DIRECTIONS", None)
+        top_directions = (
+            dict(declared) if isinstance(declared, dict) else None
+        )
+    return exp, top_directions
 
 
 def _resolve_start_epoch(job: TrainJob) -> int:
@@ -288,7 +304,9 @@ def run_train_pipeline(
             subsample=job.subsample,
             dtype=job.dtype,
         )
-        exp = _load_experiment_with_override(job, path, runtime, env=job.env)
+        exp, top_directions = _load_experiment_with_override(
+            job, path, runtime, env=job.env
+        )
 
         if runtime.compile_mode:
             exp.model.compile(
@@ -339,7 +357,21 @@ def run_train_pipeline(
                 )
             )
 
-            engine = Engine(experiment=exp, runtime=runtime, progress=progress)
+            engine = Engine(
+            experiment=exp,
+            runtime=runtime,
+            progress=progress,
+            # Resume seeding (v2.6b, AD4): initialise best-so-far from the
+            # prior run's logged history so top-* does not restart mid-run.
+            initial_best=(
+                seed_best_from_history(
+                    MlflowClient(), job.load_id, override=top_directions
+                )
+                if job.load_id and job.load_epoch is not None
+                else None
+            ),
+            top_directions=top_directions,
+        )
             metrics = engine.fit(
                 start_epoch=_resolve_start_epoch(job), run_id=job.run_id
             )

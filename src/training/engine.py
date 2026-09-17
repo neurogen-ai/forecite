@@ -18,6 +18,7 @@ from torch.utils.data import DataLoader
 from config.experiment import Experiment
 from config.runtime import RunContext
 from training.checkpointing import Checkpoint
+from training.tracking.best_metrics import BestState, update_best
 from training.tracking.log_lrs import log_lrs
 
 
@@ -45,10 +46,17 @@ class Engine[T_Batch: _HasBatchSize]:
         experiment: Experiment[T_Batch],
         runtime: RunContext,
         progress: ProgressBars = None,
+        initial_best: BestState | None = None,
+        top_directions: dict[str, str] | None = None,
     ) -> None:
         self.experiment = experiment
         self.runtime = runtime
         self._progress = progress
+        # Cross-epoch best tracking (v2.6b): ``initial_best`` seeds from a
+        # resumed run's prior history; ``top_directions`` is the instance
+        # config's ``_TOP_DIRECTIONS`` override merged over the default map.
+        self._best: BestState = dict(initial_best) if initial_best else {}
+        self._top_directions = top_directions
 
         if progress is not None:
             self._epoch_task = progress[0].add_task(
@@ -181,6 +189,45 @@ class Engine[T_Batch: _HasBatchSize]:
                 mlflow.log_metrics(
                     metrics, step=epoch, synchronous=False
                 )
+                self._log_best(metrics, epoch)
             self.experiment.tracker.clear()
             self._advance_epoch()
+        self._log_best_tags()
         return last_metrics
+
+    def _log_best(self, metrics: dict[str, float], epoch: int) -> None:
+        """Update best-so-far and log the ``top-*`` series (v2.6b, AD1/AD2).
+
+        ``top-<metric>`` logs every epoch at the same step as the epoch
+        metrics so the curves align; ``top-<metric>-step`` logs only on
+        change, at the step of the new best.
+        """
+        changed = update_best(
+            self._best, metrics, epoch, override=self._top_directions
+        )
+        if not self._best:
+            return
+        mlflow.log_metrics(
+            {
+                f"top-{name}": value
+                for name, (value, _) in self._best.items()
+            },
+            step=epoch,
+            synchronous=False,
+        )
+        step_updates = {
+            f"top-{name}-step": float(epoch)
+            for name in changed
+        }
+        if step_updates:
+            mlflow.log_metrics(step_updates, step=epoch, synchronous=False)
+
+    def _log_best_tags(self) -> None:
+        """Log end-of-fit run tags from in-memory best state (v2.6b).
+
+        Written from memory, not the store, so the final tag values are
+        exact even with ``synchronous=False`` logging lag (F3).
+        """
+        for name, (value, epoch) in self._best.items():
+            mlflow.set_tag(f"top.{name}", value)
+            mlflow.set_tag(f"top.{name}-epoch", epoch)
