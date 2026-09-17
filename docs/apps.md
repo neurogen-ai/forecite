@@ -90,6 +90,32 @@ Input comes from `--input-path` or `--input-dataset`; output defaults to
 `--n-partitions` sets the partition split. Supports `--runtime modal`. Writes
 `metadata.json` with the job parameters and runtime. `--dry-run` slices 50 rows.
 
+## tune
+
+Grid sweeps over experiment config values. The app reads a per-experiment
+sweep spec from the gitignored `src/config/tune.py` (`SWEEPS` mapping config
+variable name to the values to sweep, in declaration order), validates it
+strictly, and renders one temp instance config per cartesian-grid combination.
+Each combination launches the real `train` CLI as a subprocess under a tune
+parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
+`--parent-id`). Launches are sequential and local-first; `--subsample`,
+`--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are forwarded to
+train (`--runtime`, `--dtype`, and `--compile` are deliberately not). Temp
+config files are deleted after each launch.
+
+`--dry-run` prints the resolved run count and every run name and touches
+nothing. With `--samples N`, each combination gets a sub-parent run and N
+train launches named `samp-1`..`samp-N`, where sample i sets
+`seed = <base seed> + i`; unseeded experiments (base config declares
+`seed = None`) reject `--samples > 1` because replicates differing only by
+runtime nondeterminism are meaningless. An unknown spec variable or a
+non-literal assignment fails at load time, before anything launches.
+
+Recorded limitation: eval and resume rebuilds re-execute the experiment file
+against the base config, so tuned values do not survive them until the eval
+pipeline learns to fetch config artifacts. The per-run `config_override.py`
+artifact is the mitigation and the data source for that future fix.
+
 ## eval
 
 Evaluates a trained run over sliding time windows. Requires an MLflow `--run-id`
@@ -132,6 +158,16 @@ logged as artifacts, along with dataset sizes and model class. Checkpoints go
 through the experiment's configured processor (local, MLflow store, or S3).
 
 `--runtime` to select the execution backend (overrides `[runtime].default`).
+
+`--config-file <path>` runs the experiment against a caller-selected instance
+config instead of the gitignored base config under
+`config/experiment_configs/`. The file's bytes are carried on the `TrainJob`,
+exec-and-pinned in place of the base config module for the run (so the
+experiment file's hardcoded config import resolves to them), and logged onto
+the run as the `config_override.py` artifact next to `experiment.py`. A path
+that is not a file raises a parameter error. This is how `tune` feeds each
+temp config to its train launches; it can also be used directly for a one-off
+run against a hand-written config variant.
 
 `--dtype` selects the compute dtype for model parameters and the large
 retriever tensors: `bf16` (default), `fp32`, or `fp16`. fp16 ships with a
