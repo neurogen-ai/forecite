@@ -7,6 +7,7 @@ MLflow run machinery are deferred into the command body.
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -30,6 +31,12 @@ def main(
         None,
         "--parent-id",
         help="MLflow run id to attach the whole sweep under",
+    ),
+    samples: int = typer.Option(
+        1,
+        "--samples",
+        min=1,
+        help="Seed-offset replicates per combination; > 1 needs a seeded base config",
     ),
     subsample: int | None = typer.Option(
         None,
@@ -85,11 +92,26 @@ def main(
     mlflow_experiment = read_experiment_name(experiment)
     parent_name = name or f"tune-{experiment}"
 
+    if samples > 1:
+        base_seed = _base_seed(default_base_config(experiment))
+        if base_seed is None:
+            raise ValueError(
+                f"{experiment}'s base config declares seed = None (unseeded); "
+                "--samples > 1 needs a seeded config because replicates that "
+                "differ only by runtime nondeterminism are statistically useless"
+            )
+
     if dry_run:
+        run_count = len(combos) * samples
         typer.echo(f"Sweep over {experiment!r} ({mlflow_experiment}):")
-        typer.echo(f"Run count: {len(combos)}")
-        for run_name in names:
-            typer.echo(run_name)
+        typer.echo(f"Run count: {run_count}")
+        for comb_name in names:
+            if samples == 1:
+                typer.echo(comb_name)
+            else:
+                typer.echo(f"{comb_name} (sub-parent)")
+                for i in range(1, samples + 1):
+                    typer.echo(f"  samp-{i}")
         return
 
     env = load_env(
@@ -115,32 +137,76 @@ def main(
     base = default_base_config(experiment)
     for combo in combos:
         run_name = combination_name(combo)
-        config_bytes = render_config(experiment, combo, base_config=base)
-        fd, tmp_path = tempfile.mkstemp(suffix=".py", prefix="tune-config-")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(config_bytes)
-            cmd = [
-                sys.executable,
-                "-m",
-                "main",
-                "train",
-                "-e",
-                experiment,
-                "--parent-id",
-                parent_run,
-                "--config-file",
-                tmp_path,
-            ]
-            cmd += _passthrough(subsample, progress, gpu, tracking_uri, artifact_loc)
-            completed = subprocess.run(cmd, cwd=_repo_root())
-            if completed.returncode != 0:
-                raise RuntimeError(
-                    f"train launch for {run_name!r} failed with exit code "
-                    f"{completed.returncode}; sweep aborted"
-                )
-        finally:
-            os.unlink(tmp_path)
+        launch_parent = parent_run
+        if samples > 1:
+            # A sub-parent per combination; the N sample runs nest under it.
+            launch_parent = create_run(
+                env=env,
+                experiment_name=mlflow_experiment,
+                run_name=run_name,
+                parent_id=parent_run,
+            )
+        for sample in range(1, samples + 1):
+            overrides = dict(combo)
+            if samples > 1:
+                overrides["seed"] = base_seed + sample
+            config_bytes = render_config(experiment, overrides, base_config=base)
+            fd, tmp_path = tempfile.mkstemp(suffix=".py", prefix="tune-config-")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(config_bytes)
+                cmd = [
+                    sys.executable,
+                    "-m",
+                    "main",
+                    "train",
+                    "-e",
+                    experiment,
+                    "--parent-id",
+                    launch_parent,
+                ]
+                if samples > 1:
+                    cmd += ["--name", f"samp-{sample}"]
+                else:
+                    # The run itself carries the combination name (train's
+                    # CLI requires a run name; the proposal's auto-naming).
+                    cmd += ["--name", run_name]
+                cmd += ["--config-file", tmp_path]
+                cmd += _passthrough(subsample, progress, gpu, tracking_uri, artifact_loc)
+                completed = subprocess.run(cmd, cwd=_repo_root())
+                if completed.returncode != 0:
+                    label = run_name if samples == 1 else f"{run_name}/samp-{sample}"
+                    raise RuntimeError(
+                        f"train launch for {label!r} failed with exit code "
+                        f"{completed.returncode}; sweep aborted"
+                    )
+            finally:
+                os.unlink(tmp_path)
+
+
+def _base_seed(base_config: Path) -> int | None:
+    """The literal module-level ``seed`` of the base config (None = unseeded)."""
+    tree = ast.parse(base_config.read_text(encoding="utf-8"))
+    for node in tree.body:
+        target = value = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        if isinstance(target, ast.Name) and target.id == "seed" and value is not None:
+            if isinstance(value, ast.Constant) and (value.value is None or isinstance(value.value, int)):
+                return value.value
+            if (
+                isinstance(value, ast.UnaryOp)
+                and isinstance(value.op, (ast.USub, ast.UAdd))
+                and isinstance(value.operand, ast.Constant)
+                and isinstance(value.operand.value, int)
+            ):
+                return -value.operand.value if isinstance(value.op, ast.USub) else value.operand.value
+            raise ValueError(
+                f"{base_config} does not declare a literal module-level ``seed``"
+            )
+    raise ValueError(f"{base_config} does not declare a literal module-level ``seed``")
 
 
 def _passthrough(

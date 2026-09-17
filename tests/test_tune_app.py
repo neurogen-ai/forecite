@@ -50,6 +50,21 @@ def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.fixture()
+def seeded_sweep_env(
+    tmp_path: Path, sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Same sweep, but the base config declares a literal seed."""
+    import config.tune_spec
+
+    base = tmp_path / "retrieval_forecast.py"
+    base.write_text(BASE.replace("seed: int | None = None", "seed = 7"), encoding="utf-8")
+    monkeypatch.setattr(
+        config.tune_spec, "default_base_config", lambda _experiment: base
+    )
+    return tmp_path
+
+
 def test_tune_dry_run_prints_count_and_every_run_name(sweep_env: Path) -> None:
     import main
 
@@ -246,3 +261,80 @@ def test_temp_file_deleted_when_the_train_launch_fails(
     assert "sweep aborted" in str(result.exception)
     assert len(failed) == 1  # sequential: the sweep stops at the first failure
     assert not Path(failed[0]).exists()
+
+
+# --- commit 3: --samples replicates with per-sample seed offsets ---
+
+
+def test_samples_dry_run_prints_count_and_sample_names(
+    seeded_sweep_env: Path,
+) -> None:
+    import main
+
+    result = runner.invoke(
+        main.app, ["-e", "retrieval_forecast", "tune", "--samples", "2", "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Run count: 8" in result.output
+    assert "_N_QUERIES=32-_TOP_K=1 (sub-parent)" in result.output
+    assert "samp-1" in result.output and "samp-2" in result.output
+
+
+def test_samples_creates_sub_parents_and_named_seed_offset_launches(
+    seeded_sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches, extra_args=["--samples", "2"])
+    # One sweep parent + one sub-parent per combination (4 combinations).
+    assert len(fake.calls) == 5
+    parent_id = fake.calls[0]["run_name"]
+    assert parent_id == "tune-retrieval_forecast"
+    for call in fake.calls[1:]:
+        assert call["parent_id"] == "run-1"
+        assert call["run_name"] in {
+            "_N_QUERIES=32-_TOP_K=1",
+            "_N_QUERIES=32-_TOP_K=2",
+            "_N_QUERIES=64-_TOP_K=1",
+            "_N_QUERIES=64-_TOP_K=2",
+        }
+    assert len(launches) == 8
+    for launch in launches:
+        cmd = launch["cmd"]
+        assert "--name" in cmd
+        assert cmd[cmd.index("--name") + 1] in ("samp-1", "samp-2")
+        assert "--parent-id" in cmd
+        assert cmd[cmd.index("--parent-id") + 1] in ("run-2", "run-3", "run-4", "run-5")
+    seeds = sorted(
+        launch["config"].split(b"seed = ")[1].splitlines()[0] for launch in launches
+    )
+    assert seeds == [b"8", b"8", b"8", b"8", b"9", b"9", b"9", b"9"]
+
+
+def test_unseeded_base_config_refuses_samples(sweep_env: Path) -> None:
+    import main
+
+    result = runner.invoke(main.app, ["-e", "retrieval_forecast", "tune", "--samples", "2"])
+    assert result.exit_code != 0
+    assert "seed = None" in str(result.exception)
+    assert "--samples > 1" in str(result.exception)
+
+
+def test_samples_one_keeps_the_flat_run_tree(
+    seeded_sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches)
+    assert len(fake.calls) == 1
+    assert len(launches) == 4
+    for launch in launches:
+        cmd = launch["cmd"]
+        assert "--name" in cmd
+        assert cmd[cmd.index("--name") + 1] in {
+            "_N_QUERIES=32-_TOP_K=1",
+            "_N_QUERIES=32-_TOP_K=2",
+            "_N_QUERIES=64-_TOP_K=1",
+            "_N_QUERIES=64-_TOP_K=2",
+        }
+        assert cmd[cmd.index("--parent-id") + 1] == "run-1"
+        # No seed splice with samples == 1: the base config's seed stays.
+        assert b"seed = 7" in launch["config"]
