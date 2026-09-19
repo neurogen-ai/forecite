@@ -78,41 +78,51 @@ def test_load_sweep_reads_the_owner_spec(tmp_path: Path) -> None:
     assert spec.variables == {"_N_QUERIES": [32, 64], "_TOP_K": [1, 2]}
 
 
-def _combos_spec(*combos: dict[str, object]) -> SweepSpec:
-    return SweepSpec("retrieval_forecast", combos=combos)
+def _stages_spec(*stages: dict[str, list[object]]) -> SweepSpec:
+    return SweepSpec("retrieval_forecast", stages=stages)
 
 
-def test_load_sweep_reads_sequential_form(tmp_path: Path) -> None:
+def test_load_sweep_reads_staged_form(tmp_path: Path) -> None:
     spec_file = tmp_path / "tune.py"
     spec_file.write_text(
         'SWEEPS = {"retrieval_forecast": ["_N_QUERIES"]}\n',
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="not a dict of name -> value"):
+    with pytest.raises(ValueError, match="not a dict of name -> list of values"):
         load_sweep("retrieval_forecast", spec_path=spec_file)
 
     spec_file.write_text(
-        'SWEEPS = {"retrieval_forecast": [{"_N_QUERIES": 32, "_TOP_K": 1}]}\n',
+        'SWEEPS = {"retrieval_forecast": [{"_N_QUERIES": [32]}]}\n',
         encoding="utf-8",
     )
     spec = load_sweep("retrieval_forecast", spec_path=spec_file)
     assert spec.variables == {}
-    assert spec.combos == (({"_N_QUERIES": 32, "_TOP_K": 1},),)
+    assert spec.stages == (({"_N_QUERIES": [32]},),)
 
 
-def test_grid_sequential_form_is_verbatim() -> None:
-    combos = [{"_N_QUERIES": 32, "_LR": 1e-3}, {"_N_QUERIES": 64, "_LR": 1e-4}]
-    assert grid(_combos_spec(*combos)) == combos
+def test_grid_staged_form_concatenates_per_dict_products() -> None:
+    spec = _stages_spec(
+        {"_N_QUERIES": [32], "_LR": [1e-3, 1e-4]},
+        {"_N_QUERIES": [64], "_LR": [1e-4], "seed": [0, 7]},
+    )
+    assert grid(spec) == [
+        {"_N_QUERIES": 32, "_LR": 0.001},
+        {"_N_QUERIES": 32, "_LR": 0.0001},
+        {"_N_QUERIES": 64, "_LR": 0.0001, "seed": 0},
+        {"_N_QUERIES": 64, "_LR": 0.0001, "seed": 7},
+    ]
 
 
-def test_validate_sequential_form_checks_every_combo_name(base_config: Path) -> None:
-    validate_sweep(_combos_spec({"_N_QUERIES": 32}, {"_TOP_K": 1}), base_config=base_config)
+def test_validate_staged_form_checks_every_stage_name(base_config: Path) -> None:
+    validate_sweep(
+        _stages_spec({"_N_QUERIES": [32]}, {"_TOP_K": [1]}), base_config=base_config
+    )
     with pytest.raises(ValueError, match="not a module-level assignment"):
-        validate_sweep(_combos_spec({"_NOPE": 1}), base_config=base_config)
+        validate_sweep(_stages_spec({"_NOPE": [1]}), base_config=base_config)
 
 
-def test_sequential_form_round_trips_through_render(base_config: Path) -> None:
-    spec = _combos_spec({"_N_QUERIES": 32}, {"_N_QUERIES": 64, "seed": 7})
+def test_staged_form_round_trips_through_render(base_config: Path) -> None:
+    spec = _stages_spec({"_N_QUERIES": [32]}, {"_N_QUERIES": [64], "seed": [7]})
     validate_sweep(spec, base_config=base_config)
     for overrides in grid(spec):
         temp = render_config("retrieval_forecast", overrides, base_config=base_config)

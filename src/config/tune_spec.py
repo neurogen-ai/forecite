@@ -6,10 +6,10 @@ in one of two forms:
 
 - **dict of lists** (``{"_LR": [1e-3, 1e-4], ...}``): the grid is the
   cartesian product of the values, in declaration order.
-- **list of dicts** (``[{"_LR": 1e-3, "_N_LAYERS": 16}, ...]``): each dict
-  is one fixed override combination, run sequentially as declared -- no
-  expansion. Use this to pair variables (zip-style) or sweep an arbitrary
-  subset of the full grid.
+- **list of dicts of lists** (``[{"_LR": [1e-3], "_N": [16, 32]}, ...]``):
+  the grid is the concatenation of each dict's cartesian product, in list
+  order. Use this to sweep different stages/regions of the space under one
+  experiment without cross-multiplying between stages.
 
 Validation is strict (AD4): a swept name must be a module-level assignment
 in the experiment's base config, and its target must be a scalar literal.
@@ -43,13 +43,14 @@ def default_base_config(experiment: str) -> Path:
 class SweepSpec:
     """A sweep plan for one experiment.
 
-    Exactly one of ``variables`` (dict-of-lists, cartesian) or ``combos``
-    (list-of-dicts, sequential) is set.
+    Exactly one of ``variables`` (single dict-of-lists, cartesian) or
+    ``stages`` (list of dicts-of-lists, concatenated cartesian products)
+    is set.
     """
 
     experiment: str  # experiment module stem
-    variables: dict[str, list[Any]] = field(default_factory=dict)  # cartesian form
-    combos: tuple[dict[str, Any], ...] | None = None  # sequential form
+    variables: dict[str, list[Any]] = field(default_factory=dict)  # single-grid form
+    stages: tuple[dict[str, list[Any]], ...] | None = None  # staged form
 
 
 def _load_module(path: Path, name: str) -> ModuleType:
@@ -70,15 +71,15 @@ def load_sweep(experiment: str, *, spec_path: Path | None = None) -> SweepSpec:
         raise ValueError(f"no sweep declared for experiment {experiment!r} in {path}")
     entry = sweeps[experiment]
     if isinstance(entry, list):
-        for i, combo in enumerate(entry):
-            if not isinstance(combo, dict) or not all(
-                isinstance(k, str) for k in combo
+        for i, stage in enumerate(entry):
+            if not isinstance(stage, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) for k, v in stage.items()
             ):
                 raise ValueError(
                     f"sweep entry for {experiment!r} in {path} mixes forms: "
-                    f"element {i} is not a dict of name -> value"
+                    f"element {i} is not a dict of name -> list of values"
                 )
-        return SweepSpec(experiment, combos=tuple(dict(c) for c in entry))
+        return SweepSpec(experiment, stages=tuple(dict(s) for s in entry))
     return SweepSpec(experiment, dict(entry))
 
 
@@ -108,8 +109,8 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
     path = base_config if base_config is not None else default_base_config(spec.experiment)
     assignments = _module_assignments(path.read_text(encoding="utf-8"))
     names = (
-        [name for combo in spec.combos or () for name in combo]
-        if spec.combos is not None
+        [name for stage in spec.stages or () for name in stage]
+        if spec.stages is not None
         else list(spec.variables)
     )
     for name in names:
@@ -128,11 +129,18 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
 def grid(spec: SweepSpec) -> list[dict[str, Any]]:
     """The override combinations, in sweep order.
 
-    Sequential form: the declared dicts, verbatim. Cartesian form: the
-    product of the swept values, in declaration order.
+    Staged form: the concatenation of each declared dict's cartesian
+    product, in list order -- stages never cross-multiply. Single-grid
+    form: the product of the swept values, in declaration order.
     """
-    if spec.combos is not None:
-        return [dict(combo) for combo in spec.combos]
+    if spec.stages is not None:
+        combos: list[dict[str, Any]] = []
+        for stage in spec.stages:
+            names = list(stage)
+            combos.extend(
+                dict(zip(names, combo)) for combo in product(*(stage[n] for n in names))
+            )
+        return combos
     names = list(spec.variables)
     return [dict(zip(names, combo)) for combo in product(*(spec.variables[n] for n in names))]
 

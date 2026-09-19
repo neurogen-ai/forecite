@@ -1,8 +1,8 @@
 """The tune app: grid sweeps over experiment config values (v2.6a).
 
 A sweep is declared in ``src/config/tune.py`` as either a dict of lists
-(cartesian product of the values) or a list of dicts (each dict is one
-fixed override combination, run sequentially as declared).
+(one cartesian product) or a list of dicts of lists (each dict's cartesian
+product, concatenated in list order; stages never cross-multiply).
 
 Module scope stays import-light per the lazy-import boundary
 (``docs/design/lazy-import-boundary.md``): the sweep-spec library and the
