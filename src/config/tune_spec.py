@@ -2,8 +2,14 @@
 
 A sweep spec (``src/config/tune.py``, gitignored like the instance configs
 it points at) declares, per experiment, which base-config variables to sweep
-and the values to sweep them over. The grid is the cartesian product in
-declaration order.
+in one of two forms:
+
+- **dict of lists** (``{"_LR": [1e-3, 1e-4], ...}``): the grid is the
+  cartesian product of the values, in declaration order.
+- **list of dicts** (``[{"_LR": 1e-3, "_N_LAYERS": 16}, ...]``): each dict
+  is one fixed override combination, run sequentially as declared -- no
+  expansion. Use this to pair variables (zip-style) or sweep an arbitrary
+  subset of the full grid.
 
 Validation is strict (AD4): a swept name must be a module-level assignment
 in the experiment's base config, and its target must be a scalar literal.
@@ -17,7 +23,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 from itertools import product
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -35,10 +41,15 @@ def default_base_config(experiment: str) -> Path:
 
 @dataclass(frozen=True)
 class SweepSpec:
-    """A sweep plan for one experiment."""
+    """A sweep plan for one experiment.
+
+    Exactly one of ``variables`` (dict-of-lists, cartesian) or ``combos``
+    (list-of-dicts, sequential) is set.
+    """
 
     experiment: str  # experiment module stem
-    variables: dict[str, list[Any]]  # base-config name -> swept values, declaration order
+    variables: dict[str, list[Any]] = field(default_factory=dict)  # cartesian form
+    combos: tuple[dict[str, Any], ...] | None = None  # sequential form
 
 
 def _load_module(path: Path, name: str) -> ModuleType:
@@ -54,10 +65,21 @@ def load_sweep(experiment: str, *, spec_path: Path | None = None) -> SweepSpec:
     """Load the sweep spec for ``experiment`` from the owner's spec file."""
     path = spec_path if spec_path is not None else DEFAULT_SPEC_PATH
     module = _load_module(path, "_owner_tune_spec")
-    sweeps: dict[str, dict[str, list[object]]] = getattr(module, "SWEEPS")
+    sweeps: dict[str, object] = getattr(module, "SWEEPS")
     if experiment not in sweeps:
         raise ValueError(f"no sweep declared for experiment {experiment!r} in {path}")
-    return SweepSpec(experiment, dict(sweeps[experiment]))
+    entry = sweeps[experiment]
+    if isinstance(entry, list):
+        for i, combo in enumerate(entry):
+            if not isinstance(combo, dict) or not all(
+                isinstance(k, str) for k in combo
+            ):
+                raise ValueError(
+                    f"sweep entry for {experiment!r} in {path} mixes forms: "
+                    f"element {i} is not a dict of name -> value"
+                )
+        return SweepSpec(experiment, combos=tuple(dict(c) for c in entry))
+    return SweepSpec(experiment, dict(entry))
 
 
 def _module_assignments(source: str) -> dict[str, ast.Assign | ast.AnnAssign]:
@@ -85,7 +107,12 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
     """Strict AD4 validation, raising ``ValueError`` before anything launches."""
     path = base_config if base_config is not None else default_base_config(spec.experiment)
     assignments = _module_assignments(path.read_text(encoding="utf-8"))
-    for name in spec.variables:
+    names = (
+        [name for combo in spec.combos or () for name in combo]
+        if spec.combos is not None
+        else list(spec.variables)
+    )
+    for name in names:
         if name not in assignments:
             raise ValueError(
                 f"sweep variable {name!r} is not a module-level assignment in {path}"
@@ -99,7 +126,13 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
 
 
 def grid(spec: SweepSpec) -> list[dict[str, Any]]:
-    """The cartesian product of the swept values, in declaration order."""
+    """The override combinations, in sweep order.
+
+    Sequential form: the declared dicts, verbatim. Cartesian form: the
+    product of the swept values, in declaration order.
+    """
+    if spec.combos is not None:
+        return [dict(combo) for combo in spec.combos]
     names = list(spec.variables)
     return [dict(zip(names, combo)) for combo in product(*(spec.variables[n] for n in names))]
 

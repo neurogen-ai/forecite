@@ -1,5 +1,9 @@
 """The tune app: grid sweeps over experiment config values (v2.6a).
 
+A sweep is declared in ``src/config/tune.py`` as either a dict of lists
+(cartesian product of the values) or a list of dicts (each dict is one
+fixed override combination, run sequentially as declared).
+
 Module scope stays import-light per the lazy-import boundary
 (``docs/design/lazy-import-boundary.md``): the sweep-spec library and the
 MLflow run machinery are deferred into the command body.
@@ -69,7 +73,7 @@ def main(
         help="Print the resolved grid (run count and every run name) and launch nothing",
     ),
 ) -> None:
-    """Sweep a hyperparameter grid over the experiment's config values."""
+    """Sweep hyperparameter overrides over the experiment's config values."""
     from config.env import load_env
     from config.loader import read_experiment_name
     from config.tune_spec import (
