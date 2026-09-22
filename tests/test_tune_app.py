@@ -278,7 +278,10 @@ def test_samples_dry_run_prints_count_and_sample_names(
     assert result.exit_code == 0, result.output
     assert "Run count: 8" in result.output
     assert "_N_QUERIES=32-_TOP_K=1 (sub-parent)" in result.output
-    assert "samp-1" in result.output and "samp-2" in result.output
+    assert (
+        "_N_QUERIES=32-_TOP_K=1-sample-1" in result.output
+        and "_N_QUERIES=32-_TOP_K=1-sample-2" in result.output
+    )
 
 
 def test_samples_creates_sub_parents_and_named_seed_offset_launches(
@@ -302,7 +305,8 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
     for launch in launches:
         cmd = launch["cmd"]
         assert "--name" in cmd
-        assert cmd[cmd.index("--name") + 1] in ("samp-1", "samp-2")
+        assert cmd[cmd.index("--name") + 1].endswith(("-sample-1", "-sample-2"))
+        assert "samp-" not in cmd[cmd.index("--name") + 1]
         assert "--parent-id" in cmd
         assert cmd[cmd.index("--parent-id") + 1] in ("run-2", "run-3", "run-4", "run-5")
     seeds = sorted(

@@ -115,7 +115,7 @@ def main(
             else:
                 typer.echo(f"{comb_name} (sub-parent)")
                 for i in range(1, samples + 1):
-                    typer.echo(f"  samp-{i}")
+                    typer.echo(f"  {comb_name}-sample-{i}")
         return
 
     env = load_env(
@@ -172,7 +172,10 @@ def main(
                     launch_parent,
                 ]
                 if samples > 1:
-                    cmd += ["--name", f"samp-{sample}"]
+                    # Same naming scheme as the 1-sample runs: the sub-parent
+                    # carries the combination name and each replicate appends
+                    # -sample-N.
+                    cmd += ["--name", f"{run_name}-sample-{sample}"]
                 else:
                     # The run itself carries the combination name (train's
                     # CLI requires a run name; the proposal's auto-naming).
@@ -191,7 +194,11 @@ def main(
                 )
                 completed = subprocess.run(cmd, cwd=_repo_root(), env=child_env)
                 if completed.returncode != 0:
-                    label = run_name if samples == 1 else f"{run_name}/samp-{sample}"
+                    label = (
+                        run_name
+                        if samples == 1
+                        else f"{run_name}-sample-{sample}"
+                    )
                     raise RuntimeError(
                         f"train launch for {label!r} failed with exit code "
                         f"{completed.returncode}; sweep aborted"
