@@ -153,7 +153,9 @@ def main(
         for sample in range(1, samples + 1):
             overrides = dict(combo)
             if samples > 1:
-                overrides["seed"] = base_seed + sample
+                # The base config's seed belongs to sample 1 (no offset);
+                # subsequent replicates offset from it.
+                overrides["seed"] = base_seed + sample - 1
             config_bytes = render_config(experiment, overrides, base_config=base)
             fd, tmp_path = tempfile.mkstemp(suffix=".py", prefix="tune-config-")
             try:

@@ -312,7 +312,7 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
     seeds = sorted(
         launch["config"].split(b"seed = ")[1].splitlines()[0] for launch in launches
     )
-    assert seeds == [b"8", b"8", b"8", b"8", b"9", b"9", b"9", b"9"]
+    assert seeds == [b"7", b"7", b"7", b"7", b"8", b"8", b"8", b"8"]
 
 
 def test_unseeded_base_config_refuses_samples(sweep_env: Path) -> None:
@@ -341,5 +341,6 @@ def test_samples_one_keeps_the_flat_run_tree(
             "_N_QUERIES=64-_TOP_K=2",
         }
         assert cmd[cmd.index("--parent-id") + 1] == "run-1"
-        # No seed splice with samples == 1: the base config's seed stays.
+        # No seed splice with samples == 1: the base config's seed stays
+        # (and equals sample 1's seed in multi-sample runs).
         assert b"seed = 7" in launch["config"]
