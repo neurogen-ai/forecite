@@ -96,14 +96,13 @@ def main(
     mlflow_experiment = read_experiment_name(experiment)
     parent_name = name or f"tune-{experiment}"
 
-    if samples > 1:
-        base_seed = _base_seed(default_base_config(experiment))
-        if base_seed is None:
-            raise ValueError(
-                f"{experiment}'s base config declares seed = None (unseeded); "
-                "--samples > 1 needs a seeded config because replicates that "
-                "differ only by runtime nondeterminism are statistically useless"
-            )
+    base_seed = _base_seed(default_base_config(experiment))
+    if base_seed is None:
+        raise ValueError(
+            f"{experiment}'s base config declares seed = None (unseeded); "
+            "--samples > 1 needs a seeded config because replicates that "
+            "differ only by runtime nondeterminism are statistically useless"
+        )
 
     if dry_run:
         run_count = len(combos) * samples
