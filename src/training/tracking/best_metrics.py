@@ -23,7 +23,8 @@ BestState = dict[str, tuple[float, int]]
 # (AD3). Matched case-sensitively as substrings, most specific first; an
 # entry mapped to None is an explicit exclusion.
 #   excluded: *_theta (binary tracker's best-over-thresholds companions)
-#   lower-is-better: _MAE, _WAPE, _WassersteinDist, entropy, loss
+#   lower-is-better: _MAE, _WAPE, _WassersteinDist, entropy, loss,
+#                     perplexity
 #   higher-is-better: ROC_AUC/roc_auc, PR_AUC, accuracy, F1/f1, recall,
 #                     precision, _3sd_capture
 # Names with no meaningful direction (e.g. the heteroscadastic tracker's
@@ -44,6 +45,7 @@ _DEFAULT_DIRECTIONS: tuple[tuple[str, str | None], ...] = (
     ("precision", "max"),
     ("entropy", "min"),
     ("loss", "min"),
+    ("perplexity", "min"),
 )
 
 

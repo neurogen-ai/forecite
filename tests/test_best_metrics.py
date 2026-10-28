@@ -44,6 +44,14 @@ TRACKER_EMITTED_NAMES: dict[str, list[tuple[str, str | None]]] = {
         ("train_MAE", "min"),
         ("train_WAPE", "min"),
     ],
+    # TextAutoencoderTracker's calc_metrics is a no-op (stores are too large);
+    # TextSequenceStrategy logs these scalars into it online.
+    "TextAutoencoderTracker": [
+        ("train_perplexity", "min"),
+        ("train_token_accuracy", "max"),
+        ("val_perplexity", "min"),
+        ("val_token_accuracy", "max"),
+    ],
     "HSRegressionTracker": [
         ("val_sigma", None),  # learned sigma: no meaningful direction
         ("val_MAE", "min"),

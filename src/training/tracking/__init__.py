@@ -8,6 +8,7 @@ from .ordinal_regression_tracker import OrdinalRegressionTracker
 from .param_keys import resolve_keys
 from .params import collect_scalars, log_params_guarded
 from .regression_tracker import RegregressionTracker
+from .text_autoencoder_tracker import TextAutoencoderTracker
 
 __all__ = [
     "MetricTracker",
@@ -16,6 +17,7 @@ __all__ = [
     "OrdinalRegressionTracker",
     "BinaryClassificationTracker",
     "ClassificationTracker",
+    "TextAutoencoderTracker",
     "log_lrs",
     "calc_metrics",
     "collect_scalars",

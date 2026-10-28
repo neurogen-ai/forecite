@@ -28,6 +28,7 @@ SUFFIX_RULES: dict[str, tuple[str, ...]] = {
     "t_end": ("train", "val"),
     "shuffle": ("train", "val"),
     "drop_last": ("train", "val"),
+    "filter": ("train", "val"),
 }
 
 
