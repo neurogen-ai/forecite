@@ -1,3 +1,6 @@
+# Secrets / env files
+.env
+
 # Python build artifacts
 *.egg-info/
 __pycache__/
@@ -12,6 +15,7 @@ setup.py
 *.obj
 
 # Other
+*.png
 worktrees/
 tmp/
 .handoff
