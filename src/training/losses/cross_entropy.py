@@ -19,21 +19,28 @@ class CEOutput(Protocol):
 
 @component
 class CrossEntropyLoss(nn.CrossEntropyLoss):
-    def __init__(self, config):
-        super().__init__()
-        self.n_classes = config.model.model.n_out
+    def __init__(
+        self,
+        n_classes: int,
+        weights: Tensor | None = None,
+        ignore_index: int | None = None,
+    ):
+        super_args = {}
+        if ignore_index is not None:
+            super_args["ignore_index"] = ignore_index
+        super().__init__(**super_args)
+        self.n_classes = n_classes
         self._CELoss = F.cross_entropy
-        self.ignore_index = config.data.train.dataset.pad_token_id
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        if config.data.train.dataset.weights is not None:
-            self.weights = config.data.train.dataset.weights.to(self.device)
+        if weights is not None:
+            self.weights = weights.to(self.device)
         else:
             self.weights = None
 
     @override
     def __call__(self, output: CEOutput, batch: CEBatch) -> Tensor:
         loss = self._CELoss(
-            output.logits.view(-1, output.logits.size(-1)),
+            output.logits.view(-1, output.logits.size(-1)).to(dtype=torch.float32),
             batch.y.view(-1),
             # weight=self.weights,
             ignore_index=self.ignore_index,
