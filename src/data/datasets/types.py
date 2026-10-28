@@ -88,3 +88,18 @@ class EmbeddingBatch(NamedTuple):
     emb: Tensor
     y: Tensor
     weight: Tensor | None = None
+
+
+class TextSequenceBatch(NamedTuple):
+    """For models training from text sequence -> text sequence
+    masking is left for strategy to implement
+
+    id: row identifier
+    x: token sequence (input & target)
+    mask: boolean padding mask
+    """
+
+    id: Tensor
+    x: Tensor
+    y: Tensor
+    mask: Tensor
