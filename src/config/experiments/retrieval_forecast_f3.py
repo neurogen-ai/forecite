@@ -69,10 +69,12 @@ from config.experiment_configs.retrieval_forecast_f3 import (
     _VAL_T_START,
     _WEIGHTS,
     _Y_COL,
+    seed,
 )
 
-
-experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
+# read_experiment_name (loader) resolves the run's MLflow experiment by AST
+# scan for a literal module-level string; an import cannot stand in for it.
+experiment_name: str = "RetrievalForecast"
 
 model_config = _model_config
 optimizer_spec = _optimizer_spec
@@ -102,6 +104,8 @@ __all__ = [
     "_VAL_T_START",
     "_WEIGHTS",
     "_Y_COL",
+    "experiment_name",
+    "seed",
 ]
 
 
@@ -133,8 +137,8 @@ def build(
     train_dataset = EmbeddingDataset(
         config=EmbeddingDatasetConfig(
             **base_dataset_kwargs,
-            t_start=date(2000, 1, 1),
-            t_end=date(2005, 1, 1),
+            t_start=_TRAIN_T_START,
+            t_end=_TRAIN_T_END,
             subsample=subsample,
         ),
         source=source,
@@ -142,8 +146,8 @@ def build(
     val_dataset = EmbeddingDataset(
         config=EmbeddingDatasetConfig(
             **base_dataset_kwargs,
-            t_start=date(2010, 1, 1),
-            t_end=date(2011, 1, 1),
+            t_start=_VAL_T_START,
+            t_end=_VAL_T_END,
             subsample=subsample,
         ),
         source=source,
@@ -206,6 +210,7 @@ def build(
 
     return Experiment(
         experiment_name=experiment_name,
+        seed=seed,
         model=model,
         strategy=strategy,
         tracker=tracker,

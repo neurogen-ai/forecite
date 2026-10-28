@@ -47,6 +47,7 @@ from utils import print_param_counts
 from config.env import Env
 from config.experiment import Experiment
 from config.runtime import RunContext
+from data import StratifiedClassSampler
 from data.datasets.retrieval_dataset import (
     RetrievalDataset,
     VectorStoreDataset,
@@ -86,6 +87,7 @@ from config.experiment_configs.retrieval_forecast_f import (
     _STORE_T_END,
     _STORE_T_START,
     _THETA,
+    _TRAIN_PORTION,
     _TRAIN_T_END,
     _TRAIN_T_START,
     _VAL_T_END,
@@ -93,10 +95,12 @@ from config.experiment_configs.retrieval_forecast_f import (
     _WEIGHTS,
     _X_COLS,
     _Y_COL,
+    seed,
 )
 
-
-experiment_name: str = "RetrievalForecast-cited-gr-1-theta-5"
+# read_experiment_name (loader) resolves the run's MLflow experiment by AST
+# scan for a literal module-level string; an import cannot stand in for it.
+experiment_name: str = "RT-Temporal-Probe-L2"
 
 model_config = _model_config
 optimizer_spec = _optimizer_spec
@@ -124,6 +128,7 @@ __all__ = [
     "_STORE_T_END",
     "_STORE_T_START",
     "_THETA",
+    "_TRAIN_PORTION",
     "_TRAIN_T_END",
     "_TRAIN_T_START",
     "_VAL_T_END",
@@ -131,6 +136,8 @@ __all__ = [
     "_WEIGHTS",
     "_X_COLS",
     "_Y_COL",
+    "experiment_name",
+    "seed",
 ]
 
 
@@ -151,7 +158,7 @@ def build(
         "loc": _SOURCE_NAME,
         "x": _X_COLS,
         "y": _Y_COL,
-        "meta_cols": ['field_name', 'cited_by_count'],
+        "meta_cols": ['field_name', 'cited_by_count', 'title_tokens', 'abstract_embedding'],
         "filter": examples_filter_expr,
         "weights": _WEIGHTS,
         "max_len": _MAX_LEN,
@@ -201,6 +208,20 @@ def build(
     train_dataset = RetrievalDataset(config=train_config, source=source)
     val_dataset = RetrievalDataset(config=val_config, source=source)
 
+    # Per-epoch stratified portion sampling, driven by the config-level
+    # _TRAIN_PORTION constant (independent of the runtime --subsample flag,
+    # which stays a one-shot dataset slice). Each epoch draws _TRAIN_PORTION
+    # of every class present without replacement. Validation keeps the full
+    # (dataset-level subsampled) set so eval stays comparable across epochs.
+    train_sampler: torch.utils.data.Sampler | None = None
+    if _TRAIN_PORTION is not None:
+        # Class labels from the raw target column, thresholded exactly like
+        # TextTokenDataset.__getitem__ (y_raw > theta).
+        train_labels = train_dataset.df["y"].list.first().gt(_THETA).to_list()
+        train_sampler = StratifiedClassSampler(
+            train_labels, portion=_TRAIN_PORTION
+        )
+
     model = RetrievalForecastF(
         config=model_config,
         own_ids=own_store.ids,
@@ -231,7 +252,11 @@ def build(
             stream=stream_context,
             device=device,
             accumulation_steps=_ACC_STEPS,
-            examples_per_epoch=len(train_dataset),
+            examples_per_epoch=(
+                len(train_sampler)
+                if train_sampler is not None
+                else len(train_dataset)
+            ),
             mat_mul_precision="high",
         )
     )
@@ -243,7 +268,10 @@ def build(
         prefetch_factor=4,
         persistent_workers=True,
         pin_memory=True,
-        shuffle=True,
+        sampler=train_sampler,
+        # sampler and shuffle are mutually exclusive; shuffle applies only
+        # when no stratified portion is configured.
+        shuffle=train_sampler is None,
         drop_last=True,
         collate_fn=token_batch_collate,
     )
@@ -267,6 +295,7 @@ def build(
 
     return Experiment(
         experiment_name=experiment_name,
+        seed=seed,
         model=model,
         strategy=strategy,
         tracker=tracker,
