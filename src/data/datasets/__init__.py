@@ -14,6 +14,7 @@ from .polars_dataset import PolarsDataset
 from .retrieval_dataset import VectorStoreDataset
 from .retrieval_dataset import RetrievalDataset
 from .text_token_dataset import TextTokenDataset
+from .text_sequence_dataset import TextSequenceDataset
 
 __all__ = [
     "BinaryCategoricalDataset",
@@ -31,5 +32,6 @@ __all__ = [
     "VectorStoreDataset",
     "RetrievalDataset",
     "TextTokenDataset",
+    "TextSequenceDataset",
 ]
 # <<< build_helper:auto
