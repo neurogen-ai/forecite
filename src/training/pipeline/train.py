@@ -309,9 +309,11 @@ def run_train_pipeline(
         )
 
         if runtime.compile_mode:
+            print(f'compiling with {runtime.compile_mode}')
             exp.model.compile(
                 mode=runtime.compile_mode, fullgraph=runtime.fullgraph
             )
+            print('compiled')
 
         if job.load_id and job.load_epoch is not None:
             checkpoint = exp.checkpoints.load(

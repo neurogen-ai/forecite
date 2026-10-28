@@ -43,13 +43,13 @@ def main(
         help="MLflow run suffix (to model name)",
     ),
     compile: str = typer.Option(
-        "",
+        "max-autotune",
         "--compile",
         "-c",
         help="Compile mode for torch.compile",
     ),
     dtype: str = typer.Option(
-        "bf16",
+        'bf16',
         "--dtype",
         help="Compute dtype: bf16 (default), fp32, or fp16 (no GradScaler; prefer bf16)",
     ),

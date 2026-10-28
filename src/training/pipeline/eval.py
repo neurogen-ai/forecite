@@ -302,6 +302,10 @@ def run_eval_pipeline(
             )
 
             export_dir = export_root / f"{current_t_start.year}"
+            # A no-op tracker (e.g. TextAutoencoderTracker) gathers no stores
+            # and so never creates the per-year export dir; log_artifacts
+            # requires it to exist.
+            export_dir.mkdir(parents=True, exist_ok=True)
             exp.tracker.export = True
             exp.tracker.export_loc = export_dir
 

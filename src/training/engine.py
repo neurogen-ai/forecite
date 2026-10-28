@@ -163,7 +163,7 @@ class Engine[T_Batch: _HasBatchSize]:
             self.train_epoch(epoch)
             strategy.scheduler_step()
 
-            if epoch % self.experiment.checkpoint_interval == 0:
+            if self.experiment.checkpoint_interval > 0 and epoch % self.experiment.checkpoint_interval == 0:
                 state = Checkpoint(
                     model=self.experiment.model.state_dict(),
                     optimizer=strategy.optimizer.state_dict(),
@@ -174,7 +174,7 @@ class Engine[T_Batch: _HasBatchSize]:
                     state=state, run_id=run_id
                 )
 
-            if epoch % self.experiment.eval_interval == 0:
+            if self.experiment.eval_interval > 0 and epoch % self.experiment.eval_interval == 0:
                 self.eval_epoch(epoch)
 
             self.experiment.tracker.calc_metrics(prefix="train", step=epoch)
