@@ -18,6 +18,7 @@ from sklearn.metrics import (  # pyright: ignore[reportUnknownVariableType, repo
     recall_score,
     roc_auc_score,
 )
+
 from utils.logging import setup_logger
 
 from .metric_tracker import MetricTracker
@@ -80,12 +81,15 @@ class ClassificationTracker(MetricTracker):
         step: int,
     ) -> None:
 
-        fig1 = histplot(f"{prefix}-targets", y_true)
-        mlflow.log_figure(
-            fig1,
-            f"{prefix}-plots/targets/targets-step-{step}.png",
-            save_kwargs={"dpi": 72},
-        )
+        try:
+            fig1 = histplot(f"{prefix}-targets", y_true)
+            mlflow.log_figure(
+                fig1,
+                f"{prefix}-plots/targets/targets-step-{step}.png",
+                save_kwargs={"dpi": 72},
+            )
+        except Exception as e:
+            logger.error(e)
         try:
             roc_plot = RocCurveDisplay.from_predictions(y_true, probs)
             mlflow.log_figure(
