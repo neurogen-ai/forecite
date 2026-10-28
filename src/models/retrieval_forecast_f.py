@@ -58,11 +58,10 @@ from torch import Tensor
 from utils import component
 
 from .protocols import Model
-from .retrieval_forecast_b import (
+from .retrieval_forecast import (
     HeadScorer,
     Output,
     RotaryEmbedding,
-    TransformerBlock,
 )
 
 

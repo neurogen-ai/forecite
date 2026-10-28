@@ -80,23 +80,21 @@ from torch import Tensor
 from utils import component
 
 from .protocols import Model
-from .retrieval_forecast_b import (
+from .retrieval_forecast import (
     AbstractQueryEmbedder,
     HeadScorer,
-    InterleavedTransformerBlock,
     Output,
-    RetrievalModelConfigB,
+    RetrievalModelConfig,
     RoPEAttention,
     RotaryEmbedding,
     StoreSearch,
     VectorRetriever,
     apply_rope,
-    cross_layer_indices,
     pad_to_length,
 )
 
 
-class RetrievalModelConfigE(RetrievalModelConfigB):
+class RetrievalModelConfigE(RetrievalModelConfig):
     """Config for the multi-step search, replacing ("E") retrieval-forecast
     variant.
 
@@ -135,7 +133,6 @@ class RetrievalModelConfigE(RetrievalModelConfigB):
                 "retrieved sequence"
             )
         return self
-
 
 class PartialRoPEAttention(RoPEAttention):
     """RoPEAttention whose rotation covers only the first ``n_rotated``

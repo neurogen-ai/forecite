@@ -1,311 +1,159 @@
-"""Retrieval-forecast model, deep ("B") variant: embed, pool-search, ST
-   top-k, interleaved self/cross-attention.
-
-Standalone variant of :mod:`models.retrieval_forecast` ("A") that keeps the
-full retrieval pipeline identical and interleaves self- and cross-attention
-in both sub-models, driven by per-sub-model schedules (see
-``CrossSchedule``). The schedule fields' defaults reproduce the "A"
-architecture exactly, so this file's classes are a strict superset of the
-plain variant; the two files are deliberately independent copies so either
-can evolve without touching the other.
-
-Pipeline per batch:
-
-1. An embedder encodes the target paper's tokens into ``N`` latent query
-   embeddings (learned latent queries cross-attend to the token sequence).
-   The deep ("B") embedder (``DeepQueryEmbedder``) additionally runs a
-   scheduled stack of latent self-attention blocks, each optionally
-   re-crossing to the tokens (position-free, no RoPE).
-2. Each query embedding runs a no-grad stage-1 search over a fixed vector
-   database (loaded from a precomputed parquet embedding column by
-   ``VectorStoreDataset``) for its ``n_candidates`` nearest rows; the
-   differentiable top-``top_k`` selection then runs over that candidate
-   pool with the straight-through estimator from CLaRa (He et al., 2026,
-   "CLaRa: Bridging Retrieval and Generation with Continuous Latent
-   Reasoning", Algorithm 1): the forward pass consumes exactly the hard
-   discrete top-k picks, while the backward pass uses the softmax gradient
-   over the whole pool (``Z = Z_hard + (Z_soft - SG(Z_soft))``), so the
-   embedder learns which candidates the downstream loss needs.
-   When the vector store exposes publication dates and the batch carries
-   per-example dates, stage-1 search is an exact masked top-k: rows
-   published less than ``delta_years`` before the example are neither
-   hard-picked nor given soft mass.
-3. The ``N * top_k`` selected vectors form a retrieved sequence, padded
-   alongside the target token sequence to the longer of the two lengths.
-4. A predictor cross-attends from the target token sequence to the retrieved
-   sequence, then runs RoPE self-attention layers and an attention-pooling
-   head. In the "B" variant the stacked layers are DETR/Q-Former-style
-   blocks (self-attention + FFN, then cross-attention into the retrieved
-   sequence + FFN) at the block indices picked by the configurable
-   interleaving schedule (``forecaster_cross_*`` fields; empty schedule
-   recovers the plain self-attention stack exactly).
-
-Positional encoding is RoPE (rotary embeddings). Self-attention rotates
-queries and keys so relative offsets survive; cross-attention rotates only
-the token-side queries, leaving the retrieved keys unrotated (their slot
-order is a CLaRa artifact, not a position). The deep embedder's latent
-stack is deliberately RoPE-free (latents are position-free; the token
-sequence is consumed as a set).
-
-Target: binary threshold on citation count; output is logits only, consumed
-by ``BinaryCrossEntropyLoss`` / ``ClassificationStrategy``.
-"""
-
-from typing import Literal, NamedTuple, Protocol
-
-import logging
-
 import torch
 import torch.nn as nn
 from data.datasets.types import TokenBatch
-from pydantic import (
-    BaseModel,
-    NonNegativeInt,
-    PositiveFloat,
-    PositiveInt,
-    model_validator,
-)
 from torch import Tensor
 
 from utils import component
 
 from .protocols import Model
+from .retrieval_forecast import (
+    HeadScorer,
+    Output,
+    RotaryEmbedding,
+    StoreSearch,
+    VectorRetriever,
+    RetrievalModelConfig,
+)
 
+class ScorePoolReduce(nn.Module):
+    """Head/head_scorer-style reduction of a sequence to ``n_vectors``
+    pooled vectors.
 
-# Fixed random-minority ratio for the "mixed" candidate strategy (AD4: one
-# stated use case, no tunable knob; revisit only when a second use case
-# exists).
-MIXED_RANDOM_RATIO = 0.75
+    The forecaster's attention-pooling head computes per-position scalar
+    scores from a self-attention trunk and takes a softmax-weighted sum;
+    this module is that mechanism generalised to ``n_vectors`` outputs:
 
-class CrossSchedule(NamedTuple):
-    """Where cross-attention sub-layers sit inside a stack of blocks.
+    1. A :class:`PartialRoPEAttention` self-attention trunk over the
+       sequence (rotation covers the first ``token_len`` slots -- the
+       padded token region; inserted retrieved slots are identity-rotated,
+       exactly the search-block convention).
+    2. A ``Linear(embed_dim -> n_vectors)`` head on the trunk output
+       emits ``n_vectors`` scalar scores per position.
+    3. Per score index, the scores are masked (padded slots to ``-inf``)
+       and softmaxed over the sequence axis -- CONVEX weights over each
+       example's real slots.
+    4. The output is the weighted sum of the ENCODED sequence slots under
+       those weights: ``(B, S, X) x (B, S, D) -> (B, X, D)``. Unlike E's
+       latent cross-read there is no residual, no value projection and no
+       norm here -- each output is a pure convex mixture of sequence
+       content (the caller L2-normalises for the retrieval contract).
 
-    Block ``i`` (0-indexed) carries a cross-attention sub-layer iff
-    ``cross_after <= i < cross_until`` and ``(i - cross_after) %
-    cross_every == 0``. ``after`` is inclusionary, ``until`` exclusionary,
-    matching Python range semantics; ``cross_until=None`` means the whole
-    stack. An empty band (e.g. ``after == until == 0``) means no block-level
-    cross-attention at all.
-    """
-
-    n_layers: int
-    cross_every: int
-    cross_after: int
-    cross_until: int | None
-
-
-def cross_layer_indices(schedule: CrossSchedule) -> list[int]:
-    """Resolve a :class:`CrossSchedule` to the sorted block indices that
-    carry a cross-attention sub-layer. The frequency anchors at
-    ``cross_after`` (block ``cross_after`` always crosses when the band is
-    non-empty and ``cross_every >= 1``)."""
-    end = schedule.n_layers if schedule.cross_until is None else schedule.cross_until
-    return [
-        i
-        for i in range(schedule.cross_after, end)
-        if (i - schedule.cross_after) % schedule.cross_every == 0
-    ]
-
-
-class RetrievalModelConfigB(BaseModel):
-    n_heads: int
-    n_layers: PositiveInt
-    vocab_size: PositiveInt
-    embed_dim: PositiveInt
-    hidden_dim: PositiveInt
-    n_out: PositiveInt
-    dropout: float
-    n_queries: PositiveInt  # N: latent query embeddings per paper
-    top_k: PositiveInt  # vectors selected per query (CLaRa k)
-    n_candidates: PositiveInt = 32  # stage-1 pool size (CLaRa D; paper: 20)
-    max_len: PositiveInt  # padded token length of the target sequence
-    scale: PositiveFloat = 0.07  # CLaRa temperature tau (scores / max(tau, eps))
-    rope_base: PositiveFloat = 10_000.0
-    # Stage-1 pool selection strategy (v2.4.0 proposal, AD2): "nearest" is
-    # exactly the pre-2.4 exact masked top-k; "random" is a seeded
-    # Gumbel-perturbed top-k over the eligible rows; "mixed" is one pool of
-    # nearest majority + Gumbel-random minority at MIXED_RANDOM_RATIO.
-    candidate_strategy: Literal["nearest", "random", "mixed"] = "nearest"
-    # Gumbel smoothing temperature for the random/mixed perturbation (AD3,
-    # v2.5.0 F7): sampling scores are (scores / gumbel_tau) + gumbel. 1.0
-    # preserves the cosine-proportional weighting; larger values smooth
-    # toward uniform (tau -> 0 would sharpen to nearest). Named gumbel_tau,
-    # not bare tau: the CLaRa temperature ``scale`` occupies that name.
-    gumbel_tau: PositiveFloat = 1.0
-    # --- v2.5 "B" interleaving schedules ---------------------------------
-    # Per-sub-model control over where cross-attention sub-layers sit inside
-    # a stack of self-attention blocks (see CrossSchedule). Defaults are
-    # exactly the pre-2.5 ("A") architecture: an embedder with zero latent
-    # self-attention blocks (single cross-read only) and forecaster blocks
-    # that never cross (the single entry cross-attention in
-    # RetrievalForecastB.forward is the only cross-attention in the
-    # predictor).
-    embedder_n_layers: NonNegativeInt = 0
-    embedder_cross_every: PositiveInt = 1
-    embedder_cross_after: NonNegativeInt = 0
-    embedder_cross_until: NonNegativeInt | None = None  # None -> embedder_n_layers
-    forecaster_cross_every: PositiveInt = 1
-    forecaster_cross_after: NonNegativeInt = 0
-    # Default 0 = empty band (pre-2.5 behaviour). Note: setting
-    # forecaster_cross_every/after alone does NOT widen the band -- pass
-    # cross_until explicitly (None means the whole stack).
-    forecaster_cross_until: NonNegativeInt | None = 0
-
-    @property
-    def embedder_schedule(self) -> CrossSchedule:
-        return CrossSchedule(
-            self.embedder_n_layers, self.embedder_cross_every,
-            self.embedder_cross_after, self.embedder_cross_until,
-        )
-
-    @property
-    def forecaster_schedule(self) -> CrossSchedule:
-        return CrossSchedule(
-            self.n_layers, self.forecaster_cross_every,
-            self.forecaster_cross_after, self.forecaster_cross_until,
-        )
-
-    @model_validator(mode="after")
-    def _check_candidates(self) -> "RetrievalModelConfigB":
-        if self.n_candidates < self.top_k:
-            raise ValueError(
-                f"n_candidates ({self.n_candidates}) must be >= top_k "
-                f"({self.top_k}): the CLaRa ST loop selects top_k distinct "
-                "rows from the candidate pool"
-            )
-        for name, depth, after, until in (
-            ("embedder", self.embedder_n_layers, self.embedder_cross_after,
-             self.embedder_cross_until),
-            ("forecaster", self.n_layers, self.forecaster_cross_after,
-             self.forecaster_cross_until),
-        ):
-            end = depth if until is None else until
-            if after > depth or end > depth:
-                raise ValueError(
-                    f"{name} cross-attention band [{after}, {end}) exceeds "
-                    f"its {depth}-block stack"
-                )
-        return self
-
-
-class Output(NamedTuple):
-    """Logits only. Probabilities are derived by consumers (sigmoid)."""
-
-    logits: Tensor
-
-
-class StoreSearch(Protocol):
-    """Callable signature of ``VectorStoreDataset.search`` (no-grad top-k)."""
-
-    def __call__(self, query: Tensor, top_k: int) -> Tensor: ...
-
-
-class RotaryEmbedding(nn.Module):
-    """Precomputed rotary tables for positions ``[0, max_len)``."""
-
-    def __init__(
-        self,
-        head_dim: int,
-        max_len: int,
-        base: float,
-        device: torch.device,
-    ):
-        super().__init__()
-        self.max_len = max_len
-        inv_freq = 1.0 / (
-            base
-            ** (
-                torch.arange(0, head_dim, 2, device=device, dtype=torch.float32)
-                / head_dim
-            )
-        )
-        t = torch.arange(max_len, device=device, dtype=torch.float32)
-        freqs = torch.outer(t, inv_freq)  # (max_len, head_dim // 2)
-        self.register_buffer("cos", freqs.cos(), persistent=False)
-        self.register_buffer("sin", freqs.sin(), persistent=False)
-
-    def forward(self, seq_len: int) -> tuple[Tensor, Tensor]:
-        return self.cos[:seq_len], self.sin[:seq_len]
-
-
-def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
-    """Rotate (B, H, T, head_dim) with (T, head_dim // 2) tables."""
-    x1, x2 = x.chunk(2, dim=-1)
-    c = cos.to(x.dtype)[None, None]
-    s = sin.to(x.dtype)[None, None]
-    return torch.cat([x1 * c - x2 * s, x1 * s + x2 * c], dim=-1)
-
-
-class RoPEAttention(nn.Module):
-    """Multi-head attention with RoPE.
-
-    With ``q_in is kv_in`` this is self-attention; both sides are rotated so
-    relative offsets survive. For cross-attention use ``rotate_keys=False``:
-    only the query side is rotated, and the key sequence's keys stay
-    unrotated (a position-free key set -- the retrieved sequence's slot
-    order is a CLaRa artifact, not a position). Both sequences are padded
-    to the same length, so a single position table covers both.
+    A row whose mask is entirely False would softmax to NaN, so
+    (defensively, as in E's ``SearchStep``) its first slot is admitted --
+    inert, since every real batch has at least one token per example.
     """
 
     def __init__(
         self,
         embed_dim: int,
+        n_vectors: int,
         n_heads: int,
         dropout: float,
         rope: RotaryEmbedding,
         device: torch.device,
         dtype: torch.dtype,
-        rotate_keys: bool = True,
     ):
         super().__init__()
-        assert embed_dim % n_heads == 0, "Embed dim must split evenly across heads"
-        self.embed_dim = embed_dim
-        self.n_heads = n_heads
-        self.head_dim = embed_dim // n_heads
-        self.rope = rope
-        self.dropout = dropout
-        self.rotate_keys = rotate_keys
-        self.q_proj = nn.Linear(embed_dim, embed_dim, device=device, dtype=dtype)
-        self.kv_proj = nn.Linear(
-            embed_dim, embed_dim * 2, device=device, dtype=dtype
+        self.attn = PartialRoPEAttention(
+            embed_dim, n_heads, dropout, rope, device, dtype
         )
-        self.out_proj = nn.Linear(embed_dim, embed_dim, device=device, dtype=dtype)
+        self.scores = nn.Linear(
+            embed_dim, n_vectors, device=device, dtype=dtype
+        )
+
+    def forward(self, seq: Tensor, seq_mask: Tensor, token_len: int) -> Tensor:
+        """(B, S, D), (B, S) bool, token-region length -> (B, X, D).
+
+        Weighted sums of the ENCODED sequence slots ``seq`` under
+        ``n_vectors`` convex per-position score distributions.
+        """
+        if (~seq_mask).all():
+            seq_mask = seq_mask.clone()
+            seq_mask[:, 0] = True
+        h = self.attn(seq, seq, seq_mask, token_len)
+        raw_scores = self.scores(h)  # (B, S, X)
+        masked_scores = raw_scores.masked_fill(~seq_mask[:, :, None], float("-inf"))
+        weights = torch.softmax(masked_scores, dim=1)  # (B, S, X), convex
+        return torch.einsum("bsx,bsd->bxd", weights, seq)
+
+from .retrieval_forecast_e import SearchStepBlock, PartialRoPEAttention
+class SearchStep2(nn.Module):
+    """
+    ``n_layers`` :class:`SearchStepBlock`s (partial-RoPE self-attention +
+    FFN; rotation covers the token region only, inserted retrieved slots
+    stay unrotated and never displace token positions) encode the input
+    sequence, then one :class:`ScorePoolReduce` reduces the ENCODED
+    sequence to ``n_vectors`` L2-normalised search vectors. The contract
+    mirrors E's ``SearchStep`` exactly -- ``(encoded_seq, q)`` with the
+    token region's updated state in ``encoded_seq[:, :token_len]`` -- so
+    the model's replace loop is unchanged.
+    """
+
+    def __init__(
+        self,
+        embed_dim: int,
+        hidden_dim: int,
+        n_heads: int,
+        dropout: float,
+        n_layers: int,
+        n_vectors: int,
+        rope: RotaryEmbedding,
+        device: torch.device,
+        dtype: torch.dtype,
+    ):
+        super().__init__()
+        self.blocks = nn.ModuleList(
+            [
+                SearchStepBlock(
+                    embed_dim, hidden_dim, n_heads, dropout, rope, device, dtype
+                )
+                for _ in range(n_layers)
+            ]
+        )
+        self.reduce = ScorePoolReduce(
+            embed_dim, n_vectors, n_heads, dropout, rope, device, dtype
+        )
 
     def forward(
-        self, q_in: Tensor, kv_in: Tensor, kv_mask: Tensor
-    ) -> Tensor:
-        """(B, Tq, C), (B, Tk, C), (B, Tk) bool -> (B, Tq, C)."""
-        B, Tq, _ = q_in.shape
-        Tk = kv_in.size(1)
-        q = self.q_proj(q_in).reshape(
-            B, Tq, self.n_heads, self.head_dim
-        ).transpose(1, 2)
-        kv = self.kv_proj(kv_in).reshape(
-            B, Tk, self.n_heads, 2 * self.head_dim
-        )
-        k, v = kv.chunk(2, dim=-1)
-        k = k.transpose(1, 2)
-        v = v.transpose(1, 2)
+        self, seq: Tensor, seq_mask: Tensor, token_len: int
+    ) -> tuple[Tensor, Tensor]:
+        """(B, S, D), (B, S) bool, token-region length -> ((B, S, D), (B, X, D)).
 
-        cos_q, sin_q = self.rope(Tq)
-        q = apply_rope(q, cos_q, sin_q)
-        if self.rotate_keys:
-            cos_k, sin_k = self.rope(Tk)
-            k = apply_rope(k, cos_k, sin_k)
+        Returns ``(encoded_seq, q)``: ``encoded_seq`` is the blocks' output
+        over the FULL input sequence (the model carries its first
+        ``token_len`` slots -- the token region -- forward, differentiably,
+        into the next step and, after the last step, into the forecaster);
+        ``q`` is the L2-normalised scorer-pool reduction.
 
-        out = nn.functional.scaled_dot_product_attention(
-            q, k, v, attn_mask=kv_mask[:, None, None, :], dropout_p=self.dropout
-        )
-        out = out.transpose(1, 2).contiguous().view(B, Tq, self.embed_dim)
-        return self.out_proj(out)
+        A row whose mask is entirely False would NaN under SDPA, so
+        (defensively, exactly as E's ``SearchStep``) its first slot is
+        admitted BEFORE the blocks run -- inert, since every real batch
+        has at least one token per example.
+        """
+        if (~seq_mask).all():
+            seq_mask = seq_mask.clone()
+            seq_mask[:, 0] = True
+        for block in self.blocks:
+            seq = block(seq, seq_mask, token_len)
+        encoded_seq = seq
+        q = self.reduce(encoded_seq, seq_mask, token_len)
+        return encoded_seq, torch.nn.functional.normalize(q, dim=-1)
 
 
-class AbstractQueryEmbedder(nn.Module):
-    """Token embedder producing N query embeddings per paper.
+class MultiStepQueryEmbedder2(nn.Module):
+    """Multi-step ("", replacing, scorer-pool) query embedder.
 
-    N learned latent queries cross-attend to the token sequence (position
-    free on the latent side, so no RoPE there); each paper's N embeddings
-    retrieve ``top_k`` vectors from the database.
+    Standalone module -- deliberately NOT a subclass of
+    ``AbstractQueryEmbedder`` (E inherits that base's ``latents``,
+    ``cross_attn`` and ``norm`` without using them; none of that dead
+    weight exists here). Contents: the token embedding table,
+    ``n_pre_ffn_layers`` FFN-only prefix blocks, ONE
+    :class:`RotaryEmbedding` sized ``max_len`` (rotation only ever covers
+    the token region; inserted slots are identity rows inside the steps'
+    partial-RoPE attention), and ``n_search_steps``
+    :class:`SearchStep2` passes. The searches themselves live in the
+    model's :class:`VectorRetriever` -- the model drives the replace loop
+    between :meth:`step` calls.
     """
 
     def __init__(
@@ -314,605 +162,83 @@ class AbstractQueryEmbedder(nn.Module):
         embed_dim: int,
         n_queries: int,
         n_heads: int,
+        hidden_dim: int,
         dropout: float,
+        n_pre_ffn_layers: int,
+        n_search_steps: int,
+        n_search_layers: int,
+        n_search_vectors: int,
+        max_len: int,
         device: torch.device,
         dtype: torch.dtype,
     ):
         super().__init__()
-        self.embed_dim = embed_dim
-        self.n_queries = n_queries
+        del n_queries  # steps carry n_search_vectors (== n_queries) instead
         self.token_embed = nn.Embedding(
             vocab_size, embed_dim, device=device, dtype=dtype
         )
-        self.latents = nn.Parameter(
-            torch.randn(n_queries, embed_dim, device=device, dtype=dtype) * 0.02
+        self.rope = RotaryEmbedding(
+            embed_dim // n_heads, max_len, 10_000.0, device
         )
-        self.cross_attn = nn.MultiheadAttention(
-            embed_dim, n_heads, dropout=dropout, batch_first=True,
-            device=device, dtype=dtype,
-        )
-        self.norm = nn.RMSNorm(embed_dim, device=device, dtype=dtype)
-
-    def forward(self, x: Tensor, mask: Tensor) -> Tensor:
-        """(B, T), (B, T) -> (B, N, D) normalised query embeddings."""
-        emb = self.token_embed(x)
-        latents = self.latents.unsqueeze(0).expand(x.size(0), -1, -1)
-        attn_out, _ = self.cross_attn(
-            latents, emb, emb, key_padding_mask=~mask, need_weights=False
-        )
-        q = self.norm(latents + attn_out)
-        return torch.nn.functional.normalize(q, dim=-1)
-
-
-class LatentBlock(nn.Module):
-    """One deep-embedder block: self-attention over the latent queries plus
-    an FFN, and (when scheduled) a cross-attention re-grounding sub-layer
-    into the token sequence with a second FFN.
-
-    Position-free throughout: ``nn.MultiheadAttention`` with no RoPE, on
-    both the latent self-attention and the cross-attention, matching the
-    base embedder's read layer (latents are position-free and the token
-    sequence is consumed as a set).
-    """
-
-    def __init__(
-        self,
-        embed_dim: int,
-        hidden_dim: int,
-        n_heads: int,
-        dropout: float,
-        with_cross: bool,
-        device: torch.device,
-        dtype: torch.dtype,
-    ):
-        super().__init__()
-        self.with_cross = with_cross
-        self.self_attn = nn.MultiheadAttention(
-            embed_dim, n_heads, dropout=dropout, batch_first=True,
-            device=device, dtype=dtype,
-        )
-        self.mlp = nn.Sequential(
-            nn.Linear(embed_dim, hidden_dim, device=device, dtype=dtype),
-            nn.GELU(),
-            nn.Linear(hidden_dim, embed_dim, device=device, dtype=dtype),
-            nn.Dropout(p=dropout),
-        )
-        if with_cross:
-            self.cross_attn = nn.MultiheadAttention(
-                embed_dim, n_heads, dropout=dropout, batch_first=True,
-                device=device, dtype=dtype,
-            )
-            self.cross_mlp = nn.Sequential(
-                nn.Linear(embed_dim, hidden_dim, device=device, dtype=dtype),
-                nn.GELU(),
-                nn.Linear(hidden_dim, embed_dim, device=device, dtype=dtype),
-                nn.Dropout(p=dropout),
-            )
-
-    def forward(self, q: Tensor, emb: Tensor, mask: Tensor) -> Tensor:
-        """(B, N, D) latents, (B, T, D) token embeddings, (B, T) mask."""
-        attn_out, _ = self.self_attn(q, q, q, need_weights=False)
-        q = q + attn_out
-        q = q + self.mlp(nn.functional.rms_norm(q, (q.size(-1),)))
-        if self.with_cross:
-            attn_out, _ = self.cross_attn(
-                q, emb, emb, key_padding_mask=~mask, need_weights=False
-            )
-            q = q + attn_out
-            q = q + self.cross_mlp(nn.functional.rms_norm(q, (q.size(-1),)))
-        return q
-
-
-class DeepQueryEmbedder(AbstractQueryEmbedder):
-    """Deep ("B") query embedder: Perceiver-style latent stack.
-
-    Keeps the base embedder's single cross-read (learned latents
-    cross-attend to the token sequence) as the entry layer, then runs
-    ``schedule.n_layers`` blocks of latent self-attention, each optionally
-    re-crossing to the token sequence per the interleaving schedule.
-    Self-attention among latents is what lets the N queries specialise
-    instead of each independently compressing the same tokens. No RoPE
-    anywhere. Output contract is identical to the base embedder: N
-    L2-normalised query embeddings per paper.
-    """
-
-    def __init__(
-        self,
-        vocab_size: int,
-        embed_dim: int,
-        n_queries: int,
-        n_heads: int,
-        hidden_dim: int,
-        dropout: float,
-        schedule: CrossSchedule,
-        device: torch.device,
-        dtype: torch.dtype,
-    ):
-        super().__init__(
-            vocab_size, embed_dim, n_queries, n_heads, dropout, device, dtype,
-        )
-        self.schedule = schedule
-        cross_at = set(cross_layer_indices(schedule))
-        self.blocks = nn.ModuleList(
+        self.pre_ffn = nn.ModuleList(
             [
-                LatentBlock(
+                TokenFFN(embed_dim, hidden_dim, dropout, device, dtype)
+                for _ in range(n_pre_ffn_layers)
+            ]
+        )
+        self.steps = nn.ModuleList(
+            [
+                SearchStep2(
                     embed_dim, hidden_dim, n_heads, dropout,
-                    i in cross_at, device, dtype,
+                    n_search_layers, n_search_vectors, self.rope, device, dtype,
                 )
-                for i in range(schedule.n_layers)
+                for _ in range(n_search_steps)
             ]
         )
 
-    def forward(self, x: Tensor, mask: Tensor) -> Tensor:
-        """(B, T), (B, T) -> (B, N, D) normalised query embeddings."""
+    def embed_tokens(self, x: Tensor) -> Tensor:
+        """(B, T) token ids -> (B, T, D) pre-FFN'd token embeddings."""
         emb = self.token_embed(x)
-        latents = self.latents.unsqueeze(0).expand(x.size(0), -1, -1)
-        attn_out, _ = self.cross_attn(
-            latents, emb, emb, key_padding_mask=~mask, need_weights=False
-        )
-        q = self.norm(latents + attn_out)
-        for block in self.blocks:
-            q = block(q, emb, mask)
-        return torch.nn.functional.normalize(q, dim=-1)
+        for ffn in self.pre_ffn:
+            emb = ffn(emb)
+        return emb
+
+    def step(
+        self, seq: Tensor, seq_mask: Tensor, token_len: int, step_idx: int
+    ) -> tuple[Tensor, Tensor]:
+        """Run search pass ``step_idx``: (B, S, D) -> ((B, S, D), (B, X, D)).
+
+        Returns ``(encoded_seq, q)``; the model takes
+        ``encoded_seq[:, :token_len]`` as the next step's (and, at the end,
+        the forecaster's) token region, so the transformed token state
+        carries forward differentiably.
+        """
+        return self.steps[step_idx](seq, seq_mask, token_len)
 
 
-class VectorRetriever(nn.Module):
-    """Fixed vector database with CLaRa straight-through top-k selection.
+class RetrievalModelConfigB(RetrievalModelConfig):
+    """Config for the scorer-pool search ("B") retrieval-forecast variant.
 
-    Stage 1 is a no-grad search for ``n_candidates`` pool rows (FAISS store
-    path when no dates are given, exact masked matmul against this module's
-    device-local ``db`` buffer otherwise). Stage 2 is the differentiable
-    top-k straight-through estimator from CLaRa (He et al., 2026,
-    Algorithm 1): per selection round the hard pick is the masked argmax of
-    the scaled pool scores, the soft distribution is a softmax over the
-    whole masked pool, previously picked rows are masked out of both, and
-    the returned selection is ``Z = Z_hard + (Z_soft - SG(Z_soft))``. The
-    forward value is exactly the hard-picked pool vectors (train matches
-    inference); gradients reach the query embeddings through ``Z_soft``
-    only. The database side is gradient-cancelled by construction (buffer).
-
-    With per-example ``dates`` (and a store that loaded its own), database
-    rows published later than ``example_date - delta_years * 365.25`` days
-    are excluded from every round's mask. Examples with no candidate that
-    old get ``delta`` relaxed to 0 for that example; if the example is
-    older than every database row the mask is dropped for it entirely
-    (warned once).
+    No new fields: changes the reduction mechanism and the forecaster's
+    input (see the module docstring), not the configuration surface. All
+    inherited validation applies unchanged, including
+    ``n_search_vectors == n_queries`` (the ``X`` pooled search vectors are
+    the queries of every step's search) and the CLaRa
+    ``n_candidates >= top_k`` pool check. Unlike E, the model constructs
+    its own :class:`MultiStepQueryEmbedder2` from THIS config object, so
+    no embedder/config wiring guards are needed by construction.
     """
-
-    _warned_no_candidates = False
-    _warned_no_dates_strategy = False
-
-    def __init__(
-        self,
-        db: Tensor,
-        top_k: int,
-        store_search: StoreSearch | None,
-        device: torch.device,
-        dates: Tensor | None = None,
-        delta_years: float = 0.0,
-        dtype: torch.dtype = torch.float32,
-        candidate_strategy: str = "nearest",
-        gumbel_tau: float = 1.0,
-    ):
-        super().__init__()
-        self.top_k = top_k
-        self.candidate_strategy = candidate_strategy
-        self.gumbel_tau = gumbel_tau
-        self._store_search = store_search
-        self.compute_dtype = dtype
-        # The db buffer is stored in the compute dtype so the stage-2 pool
-        # gather (B, N, C, D) — the single largest tensor in the model — is
-        # half/quarter the fp32 size. Stage-1 scores upcast to fp32 for the
-        # exact top-k; the C-width score matrices are small either way.
-        self.register_buffer(
-            "db",
-            torch.nn.functional.normalize(db.float(), dim=-1)
-            .to(device=device, dtype=dtype),
-            persistent=False,
-        )
-        self.dates_buf: Tensor | None
-        if dates is not None:
-            self.register_buffer(
-                "dates_buf",
-                torch.as_tensor(dates, dtype=torch.float32).reshape(-1).to(device),
-                persistent=False,
-            )
-        self.delta_years = float(delta_years)
-
-    def _effective_cutoffs(self, dates: Tensor, rows: int) -> Tensor:
-        """Per-example date cutoffs with the relaxation ladder applied.
-
-        ``dates`` is ``(B,)`` days-since-epoch example dates; ``rows`` is
-        B*N (each example repeats for its N queries). Returns ``(rows,)``
-        float32 cutoffs such that db rows with ``store_dates <= cutoff``
-        are eligible. Ladder: delta -> 0 only for examples with no
-        candidate a full delta older; the filter is dropped (cutoff = +inf)
-        for examples with fewer than ``top_k`` eligible rows even at
-        delta = 0 (warned once). Post-ladder, every example has at least
-        ``top_k`` eligible rows, so no ST round can be fully masked.
-        """
-        store_dates = getattr(self, "dates_buf", None)
-        if store_dates is None:
-            raise ValueError(
-                "Per-example date filtering requires a vector store built "
-                "with time_col set (store dates were not provided)"
-            )
-        d = dates.detach().reshape(-1).float().to(self.db.device)
-        d = d.repeat_interleave(rows // d.size(0))  # (B*N,) per query row
-        cutoff = d - self.delta_years * 365.25
-        allowed = store_dates[None, :] <= cutoff[:, None]  # (rows, M)
-        if not bool(allowed.any(dim=1).all()):
-            # Ladder 1: relax delta to 0 ONLY for the rows that lack a
-            # candidate a full delta older (gated on the ORIGINAL cutoff);
-            # rows that already have delta-old candidates keep their
-            # original cutoff, so the recency filter is not weakened for
-            # them.
-            relaxed = store_dates[None, :] <= d[:, None]
-            cutoff = torch.where(
-                ~allowed.any(dim=1) & relaxed.any(dim=1), d, cutoff
-            )
-            allowed = store_dates[None, :] <= cutoff[:, None]
-        if not bool((allowed.sum(dim=1) >= self.top_k).all()):
-            # Ladder 2: fewer than top_k eligible rows even at delta=0 ->
-            # the ST loop would hit a fully-masked round (argmax over an
-            # all-masked row silently picks pool slot 0), so drop the
-            # filter for those rows only.
-            if not VectorRetriever._warned_no_candidates:
-                logging.getLogger(__name__).warning(
-                    "delta filter: some examples have fewer than top_k "
-                    "candidate rows old enough; dropping the recency filter "
-                    "for those examples"
-                )
-                VectorRetriever._warned_no_candidates = True
-            cutoff = cutoff.masked_fill(
-                allowed.sum(dim=1) < self.top_k, float("inf")
-            )
-            allowed = store_dates[None, :] <= cutoff[:, None]
-        if not bool((allowed.sum(dim=1) >= self.top_k).all()):
-            raise ValueError(
-                f"vector db has fewer than top_k ({self.top_k}) rows "
-                "eligible even without the recency filter; the CLaRa ST "
-                "loop cannot select top_k distinct rows"
-            )
-        return cutoff
-
-    @torch.no_grad()
-    def search(
-        self,
-        q: Tensor,
-        n_candidates: int,
-        dates: Tensor | None = None,
-    ) -> Tensor:
-        """(B, N, D) -> (B, N, n_candidates) stage-1 pool row indices.
-
-        ``dates`` is ``(B,)`` float32 days-since-epoch values, or None for
-        unfiltered search (FAISS store path when available). With dates,
-        the pool width shrinks to ``min(n_candidates, min eligible count)``
-        so every returned row satisfies its example's cutoff (pool purity:
-        no disallowed row can enter via a ``-inf`` slot). Without dates and
-        with a db smaller than ``n_candidates``, a faiss index would return
-        ``-1`` labels for the missing slots (which index-wrap to the last
-        row), so that corner raises instead.
-
-        Random and mixed draw their Gumbel noise from the run's seeded
-        global torch stream (the loader seeds it from the module seed
-        before ``build()``), not from a per-batch fold. Strategy scope
-        (AD1): random/mixed apply ONLY to the date-filtered exact path
-        below. On the no-dates path they fall back to "nearest" with a
-        once-only warning: the FAISS store path returns indices only (no
-        scores to perturb), and re-scoring there would open a second
-        search-semantics code path beside the one 2.3 deliberately
-        unified. "nearest" is byte-identical to the pre-2.4 behaviour on
-        both paths.
-        """
-        B, N, _ = q.shape
-        if dates is None:
-            # Strategy scope (AD1, see docstring): random/mixed need the
-            # date-masked exact score matrix; on the no-dates path (FAISS
-            # store or plain matmul top-k) they degrade to "nearest".
-            if (
-                self.candidate_strategy != "nearest"
-                and not VectorRetriever._warned_no_dates_strategy
-            ):
-                logging.getLogger(__name__).warning(
-                    "candidate_strategy=%r has no effect without per-example "
-                    "dates (the no-dates path has no masked score matrix to "
-                    "perturb); falling back to nearest",
-                    self.candidate_strategy,
-                )
-                VectorRetriever._warned_no_dates_strategy = True
-            if self.db.size(0) < n_candidates:
-                raise ValueError(
-                    f"vector db has {self.db.size(0)} rows but "
-                    f"n_candidates is {n_candidates}; a faiss index would "
-                    "return -1 labels for the missing slots (which "
-                    "index-wrap to the last row) and the matmul fallback "
-                    "would return a short pool"
-                )
-            if self._store_search is not None:
-                idx = self._store_search(q.detach(), n_candidates)
-                return idx.reshape(B, N, n_candidates).to(q.device)
-            scores = (
-                q.detach().reshape(B * N, -1).float() @ self.db.float().T
-            )  # (B*N, M)
-            k = min(n_candidates, scores.size(-1))
-            _, idx = torch.topk(scores, k=k, dim=-1)
-            return idx.reshape(B, N, k)
-
-        flat = q.detach().reshape(B * N, -1).float()  # (B*N, D)
-        cutoff = self._effective_cutoffs(dates, B * N)
-        store_dates = getattr(self, "dates_buf")
-        allowed = store_dates[None, :] <= cutoff[:, None]  # (B*N, M)
-        # Pool purity: cap the pool at the smallest per-row eligible count
-        # (>= top_k after the ladder) so a disallowed row can never fill a
-        # ``-inf`` slot and later win an early ST round.
-        k_pool = min(n_candidates, int(allowed.sum(dim=1).min().item()))
-        scores = flat @ self.db.float().T  # (B*N, M), fp32 for exact top-k
-        scores = scores.masked_fill(~allowed, float("-inf"))
-        strategy = self.candidate_strategy
-        if strategy == "nearest":
-            _, idx = torch.topk(scores, k=k_pool, dim=-1)
-            return idx.reshape(B, N, k_pool)
-        # Run-stream Gumbel noise (F5): the draw joins the run's seeded
-        # global torch stream (seeded by the loader from the module seed
-        # before ``build()``), so pool selection shares the run's RNG
-        # instead of a per-batch id fold. Resume pool stability is
-        # consciously traded away (ratified). Perturbing the masked fp32
-        # scores reuses torch.topk (no multinomial: no graph-break risk
-        # and no per-row host sync); -inf slots stay -inf under the
-        # perturbation, so pool purity is preserved exactly.
-        # gumbel_tau smooths the sampling distribution (see its comment);
-        # -inf / tau stays -inf, so the masked rows can never win.
-        gumbel = -torch.log(
-            -torch.log(
-                torch.rand(
-                    scores.shape,
-                    device=scores.device,
-                    dtype=torch.float32,
-                )
-                + 1e-12
-            )
-            + 1e-12
-        )
-        if strategy == "random":
-            _, idx = torch.topk(scores / self.gumbel_tau + gumbel, k=k_pool, dim=-1)
-            return idx.reshape(B, N, k_pool)
-        # "mixed" (AD4): ONE pool of width k_pool - nearest majority plus
-        # a Gumbel-random minority at the fixed MIXED_RANDOM_RATIO, not two
-        # concatenated pools. If the pool barely fits top_k there is no
-        # room for a minority and the pool degrades to pure nearest.
-        n_rand = min(int(k_pool * MIXED_RANDOM_RATIO), k_pool - self.top_k)
-        if n_rand <= 0:
-            _, idx = torch.topk(scores, k=k_pool, dim=-1)
-            return idx.reshape(B, N, k_pool)
-        n_nearest = k_pool - n_rand
-        nearest = torch.topk(scores, k=n_nearest, dim=-1).indices  # (B*N, n_nearest)
-        nearest_mask = torch.zeros_like(allowed)
-        nearest_mask.scatter_(1, nearest, True)
-        # Random minority: best perturbed picks outside the nearest set.
-        fill = torch.topk(
-            (scores / self.gumbel_tau + gumbel).masked_fill(
-                nearest_mask, float("-inf")
-            ),
-            k=n_rand,
-            dim=-1,
-        ).indices
-        idx = torch.cat([nearest, fill], dim=-1)
-        return idx.reshape(B, N, k_pool)
-
-    def forward(
-        self,
-        q: Tensor,
-        scale: float,
-        dates: Tensor | None = None,
-        n_candidates: int | None = None,
-    ) -> Tensor:
-        """(B, N, D) -> selected vectors (B, N, top_k, D).
-
-        CLaRa straight-through top-k over the stage-1 candidate pool
-        (Algorithm 1 of He et al., 2026). Forward value: exactly the
-        hard-picked pool vectors. Backward: softmax gradient over the
-        masked pool, reaching ``q``. Random and mixed pool selection
-        draws from the run's seeded global torch stream.
-        """
-        B, N, _ = q.shape
-        C = n_candidates if n_candidates is not None else self.top_k
-        if C < self.top_k:
-            raise ValueError(
-                f"n_candidates ({C}) must be >= top_k ({self.top_k})"
-            )
-        # Algorithm 1, input: stage-1 pool over the (masked) scores.
-        idx = self.search(q, C, dates)  # (B, N, pool), no grad
-        C = idx.size(-1)  # min(n_candidates, db rows)
-        if idx.size(-1) < self.top_k:
-            raise ValueError(
-                f"Stage-1 pool has {idx.size(-1)} rows but top_k is "
-                f"{self.top_k}; the vector db is smaller than the model "
-                "configuration assumes"
-            )
-        pool = self.db[idx].to(q.dtype)  # (B, N, C, D), constants, compute dtype
-        # ~s = s / max(tau, 1e-6): cosine scores scaled by the temperature.
-        # Computed in the pool/queries' dtype (bf16/fp16 when enabled), then
-        # upcast: the CLaRa loop itself runs in fp32 on the small (B*N, C)
-        # score matrices for softmax/log-mask stability.
-        s_hat = (
-            torch.einsum("bnd,bncd->bnc", q, pool) / max(scale, 1e-6)
-        ).float()
-        s_hat = s_hat.reshape(B * N, C)  # (B*N, C), already fp32
-        pool_flat = pool.reshape(B * N, C, -1)
-
-        # Eligibility mask for the pool rows under the same relaxed cutoffs
-        # the stage-1 search used (per-example date filter; all-True when
-        # no dates are given).
-        if dates is None:
-            allowed_pool = torch.ones_like(s_hat, dtype=torch.bool)
-        else:
-            store_dates = getattr(self, "dates_buf")
-            cutoff = self._effective_cutoffs(dates, B * N)  # (B*N,)
-            pool_dates = store_dates[idx.reshape(B * N, C)]  # (B*N, C)
-            allowed_pool = pool_dates <= cutoff[:, None]
-
-        # CLaRa loop, vectorised over the B*N query rows.
-        eps = 1e-6  # Algorithm 1 log(mask + eps); value unspecified in paper
-        BN = B * N
-        z_hard = torch.zeros(BN, self.top_k, C, device=s_hat.device)
-        z_soft = torch.zeros(BN, self.top_k, C, device=s_hat.device)
-        taken = torch.zeros(BN, C, dtype=torch.bool, device=s_hat.device)
-        for j in range(self.top_k):
-            # (2) soft+hard mask: 1 - SG(taken), times the date eligibility.
-            mask = (~taken) & allowed_pool  # (B*N, C)
-            # Follows Algorithm 1: tau divides s only (s_hat). Main-text
-            # eq 3.3 (tau outside the whole expression) is NOT equivalent:
-            # there a masked entry loses unconditionally, here only via
-            # log(eps).
-            logits = s_hat + torch.log(mask.float() + eps)
-            # (1) hard selection: argmax over unmasked candidates.
-            r_j = logits.argmax(dim=-1)  # (B*N,)
-            z_hard[:, j].scatter_(1, r_j[:, None], 1.0)
-            # (2) soft selection: softmax over the whole masked pool.
-            z_soft[:, j] = torch.softmax(logits, dim=-1)
-            # (3) taken = min(taken + onehot(r_j), 1).
-            taken = taken.scatter(1, r_j[:, None], True)
-        # Straight-through: forward value is Z_hard; gradient flows via Z_soft.
-        z = z_hard + (z_soft - z_soft.detach())
-
-        # M^(k) = Z M: gather the hard-picked pool vectors in forward.
-        # einsum runs in the pool's compute dtype (z is fp32); the fp32
-        # upcast of the (B*N, C, D) pool happens only in the small
-        # score einsum above, never on the full gathered tensor.
-        selected = torch.einsum(
-            "bkc,bce->bke", z.to(pool_flat.dtype), pool_flat
-        )
-        return selected.to(q.dtype).reshape(B, N, self.top_k, -1)
-
-
-class TransformerBlock(nn.Module):
-    def __init__(
-        self,
-        embed_dim: int,
-        hidden_dim: int,
-        n_heads: int,
-        dropout: float,
-        rope: RotaryEmbedding,
-        device: torch.device,
-        dtype: torch.dtype,
-    ):
-        super().__init__()
-        self.attn = RoPEAttention(embed_dim, n_heads, dropout, rope, device, dtype)
-        self.mlp = nn.Sequential(
-            nn.Linear(embed_dim, hidden_dim, device=device, dtype=dtype),
-            nn.GELU(),
-            nn.Linear(hidden_dim, embed_dim, device=device, dtype=dtype),
-            nn.Dropout(p=dropout),
-        )
-
-    def forward(
-        self,
-        x: Tensor,
-        mask: Tensor,
-        retrieved: Tensor | None = None,
-        retrieved_mask: Tensor | None = None,
-    ) -> Tensor:
-        # ``retrieved``/``retrieved_mask`` are consumed only by the
-        # interleaved subclass; every block accepts the same call signature
-        # so RetrievalForecastB.forward can drive one uniform loop.
-        x = x + self.attn(x, x, mask)
-        x = x + self.mlp(nn.functional.rms_norm(x, (x.size(-1),)))
-        return x
-
-
-class InterleavedTransformerBlock(TransformerBlock):
-    """DETR/Q-Former-style block: self-attention + FFN, then (when
-    scheduled) cross-attention from the token sequence into the retrieved
-    sequence plus a second FFN.
-
-    Self-attention keeps full RoPE (both sides rotated); the cross
-    sub-layer rotates only the token-side queries -- the retrieved keys are
-    unrotated, since their slot order (query index, top-k rank) is a CLaRa
-    artifact rather than a position.
-    """
-
-    def __init__(
-        self,
-        embed_dim: int,
-        hidden_dim: int,
-        n_heads: int,
-        dropout: float,
-        rope: RotaryEmbedding,
-        device: torch.device,
-        dtype: torch.dtype,
-        with_cross: bool,
-    ):
-        super().__init__(embed_dim, hidden_dim, n_heads, dropout, rope, device, dtype)
-        self.with_cross = with_cross
-        if with_cross:
-            self.cross_attn = RoPEAttention(
-                embed_dim, n_heads, dropout, rope, device, dtype,
-                rotate_keys=False,
-            )
-            self.cross_mlp = nn.Sequential(
-                nn.Linear(embed_dim, hidden_dim, device=device, dtype=dtype),
-                nn.GELU(),
-                nn.Linear(hidden_dim, embed_dim, device=device, dtype=dtype),
-                nn.Dropout(p=dropout),
-            )
-
-    def forward(
-        self,
-        x: Tensor,
-        mask: Tensor,
-        retrieved: Tensor | None = None,
-        retrieved_mask: Tensor | None = None,
-    ) -> Tensor:
-        x = super().forward(x, mask)
-        if self.with_cross:
-            assert retrieved is not None and retrieved_mask is not None
-            x = x + self.cross_attn(x, retrieved, retrieved_mask)
-            x = x + self.cross_mlp(nn.functional.rms_norm(x, (x.size(-1),)))
-        return x
-
-
-class HeadScorer(nn.Module):
-    """RoPE self-attention that emits one score per position."""
-
-    def __init__(
-        self,
-        embed_dim: int,
-        n_heads: int,
-        dropout: float,
-        rope: RotaryEmbedding,
-        device: torch.device,
-        dtype: torch.dtype,
-    ):
-        super().__init__()
-        self.attn = RoPEAttention(embed_dim, n_heads, dropout, rope, device, dtype)
-        self.out = nn.Linear(embed_dim, 1, device=device, dtype=dtype)
-
-    def forward(self, x: Tensor, mask: Tensor) -> Tensor:
-        return self.out(self.attn(x, x, mask))
-
-
-def pad_to_length(
-    x: Tensor, mask: Tensor, target_len: int
-) -> tuple[Tensor, Tensor]:
-    """Zero-pad an embedding sequence (and its mask) to ``target_len``."""
-    cur = x.size(1)
-    if cur >= target_len:
-        return x, mask
-    pad = target_len - cur
-    x = nn.functional.pad(x, (0, 0, 0, pad))
-    mask = nn.functional.pad(mask, (0, pad), value=False)
-    return x, mask
 
 
 @component
-class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Output]):
+class RetrievalForecastB(
+    nn.Module, Model[RetrievalModelConfigB, TokenBatch, Output]
+):
     config = RetrievalModelConfigB
 
     def __init__(
         self,
-        config: RetrievalModelConfigB,
-        embedder: AbstractQueryEmbedder,
+        config: RetrievalModelConfig,
         db: Tensor,
         store_search: StoreSearch | None = None,
         device: torch.device | str = "cpu",
@@ -927,43 +253,39 @@ class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Out
             raise ValueError(
                 f"Vector db dim {db.size(-1)} != model embed_dim "
                 f"{config.embed_dim}; the precomputed embedding column and "
-                "RetrievalModelConfigB.embed_dim must match"
+                f"{type(self).__name__}.embed_dim must match"
             )
-        self.embedder = embedder
-        # Wiring guard: the embedder schedule is a single config source, so
-        # a DeepQueryEmbedder built from a different config (or a base
-        # embedder paired with embedder_n_layers > 0) fails loudly here.
-        if isinstance(embedder, DeepQueryEmbedder):
-            if embedder.schedule.n_layers != config.embedder_n_layers:
-                raise ValueError(
-                    f"DeepQueryEmbedder depth {embedder.schedule.n_layers} "
-                    f"!= config embedder_n_layers {config.embedder_n_layers}"
-                )
-        elif config.embedder_n_layers > 0:
-            raise ValueError(
-                "embedder_n_layers > 0 requires a DeepQueryEmbedder; got "
-                f"{type(embedder).__name__}"
-            )
+        # The embedder is built from the single config source: E's
+        # separate-embedder + wiring-guard pattern is unnecessary here.
+        self.embedder = MultiStepQueryEmbedder2(
+            config.vocab_size,
+            config.embed_dim,
+            config.n_queries,
+            config.n_heads,
+            config.hidden_dim,
+            config.dropout,
+            config.n_pre_ffn_layers,
+            config.n_search_steps,
+            config.n_search_layers,
+            config.n_search_vectors,
+            config.max_len,
+            device,
+            dtype,
+        )
         self.retriever = VectorRetriever(
             db, config.top_k, store_search, device,
             dates=store_dates, delta_years=delta_years, dtype=dtype,
             candidate_strategy=config.candidate_strategy,
-            gumbel_tau=config.gumbel_tau,
         )
 
-        # Shared position table across both padded sequences.
-        rope_len = max(config.max_len, config.n_queries * config.top_k)
+        # Shared position table across both padded forecaster sequences
+        # (identical to E; the search passes carry their own table inside
+        # the embedder, sized max_len).
+        rope_len = max(config.max_len, config.n_search_vectors * config.top_k)
         rope = RotaryEmbedding(
             config.embed_dim // config.n_heads, rope_len, config.rope_base, device
         )
 
-        self.cross_attn = RoPEAttention(
-            config.embed_dim, config.n_heads, config.dropout, rope, device, dtype
-        )
-        self.cross_norm = nn.RMSNorm(config.embed_dim, device=device, dtype=dtype)
-        # Stacked blocks: plain self-attention, plus cross-attention into
-        # the retrieved sequence at the block indices the forecaster
-        # schedule selects (empty schedule -> exactly the pre-2.5 stack).
         cross_at = set(cross_layer_indices(config.forecaster_schedule))
         self.layers = nn.ModuleList(
             [
@@ -989,33 +311,69 @@ class RetrievalForecastB(nn.Module, Model[RetrievalModelConfigB, TokenBatch, Out
 
     def forward(self, batch: TokenBatch) -> Output:
         cfg = self.config
-        token_emb = self.embedder.token_embed(batch.x)
+        B = batch.x.size(0)
 
-        # Selected sequence: each of N query embeddings contributes top_k
-        # hard-picked vectors (CLaRa ST forward), so the retrieved sequence
-        # has length N * top_k.
-        q = self.embedder(batch.x, batch.mask)  # (B, N, D)
-        retrieved = self.retriever(
-            q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
+        # E's replace loop. The token region starts as the pre-FFN'd token
+        # embeddings padded to max_len; its ENCODED state carries forward
+        # across steps (step s's input token region is step s-1's encoded
+        # token slots), while each step's selected vectors
+        # (n_search_vectors * top_k hard picks, CLaRa ST forward) REPLACE
+        # the retrieved segment in RAW form -- the working-sequence length
+        # is CONSTANT at max_len + Nv * K from the first retrieval onward.
+        token_seq, token_mask = pad_to_length(
+            self.embedder.embed_tokens(batch.x), batch.mask, cfg.max_len
         )
-        B, N, K, D = retrieved.shape
-        retrieved = retrieved.reshape(B, N * K, D)
+        token_len = token_seq.size(1)  # token region length (padded)
+        seq, seq_mask = token_seq, token_mask
+        retrieved: Tensor | None = None
+        for s in range(cfg.n_search_steps):
+            enc_seq, q = self.embedder.step(
+                seq, seq_mask, token_len, s
+            )  # (B, S, D), (B, Nv, D)
+            retrieved = self.retriever(
+                q, cfg.scale, batch.date, n_candidates=cfg.n_candidates
+            )  # (B, Nv, K, D)
+            # Carry forward: the token region's ENCODED state becomes the
+            # next step's token region (differentiable, no detach).
+            token_seq = enc_seq[:, :token_len]
+            if s < cfg.n_search_steps - 1:
+                prev = retrieved.reshape(B, -1, cfg.embed_dim)
+                # REPLACEMENT: the latest picks replace whatever earlier
+                # steps had inserted (no history accumulates).
+                seq = torch.cat([token_seq, prev], dim=1)
+                seq_mask = torch.cat(
+                    [
+                        token_mask,
+                        torch.ones(
+                            B, prev.size(1), dtype=torch.bool,
+                            device=seq.device,
+                        ),
+                    ],
+                    dim=1,
+                )
+        assert retrieved is not None  # n_search_steps >= 1
+
+        # B DELTA: the forecaster consumes the TRANSFORMED token region
+        # (after n_search_steps * n_search_layers search blocks), not the
+        # plain token embeddings. The final retrieved sequence (last
+        # step's picks) is the cross-attention KV, exactly as in E.
+        _, Nv, K, _ = retrieved.shape
+        retrieved = retrieved.reshape(B, Nv * K, cfg.embed_dim)
         retrieved_mask = torch.ones(
-            B, N * K, dtype=torch.bool, device=retrieved.device
+            B, Nv * K, dtype=torch.bool, device=retrieved.device
         )
 
-        # Pad the smaller sequence to the longer one (max_len vs N * top_k).
-        seq_len = max(cfg.max_len, N * K)
-        token_emb, batch_mask = pad_to_length(token_emb, batch.mask, seq_len)
+        # Pad the smaller sequence to the longer one (max_len vs Nv * K).
+        seq_len = max(cfg.max_len, Nv * K)
+        out, batch_mask = pad_to_length(token_seq, token_mask, seq_len)
         retrieved, retrieved_mask = pad_to_length(
             retrieved, retrieved_mask, seq_len
         )
 
-        out = token_emb
         for layer in self.layers:
             out = layer(out, batch_mask, retrieved, retrieved_mask)
 
-        # Attention pooling over real (unpadded) positions, as TransformerClass.
+        # Attention pooling over real (unpadded) positions, as in E.
         mask = batch_mask.unsqueeze(-1)
         out = nn.functional.rms_norm(out, (out.size(-1),))
         raw_scores = self.head_scorer(out, batch_mask)
@@ -1031,16 +389,17 @@ if __name__ == "__main__":
     cfg = RetrievalModelConfigB(
         n_heads=2, n_layers=2, vocab_size=100, embed_dim=16, hidden_dim=32,
         n_out=1, dropout=0.0, n_queries=4, top_k=3, n_candidates=10,
-        max_len=10,
-    )
-    embedder = AbstractQueryEmbedder(
-        cfg.vocab_size, cfg.embed_dim, cfg.n_queries, cfg.n_heads,
-        cfg.dropout, device, dtype,
+        max_len=10, n_pre_ffn_layers=1, n_search_steps=2, n_search_layers=2,
+        n_search_vectors=4,
+        # A crossing forecaster band, so the retrieved sequence is consumed
+        # and the ST gradient reaches the embedder.
+        forecaster_cross_every=2, forecaster_cross_after=0,
+        forecaster_cross_until=None,
     )
     db = torch.randn(50, cfg.embed_dim)
     db_dates = torch.arange(50, dtype=torch.float32) * 100.0  # days since epoch
     model = RetrievalForecastB(
-        cfg, embedder, db, device=device, dtype=dtype,
+        cfg, db, device=device, dtype=dtype,
         store_dates=db_dates, delta_years=1.0,
     )
 
@@ -1055,44 +414,47 @@ if __name__ == "__main__":
     )
     out = model(batch)
     assert out.logits.shape == (B, 1), out.logits.shape
+
+    # NO-DEAD-MODULES PROOF: every registered parameter receives a
+    # gradient (pre-FFN, every step's blocks and scorer-pool reduce, the
+    # retriever-side path through the ST picks, the forecaster blocks,
+    # head scorer and head).
     out.logits.sum().backward()
-    grads = [p.grad is not None for p in model.embedder.parameters()]
-    assert all(grads), grads
-    # Delta filter respected: no selected row newer than cutoff.
+    missing = [
+        name
+        for name, p in model.named_parameters()
+        if p.grad is None or not bool(torch.isfinite(p.grad).all())
+    ]
+    assert not missing, f"parameters without finite grads: {missing}"
+
+    # Reduction contract: the queries are unit-norm convex mixtures of the
+    # encoded sequence.
+    token_seq, token_mask = pad_to_length(
+        model.embedder.embed_tokens(x), mask, cfg.max_len
+    )
+    _, q = model.embedder.step(token_seq, token_mask, cfg.max_len, 0)
+    assert q.shape == (B, cfg.n_search_vectors, cfg.embed_dim)
+    assert torch.allclose(
+        q.norm(dim=-1), torch.ones(B, cfg.n_search_vectors), atol=1e-5
+    )
+
+    # Replacing semantics: the working sequence entering step 2 is the
+    # token region plus step 1's picks -- CONSTANT at
+    # max_len + n_search_vectors * top_k from the first retrieval onward.
+    enc_seq, q1 = model.embedder.step(token_seq, token_mask, cfg.max_len, 0)
+    picks = model.retriever(
+        q1, cfg.scale, batch.date, n_candidates=cfg.n_candidates
+    )  # (B, Nv, K, D)
+    seq2 = torch.cat(
+        [enc_seq[:, : cfg.max_len], picks.reshape(B, -1, cfg.embed_dim)], dim=1
+    )
+    assert seq2.size(1) == cfg.max_len + cfg.n_search_vectors * cfg.top_k
+
+    # Delta filter respected: no selected row newer than the cutoff.
     idx = model.retriever.search(
-        model.embedder(x, mask), cfg.n_candidates, batch.date
+        q1, cfg.n_candidates, batch.date
     ).reshape(B, -1)
     cutoffs = batch.date - 365.25
     assert (db_dates[idx] <= cutoffs[:, None]).all()
-    # And gradient reaches the embedder through the ST path.
-    out = model(batch)
-    out.logits.sum().backward()
-    lat = model.embedder.latents
-    assert lat.grad is not None and bool(torch.isfinite(lat.grad).all())
-    print("ok", out.logits.shape, "embedder grads:", all(grads))
 
-    # B variant: deep embedder + interleaved forecaster blocks.
-    cfg_b = RetrievalModelConfigB(
-        n_heads=2, n_layers=4, vocab_size=100, embed_dim=16, hidden_dim=32,
-        n_out=1, dropout=0.0, n_queries=4, top_k=3, n_candidates=10,
-        max_len=10, embedder_n_layers=2,
-        forecaster_cross_every=2, forecaster_cross_after=1,
-        forecaster_cross_until=None,
-    )
-    embedder_b = DeepQueryEmbedder(
-        cfg_b.vocab_size, cfg_b.embed_dim, cfg_b.n_queries, cfg_b.n_heads,
-        cfg_b.hidden_dim, cfg_b.dropout, cfg_b.embedder_schedule,
-        device, dtype,
-    )
-    model_b = RetrievalForecastB(
-        cfg_b, embedder_b, db, device=device, dtype=dtype,
-        store_dates=db_dates, delta_years=1.0,
-    )
-    assert [getattr(l, "with_cross", False) for l in model_b.layers] == [
-        False, True, False, True
-    ]
-    out_b = model_b(batch)
-    assert out_b.logits.shape == (B, 1)
-    out_b.logits.sum().backward()
-    assert all(p.grad is not None for p in model_b.embedder.parameters())
-    print("ok B", out_b.logits.shape)
+    print("ok B", out.logits.shape, "steps:", cfg.n_search_steps)
