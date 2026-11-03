@@ -103,3 +103,33 @@ class TextSequenceBatch(NamedTuple):
     x: Tensor
     y: Tensor
     mask: Tensor
+
+
+class EmbeddedSequenceBatch(NamedTuple):
+    """Canonical batch for classification over a PRECOMPUTED embedded sequence.
+
+    The counterpart to :class:`TokenBatch` for models that consume an already
+    embedded ``(T, D)`` sequence straight from the dataset (e.g. the
+    ``EmbeddedTransformerClass`` variant): there is NO token-id lookup and no
+    model-side embedding table, so no ``vocab_size`` exists anywhere in the
+    pipeline. Each dataset item yields the example's own embedded sequence
+    plus its binary target; the DataLoader collates them into the batch shapes
+    below.
+
+    Attributes:
+        id: ``(B,)`` row identifiers.
+        x: ``(B, T, D)`` float pre-embedded token vectors, padded to ``max_len``
+            with zeros. ``D`` must equal the model's ``embed_dim``.
+        y: ``(B, 1)`` float targets in ``{0, 1}``.
+        mask: ``(B, T)`` bool key-padding mask, True where a position is real
+            (not padding). Attention consumers broadcast it to head shape
+            themselves, e.g. ``mask[:, None, None, :]`` for SDPA.
+        weight: ``(B,)`` float loss weights, or None when the dataset has no
+            weights configured.
+    """
+
+    id: Tensor
+    x: Tensor
+    y: Tensor
+    mask: Tensor
+    weight: Tensor | None = None

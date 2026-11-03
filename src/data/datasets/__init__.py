@@ -3,6 +3,7 @@ from .binary_categorial_dataset import BinaryCategoricalDataset
 from .binary_threshold_dataset import BinaryThresholdDataset
 from .binary_threshold_graph_dataset import BinaryThresholdGraphDataset
 from .citation_graph_dataset import CitationGraphDataset
+from .embedded_sequence_dataset import EmbeddedSequenceDataset
 from .generative_pretrain_dataset import GenerativePretrainDataset
 from .generative_pretrain_dataset2 import GenerativePretrainDataset2
 from .graph_dataset import GraphDataset
@@ -21,6 +22,7 @@ __all__ = [
     "BinaryThresholdDataset",
     "BinaryThresholdGraphDataset",
     "CitationGraphDataset",
+    "EmbeddedSequenceDataset",
     "GenerativePretrainDataset",
     "GenerativePretrainDataset2",
     "GraphDataset",
