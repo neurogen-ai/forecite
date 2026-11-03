@@ -44,6 +44,7 @@ class Env:
     artifact_loc: Path
     runtime: dict[str, Any] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
+    models: dict[str, Any] = field(default_factory=dict)
 
 
 def _load_toml() -> dict[str, Any]:
@@ -65,15 +66,23 @@ def load_env(
     overrides: dict[str, Any] | None = None,
     source_overrides: dict[str, Any] | None = None,
 ) -> Env:
-    """Load ``[env]``, ``[source]`` and ``[runtime]`` from ``config/config.toml``.
+    """Load ``[env]``, ``[source]``, ``[runtime]`` and ``[models]``.
 
     ``[source]`` defines the default data-source backend and its config. CLI
     flags can override ``tracking_uri``/``artifact_loc`` via ``overrides`` and
-    source-backend options via ``source_overrides``.
+    source-backend options via ``source_overrides``. ``[models]`` is the local
+    model registry consumed by the ``local:`` embedder scheme.
     """
     overrides = overrides or {}
     data = _load_toml()
     env_data = data.get("env", {})
+
+    models = data.get("models", {})
+    if not isinstance(models, dict):
+        raise ValueError(
+            "[models] must be a table of name -> entry in config.toml, got "
+            f"{type(models).__name__}"
+        )
 
     source = data.get("source", {})
     source.setdefault("default", "local")
@@ -93,6 +102,7 @@ def load_env(
         ),
         runtime=data.get("runtime", {}),
         source=source,
+        models=models,
     )
 
 

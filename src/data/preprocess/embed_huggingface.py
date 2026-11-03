@@ -105,9 +105,9 @@ class HuggingFaceEmbedder:
         )
 
     @property
-    def output_dim(self) -> int:
+    def output_shape(self) -> tuple[int, ...]:
         self._ensure_loaded()
-        return int(self._model.config.hidden_size)
+        return (int(self._model.config.hidden_size),)
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         logger.debug(

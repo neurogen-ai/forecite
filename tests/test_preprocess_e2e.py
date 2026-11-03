@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -9,15 +10,24 @@ import polars as pl
 import pytest
 
 from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
-from data.preprocess.steps import CleanStep, DropNaStep, LengthTrim
+from data.preprocess.steps import CleanStep, DropNaStep, EmbedStep, LengthTrim
 from data.sources.local import LocalDataSource
 
 
 class _StubEmbedder:
-    output_dim: int = 4
+    output_shape: tuple[int, ...] = (4,)
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         return [[float(len(t)), 0.0, 0.0, 0.0] for t in texts]
+
+
+class _MatrixStubEmbedder:
+    """Embedder that emits a stack of vectors, exercising nested Array dtypes."""
+
+    output_shape: tuple[int, ...] = (3, 5)
+
+    def encode(self, texts: list[str]) -> list[list[list[float]]]:
+        return [[[float(i)] * 5 for i in range(3)] for _ in texts]
 
 
 class _StubRuntime:
@@ -27,6 +37,20 @@ class _StubRuntime:
 
     def get_embedder(self, key: str, **kwargs: Any) -> _StubEmbedder:
         return _StubEmbedder()
+
+
+class _MatrixStubRuntime:
+    supported_source_backends: set[str] = {"local"}
+
+    def get_embedder(self, key: str, **kwargs: Any) -> _MatrixStubEmbedder:
+        return _MatrixStubEmbedder()
+
+
+def _read_output(result: LocalDataSource) -> pl.DataFrame:
+    """Read the partition parquet(s) the pipeline wrote (UUID filenames)."""
+    files = sorted(result.resolve().glob("*.parquet"))
+    assert files, f"no parquet output in {result.resolve()}"
+    return pl.read_parquet(files)
 
 
 @pytest.fixture
@@ -62,11 +86,49 @@ def test_run_preprocess_pipeline_clean_dropna(fixture_dirs) -> None:
         rows_per_part=10,
     )
     result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
-    out = result.resolve() / "part_0.parquet"
-    assert out.exists()
-    df = pl.read_parquet(out)
+    df = _read_output(result)
     assert df.height == 2
     assert df["text"].to_list() == ["hello world", "valid text here"]
+
+
+def test_run_preprocess_pipeline_embed_matrix_shape(fixture_dirs) -> None:
+    """A multi-vector embedder result must land as a nested fixed-size Array."""
+    origin, destination = fixture_dirs
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(
+            CleanStep(col="text", trim=LengthTrim(min_chars=5)),
+            DropNaStep(cols=("text",)),
+            EmbedStep(embedder_key="modernbert-base", cols=("text",)),
+        ),
+        rows_per_part=10,
+    )
+    result = run_preprocess_pipeline(job, _MatrixStubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert df.schema["text_embedding"] == pl.Array(pl.Array(pl.Float32, 5), 3)
+    assert df["text_embedding"].to_list()[0] == [[0.0] * 5, [1.0] * 5, [2.0] * 5]
+
+
+def test_run_preprocess_pipeline_non_hf_scheme_skips_wrapping(fixture_dirs) -> None:
+    """A ``local:`` reference must not consult the HF metadata registry."""
+    origin, destination = fixture_dirs
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(
+            CleanStep(col="text", trim=LengthTrim(min_chars=5)),
+            DropNaStep(cols=("text",)),
+            EmbedStep(embedder_key="local:rhlm-small", cols=("text",)),
+        ),
+        rows_per_part=10,
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert df.schema["text_embedding"] == pl.Array(pl.Float32, 4)
+    # The full scheme-prefixed reference must survive into metadata.json.
+    metadata = json.loads((result.resolve() / "metadata.json").read_text())
+    assert metadata["embedder"] == "local:rhlm-small"
 
 
 def test_preprocess_job_roundtrip(fixture_dirs) -> None:

@@ -114,7 +114,11 @@ def main(
     embedder_key: str | None = typer.Option(
         None,
         "--op-embedder",
-        help='Embed param: embedder key, e.g. --op-embedder modernbert-base.',
+        help=(
+            "Embed param: model reference '<scheme>:<name>' with scheme in "
+            "hf|local|tf (a bare name defaults to hf), e.g. "
+            "--op-embedder hf:modernbert-base."
+        ),
     ),
     embedder_kwargs_json: str | None = typer.Option(
         None,

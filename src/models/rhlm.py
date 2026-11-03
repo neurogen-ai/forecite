@@ -1,4 +1,4 @@
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple
 
 import torch
 import torch.nn as nn
@@ -12,6 +12,8 @@ from data.datasets.types import TextSequenceBatch
 from utils import component
 
 from .protocols import Model
+from .rhlm_shape import output_shape_for
+from .rhlm_tokenizer import RHLMTokenizer
 
 
 class RHLMConfig(BaseModel):
@@ -30,6 +32,10 @@ class RHLMConfig(BaseModel):
     max_len: PositiveInt  # padded token length of the target sequence
     vocab_size: PositiveInt
     pad_id: NonNegativeInt
+    output_hidden: bool = False  # include the full hidden_states tuple on inference
+    hidden_cutoff: PositiveInt = 1  # how many trailing states selected_hidden keeps
+    output: str = "last_hidden_state"  # which inference output the embedder stores
+    tokenizer_name: str = "openai/gpt-oss-120b"
 
 
 class Output(NamedTuple):
@@ -517,11 +523,21 @@ class RH_LM(nn.Module, Model[RHLMConfig, TextSequenceBatch, Output]):
         cfg: RHLMConfig,
         device: torch.device,
         dtype: torch.dtype,
+        *,
+        output: str | None = None,
+        hidden_cutoff: int | None = None,
     ):
         super().__init__()
         self.cfg: RHLMConfig = cfg
         self.device = device
         self.dtype = dtype
+        self._tokenizer: RHLMTokenizer | None = None
+        # Inference-output selection. These override the config defaults and
+        # drive the dynamic ``output_shape`` used to build the polars dtype.
+        self.output: str = cfg.output if output is None else output
+        self.hidden_cutoff: int = (
+            cfg.hidden_cutoff if hidden_cutoff is None else hidden_cutoff
+        )
         assert cfg.n_out == cfg.vocab_size, "Vocab size should == n_out"
         assert len(cfg.layers) == len(cfg.block_widths), (
             "Width/layer config must specify same n. of layers"
@@ -584,18 +600,39 @@ class RH_LM(nn.Module, Model[RHLMConfig, TextSequenceBatch, Output]):
     def scale_clamp(self, value: Tensor) -> Tensor:
         return torch.sigmoid(value) * self.scale_max
 
-    def encode(self, x: Tensor, mask: Tensor | None = None) -> list[Tensor]:
+    @property
+    def output_shape(self) -> tuple[int, ...]:
+        """Stored-value shape for ``self.output`` and ``self.hidden_cutoff``.
+
+        Derived from the config (``d_model``, ``max_len``, ``block_widths``,
+        ``n_cycles``) without running the model, so the embedding pipeline can
+        build a static polars ``Array`` dtype before ``encode`` is called.
+        """
+        return output_shape_for(
+            output=self.output,
+            hidden_cutoff=self.hidden_cutoff,
+            n_cycles=self.cfg.n_cycles,
+            d_model=self.cfg.d_model,
+            max_len=self.cfg.max_len,
+            block_widths=self.cfg.block_widths,
+        )
+
+    def _encode(self, x: Tensor, mask: Tensor | None = None) -> list[Tensor]:
 
         b, t, _ = x.shape
         masks: list[Tensor | None] = [mask]
         if mask is not None:
             for width in self.cfg.block_widths:
                 n = t // width
-                msk = cast(Tensor, masks[-1])
-                msk = msk.view(b, n, width)
-                msk = torch.any(msk, dim=2)
-                if torch.all(msk):
-                    msk = None
+                prev = masks[-1]
+                if prev is None:
+                    # An all-real level stays all-real when pooled, so None
+                    # propagates to every coarser level.
+                    msk: Tensor | None = None
+                else:
+                    msk = torch.any(prev.view(b, n, width), dim=2)
+                    if torch.all(msk):
+                        msk = None
                 masks.append(msk)
                 t = n
 
@@ -640,6 +677,83 @@ class RH_LM(nn.Module, Model[RHLMConfig, TextSequenceBatch, Output]):
         emb.reverse()
         return emb
 
+    def _get_tokenizer(self, tokenizer: RHLMTokenizer | None) -> RHLMTokenizer:
+        if tokenizer is not None:
+            return tokenizer
+        if self._tokenizer is None:
+            self._tokenizer = RHLMTokenizer(
+                model_name=self.cfg.tokenizer_name,
+                max_len=self.cfg.max_len,
+                pad_token_id=self.cfg.pad_id,
+            )
+        return self._tokenizer
+
+    def encode(
+        self,
+        texts: list[str],
+        *,
+        hidden_cutoff: int | None = None,
+        output_hidden: bool | None = None,
+        tokenizer: RHLMTokenizer | None = None,
+        batch_size: int = 32,
+    ) -> list[dict[str, Any]]:
+        """Inference-time text encoder following the transformers output shape.
+
+        Returns one dict per input text with ``last_hidden_state``,
+        ``selected_hidden`` and, when ``output_hidden`` is true,
+        ``hidden_states``. States are ordered least-refined first so index -1
+        is the final/most-refined state, matching ``output_hidden_states``.
+        """
+        cutoff = self.hidden_cutoff if hidden_cutoff is None else hidden_cutoff
+        want_hidden = (
+            self.cfg.output_hidden if output_hidden is None else output_hidden
+        )
+        if not 1 <= cutoff <= self.cfg.n_cycles:
+            raise ValueError(
+                f"hidden_cutoff must satisfy 1 <= cutoff <= {self.cfg.n_cycles}, "
+                f"got {cutoff}"
+            )
+
+        tok = self._get_tokenizer(tokenizer)
+        device = self.embed.weight.device
+        was_training = self.training
+        self.eval()
+        try:
+            results: list[dict[str, Any]] = []
+            with torch.inference_mode():
+                for start in range(0, len(texts), batch_size):
+                    chunk = texts[start : start + batch_size]
+                    input_ids, attention_mask = tok.tokenize(chunk)
+                    ids = torch.tensor(input_ids, dtype=torch.long, device=device)
+                    mask = torch.tensor(
+                        attention_mask, dtype=torch.bool, device=device
+                    )
+                    states = self._encode(self.embed(ids), mask)
+                    ordered = list(reversed(states))  # least refined first
+                    selected = ordered[-cutoff:]
+                    for i in range(len(chunk)):
+                        entry: dict[str, Any] = {
+                            "last_hidden_state": ordered[-1][i]
+                            .reshape(-1)
+                            .float()
+                            .cpu()
+                            .tolist(),
+                            "selected_hidden": [
+                                state[i].reshape(-1).float().cpu().tolist()
+                                for state in selected
+                            ],
+                        }
+                        if want_hidden:
+                            entry["hidden_states"] = [
+                                state[i].reshape(-1).float().cpu().tolist()
+                                for state in ordered
+                            ]
+                        results.append(entry)
+            return results
+        finally:
+            if was_training:
+                self.train()
+
     def decode(self, emb: list[Tensor]) -> Tensor:
         latent: list[Tensor] = []
         for i, cycle in enumerate(self.decoder_cycles):
@@ -676,7 +790,7 @@ class RH_LM(nn.Module, Model[RHLMConfig, TextSequenceBatch, Output]):
         """
         x = self.embed(batch.x)
 
-        emb = self.encode(x, batch.mask)
+        emb = self._encode(x, batch.mask)
         # print("emb", [x.shape for x in emb])
 
         logits = self.decode(emb)

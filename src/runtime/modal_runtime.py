@@ -12,6 +12,7 @@ import modal
 from config.env import Env, load_env, modal_runtime_config
 from config.loader import read_experiment_name
 from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
+from data.preprocess.model_ref import parse_model_ref
 from data.sources.base import DataSource
 from runtime.base import RunResult, Runtime, TextEmbedder
 from runtime.modal_env import container_env, remote_tracking_uri
@@ -474,13 +475,19 @@ class ModalRuntime:
 
 
 def _embedder_config(key: str) -> EmbedderConfig:
-    """Return the configuration for a local embedder registry key."""
+    """Return the metadata for an ``hf``-scheme embedder reference."""
+    ref = parse_model_ref(key)
+    if ref.scheme != "hf":
+        raise ValueError(
+            f"Modal runtime does not support embedder scheme {ref.scheme!r} "
+            f"({ref.reference!r}); only 'hf' embedders are supported."
+        )
     try:
-        return EMBEDDERS[key]
+        return EMBEDDERS[ref.name]
     except KeyError:
         raise ValueError(
-            f"Modal runtime does not support embedder {key!r}. "
-            f"Supported keys: {list(EMBEDDERS)}"
+            f"Modal runtime does not support embedder {ref.reference!r}. "
+            f"Supported keys: {sorted(EMBEDDERS)}"
         ) from None
 
 
@@ -488,36 +495,43 @@ def _key_to_model_name(key: str) -> str:
     return _embedder_config(key).model_name
 
 
-def _resolve_output_dim(model_name: str) -> int:
-    """Return the embedding dimension for a known HuggingFace model name."""
+def _resolve_output_shape(model_name: str) -> tuple[int, ...]:
+    """Return the embedding shape for a known HuggingFace model name."""
     for config in EMBEDDERS.values():
         if config.model_name == model_name:
-            return config.output_dim
+            return config.output_shape
 
     raise ValueError(
-        f"Unknown output dimension for {model_name!r}. "
+        f"Unknown output shape for {model_name!r}. "
         "Add it to EMBEDDERS in src/data/preprocess/embed_registry.py."
     )
 
 def _build_modal_embedder(key: str, **kwargs: Any) -> TextEmbedder:
     from data.preprocess.embed_modal import ModalEmbedder
 
+    ref = parse_model_ref(key)
+    if ref.scheme != "hf":
+        raise NotImplementedError(
+            f"Modal embedder scheme {ref.scheme!r} ({ref.reference!r}) is not "
+            "implemented yet; only 'hf' embedders run on Modal."
+        )
+
     logger.debug("_build_modal_embedder: key=%r kwargs=%r", key, kwargs)
     model_name = kwargs.get("model_name") or _key_to_model_name(key)
-    output_dim = _resolve_output_dim(model_name)
+    output_shape = _resolve_output_shape(model_name)
     batch_size = int(
         kwargs.get("batch_size")
         or _EMBEDDER_BATCH_SIZE
     )
     logger.debug(
-        "_build_modal_embedder: model_name=%r output_dim=%d batch_size=%d",
+        "_build_modal_embedder: model_name=%r output_shape=%r batch_size=%d",
         model_name,
-        output_dim,
+        output_shape,
         batch_size,
     )
     return ModalEmbedder(
         model_name=model_name,
-        output_dim=output_dim,
+        output_shape=output_shape,
         batch_size=batch_size,
         gpu_cls=ModalEmbeddingGPU,
     )

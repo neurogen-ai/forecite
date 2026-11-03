@@ -23,7 +23,9 @@ from rich.progress import (
 from collections.abc import Callable
 
 from data.preprocess.clean import run_clean
-from data.preprocess.embed_registry import EMBEDDERS
+from data.preprocess.embed_dtype import polars_dtype_for_shape
+from data.preprocess.embed_registry import embedder_config
+from data.preprocess.model_ref import parse_model_ref
 from data.preprocess.steps import (
     CleanStep,
     DropNaStep,
@@ -114,39 +116,40 @@ def _run_embed(
     step: EmbedStep,
     ctx: StepContext,
 ) -> pl.LazyFrame:
-    spec = EMBEDDERS[step.embedder_key]
+    ref = parse_model_ref(step.embedder_key)
     embedder = ctx.embedder
     assert embedder is not None  # guaranteed by StepContext construction
+
+    # BOS/EOS wrapping is an HF preprocessing convention carried by the
+    # metadata registry; other schemes tokenise inside their own embedder.
+    if ref.scheme == "hf":
+        spec = embedder_config(step.embedder_key)
+        bos_token, eos_token = spec.bos_token, spec.eos_token
+    else:
+        bos_token, eos_token = "", ""
+
+    dtype = polars_dtype_for_shape(embedder.output_shape)
 
     def embed_batch(series: pl.Series) -> pl.Series:
         texts = [t if isinstance(t, str) else "" for t in series.to_list()]
         vectors = embedder.encode(texts)
-        return pl.Series(
-            vectors,
-            dtype=pl.Array(pl.Float32, width=embedder.output_dim),
-        )
+        return pl.Series(vectors, dtype=dtype)
 
-    return (
-        lf.drop_nulls(step.cols)
-        .with_columns(
+    frame = lf.drop_nulls(step.cols)
+    if bos_token or eos_token:
+        frame = frame.with_columns(
             [
                 (
-                    pl.lit(spec.bos_token) + pl.col(col) + pl.lit(spec.eos_token)
+                    pl.lit(bos_token) + pl.col(col) + pl.lit(eos_token)
                 ).alias(col)
                 for col in step.cols
             ]
         )
-        .with_columns([
-            pl.col(col)
-            .map_batches(
-                embed_batch,
-                return_dtype=pl.Array(
-                    pl.Float32, width=embedder.output_dim
-                ),
-            )
-            .alias(f"{col}_embedding") for col in step.cols
-        ])
-    )
+    return frame.with_columns([
+        pl.col(col)
+        .map_batches(embed_batch, return_dtype=dtype)
+        .alias(f"{col}_embedding") for col in step.cols
+    ])
 
 
 HANDLERS: dict[type[PipelineStep], Callable[..., pl.LazyFrame]] = {
