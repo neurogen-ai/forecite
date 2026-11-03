@@ -27,7 +27,7 @@ The pipeline is described by an ordered tuple of step specs (plan 2.1):
   (`steps.py`)
 - `DropNaStep` - drop rows null in any of the given columns
 - `TokeniseStep` - tokeniser key + columns
-- `EmbedStep` - embedder key + constructor kwargs + columns
+- `EmbedStep` - embedder reference + constructor kwargs + columns
 
 Each spec is a frozen kw-only dataclass with a `tag` literal for
 serialisation (`step_to_dict` / `step_from_dict` dispatch on the tag). The
@@ -107,16 +107,52 @@ no statistical floor.
 | 5 | `--op "clean:<col>" --require-terminal-period` plus the desired trim flags |
 
 Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>"
---op-tokeniser whitespace`, `--op "embed:<cols>" --op-embedder modernbert-base`,
+--op-tokeniser whitespace`, `--op "embed:<cols>" --op-embedder hf:modernbert-base`,
 `--op "dropna:<cols>"`.
 
 ### Embedders (`embed.py`, `embed_huggingface.py`, `embed_modal.py`)
 
-Embedders implement the `TextEmbedder` protocol: `output_dim` plus
-`encode(texts) -> list[list[float]]`, registered under a string key with
-`@register_embedder`.
+Embedders implement the `TextEmbedder` protocol: `output_shape` plus
+`encode(texts) -> list[Any]`, registered under a string key with
+`@register_embedder`. `output_shape` is the shape of one row's value,
+excluding the batch dimension: `(H,)` for a plain vector, `(k, H)` for a
+stack of vectors. `_run_embed` builds a matching (possibly nested) fixed-size
+polars `Array` dtype from it.
 
-Currently registered keys (defined in `EMBEDDERS`):
+An embedder is selected with a reference of the form `<scheme>:<name>`
+(`model_ref.py`). A bare name defaults to the `hf` scheme, so existing keys
+keep working. The schemes are:
+
+- `hf:name` - a HuggingFace embedder resolved through `EMBEDDERS` (metadata)
+  and `_EMBEDDERS` (class). BOS/EOS wrapping is taken from the metadata.
+- `local:name` - a model registered in the local model registry
+  (`models.py`); the constructed object must satisfy `TextEmbedder`.
+- `tf:name` - accepted by the parser; the loader is not implemented yet.
+
+The local registry is populated from the `[models]` table in
+`config/config.toml` (template in `config/config.example.toml`). Each entry
+names a model and its four paths:
+
+```toml
+[models.rhlm-example]
+config = "example_local_embedder/config.json"
+code = "example_local_embedder/model.py"
+weights = "example_local_embedder/weights.pt"
+tokenizer = "example_local_embedder/tokenizer"
+```
+
+Relative paths resolve against the repo root; absolute paths are used as-is.
+`LocalRuntime` registers the table on construction, so `local:rhlm-example`
+resolves with no CLI flag. Entries can also be added from Python with
+`register_model`. A malformed table (unknown or missing keys, non-string path,
+or a name containing `: / \\ " '`) fails loudly at registration with the
+offending entry named.
+
+Malformed references fail at CLI parse time with a message naming the input,
+the expected `<scheme>:<name>` format and the valid schemes. Registered local
+model names may not contain `:`, `/`, `\\`, `"` or `'`.
+
+Currently registered HF keys (defined in `EMBEDDERS`):
 
 - `modernbert-base` - answerdotai/ModernBERT-base, 768-dim
 - `modernbert-embed-base` - nomic-ai/modernbert-embed-base, 768-dim
