@@ -21,3 +21,14 @@ project = "text-forecast"
 gpu = "T4"
 python_version = "3.12"
 embedder_batch_size = 64
+
+# Local model registry for the `local:` embedder scheme. Each entry names a
+# model and its four paths: `config` (JSON architecture), `code` (standalone
+# builder), `weights` (state dict) and `tokenizer` (dir or file). Relative
+# paths resolve against the repo root (the directory holding pyproject.toml);
+# absolute paths are used as-is. The model name may not contain : / \ " '.
+[models.rhlm-example]
+config = "example_local_embedder/config.json"
+code = "example_local_embedder/model.py"
+weights = "example_local_embedder/weights.pt"
+tokenizer = "example_local_embedder/tokenizer"

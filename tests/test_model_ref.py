@@ -109,6 +109,16 @@ def test_validate_model_name_accepts_clean_name() -> None:
 # ---- scheme dispatch through get_embedder ----
 
 
+def test_get_embedder_unknown_local_reports_model_store_error() -> None:
+    with pytest.raises(ValueError, match="Unknown model 'definitely-missing'"):
+        get_embedder("local:definitely-missing")
+
+
+def test_get_embedder_local_banned_character_fails_loudly() -> None:
+    with pytest.raises(ValueError, match="Invalid character '/"):
+        get_embedder("local:bad/name")
+
+
 def test_get_embedder_hf_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     # Mark the HF implementation as loaded so dispatch is testable without
     # importing torch; register a dummy under the hf registry.

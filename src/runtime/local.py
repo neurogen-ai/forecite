@@ -12,6 +12,7 @@ from .base import RunResult, Runtime, TextEmbedder
 from config.loader import read_experiment_name
 
 if TYPE_CHECKING:
+    from config.env import Env
     from data.pipeline.describe import DescribeJob
     from data.pipeline.engineer import EngineerJob
     from data.preprocess.pipeline import PreprocessJob
@@ -24,6 +25,17 @@ class LocalRuntime:
 
     supported_source_backends = {"local"}
 
+    def __init__(self, env: Env | None = None) -> None:
+        self._env = env
+        # Populate the local model registry from ``[models]`` so
+        # ``local:<name>`` embedder references resolve. Deferred import keeps
+        # this module light for the Modal client paths.
+        models = getattr(env, "models", None)
+        if models:
+            from data.preprocess.models import register_models
+
+            register_models(models)
+
     def get_source(self, root: str | Path, name: str) -> DataSource:
         # No existence check: output sources do not exist until written.
         from data.sources.local import LocalDataSource
@@ -31,6 +43,7 @@ class LocalRuntime:
         return LocalDataSource(base_dir=Path(root), name=name)
 
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
+        """Build an embedder from a ``<scheme>:<name>`` reference."""
         from data.preprocess.embed import get_embedder
 
         return get_embedder(key, **kwargs)

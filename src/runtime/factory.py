@@ -20,7 +20,7 @@ def build_runtime(runtime_name: str | None, env: Env) -> Runtime:
     if runtime_name == "local":
         from .local import LocalRuntime
 
-        return LocalRuntime()
+        return LocalRuntime(env=env)
 
     if runtime_name == "modal":
         try:
