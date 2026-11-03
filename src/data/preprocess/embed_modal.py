@@ -20,24 +20,24 @@ class ModalEmbedder:
     def __init__(
         self,
         model_name: str,
-        output_dim: int,
+        output_shape: tuple[int, ...],
         batch_size: int,
         gpu_cls: Any,
     ) -> None:
         self.model_name = model_name
-        self._output_dim = output_dim
+        self._output_shape = output_shape
         self._batch_size = batch_size
         self._gpu = gpu_cls(model_name=model_name)
         logger.debug(
-            "ModalEmbedder.__init__: model_name=%r output_dim=%d batch_size=%d",
+            "ModalEmbedder.__init__: model_name=%r output_shape=%r batch_size=%d",
             model_name,
-            output_dim,
+            output_shape,
             batch_size,
         )
 
     @property
-    def output_dim(self) -> int:
-        return self._output_dim
+    def output_shape(self) -> tuple[int, ...]:
+        return self._output_shape
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         if self._batch_size <= 0 or len(texts) <= self._batch_size:

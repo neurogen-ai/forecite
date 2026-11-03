@@ -61,7 +61,7 @@ def test_defaults_when_params_exhausted_or_absent() -> None:
     # tokenise/embed defaults when no tokeniser/embedder given.
     tsteps = _parse_ops(["tokenise:t", "embed:e"])
     assert tsteps[0].tokeniser == "whitespace"
-    assert tsteps[1].embedder_key == "minilm"
+    assert tsteps[1].embedder_key == "hf:minilm"
     assert tsteps[1].embedder_kwargs == {}
 
 
@@ -74,10 +74,28 @@ def test_tokeniser_and_embedder_attach_to_last_matching_op() -> None:
     )
     assert steps[0].tokeniser == "whitespace"
     assert steps[1].tokeniser == "spacy"
-    assert steps[2].embedder_key == "minilm"
+    assert steps[2].embedder_key == "hf:minilm"
     assert steps[2].embedder_kwargs == {}
-    assert steps[3].embedder_key == "bge"
+    assert steps[3].embedder_key == "hf:bge"
     assert steps[3].embedder_kwargs == {"batch_size": 16}
+
+
+def test_embedder_reference_is_canonicalised() -> None:
+    assert _parse_ops(["embed:text"], embedder_key="modernbert-base")[
+        0
+    ].embedder_key == "hf:modernbert-base"
+    assert _parse_ops(["embed:text"], embedder_key="local:rhlm-small")[
+        0
+    ].embedder_key == "local:rhlm-small"
+    assert _parse_ops(["embed:text"], embedder_key="tf:some-model")[
+        0
+    ].embedder_key == "tf:some-model"
+
+
+@pytest.mark.parametrize("bad", ["bogus:x", "local:", "local:a:b", "   "])
+def test_malformed_embedder_reference_fails_at_parse(bad: str) -> None:
+    with pytest.raises(typer.BadParameter):
+        _parse_ops(["embed:text"], embedder_key=bad)
 
 
 # ---- error paths ----

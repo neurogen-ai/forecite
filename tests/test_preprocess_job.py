@@ -26,7 +26,7 @@ from data.sources.local import LocalDataSource
 
 
 class _StubEmbedder:
-    output_dim: int = 4
+    output_shape: tuple[int, ...] = (4,)
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         return [[float(len(t)), 0.0, 0.0, 0.0] for t in texts]

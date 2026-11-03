@@ -34,10 +34,26 @@ __all__ = ["_parse_ops"]
 
 _KINDS = {"clean", "dropna", "tokenise", "embed"}
 _LANG_POLICIES = {"mark", "drop", "off"}
+_DEFAULT_EMBEDDER_KEY = "minilm"
 
 
 def _bad(msg: str) -> typer.BadParameter:
     return typer.BadParameter(msg)
+
+
+def _canonical_embedder_key(value: str) -> str:
+    """Validate an embedder reference and return its canonical form.
+
+    Fails fast with a :class:`typer.BadParameter` (not a raw ValueError) so a
+    malformed ``--op-embedder`` is reported at CLI parse time. Bare names are
+    normalized to ``hf:<name>``.
+    """
+    from data.preprocess.model_ref import parse_model_ref
+
+    try:
+        return parse_model_ref(value).reference
+    except ValueError as exc:
+        raise _bad(str(exc)) from None
 
 
 def _parse_ops(
@@ -136,7 +152,7 @@ def _parse_ops(
         elif kind == "embed":
             last_embed = EmbedStep(
                 cols=cols,
-                embedder_key="minilm",
+                embedder_key=_canonical_embedder_key(_DEFAULT_EMBEDDER_KEY),
                 embedder_kwargs={},
             )
             steps.append(last_embed)
@@ -178,11 +194,13 @@ def _parse_ops(
             raise _bad(f"{names} supplied before any clean op")
 
     if tokeniser is not None and last_tokenise is None:
-        raise _bad("--tokeniser supplied but no tokenise op given")
+        raise _bad("--op-tokeniser supplied but no tokenise op given")
     if (embedder_key is not None or embedder_kwargs_json is not None) and (
         last_embed is None
     ):
-        raise _bad("--embedder-key/--embedder-kwargs-json supplied but no embed op given")
+        raise _bad(
+            "--op-embedder/--op-embedder-config supplied but no embed op given"
+        )
 
     # Single-value options apply to the most recent matching op.
     if tokeniser is not None and last_tokenise is not None:
@@ -200,10 +218,15 @@ def _parse_ops(
             kwargs_out = cast(dict[str, Any], parsed)
         if last_embed is not None:
             idx = steps.index(last_embed)
+            resolved_key = (
+                _canonical_embedder_key(embedder_key)
+                if embedder_key is not None
+                else last_embed.embedder_key
+            )
             steps[idx] = dataclasses.replace(
-            last_embed,
-            embedder_key=embedder_key or last_embed.embedder_key,
-            embedder_kwargs=kwargs_out or last_embed.embedder_kwargs,
-        )
+                last_embed,
+                embedder_key=resolved_key,
+                embedder_kwargs=kwargs_out or last_embed.embedder_kwargs,
+            )
 
     return tuple(steps)
