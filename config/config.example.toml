@@ -22,6 +22,14 @@ gpu = "T4"
 python_version = "3.12"
 embedder_batch_size = 64
 
+# Modal secrets attached to the training container. Each name must already
+# exist in the Modal workspace (`modal secret create <name> KEY=VALUE ...`).
+# When a repo-root .env exists it is attached as well via Secret.from_dotenv,
+# so MLflow basic-auth credentials can live only there:
+#   MLFLOW_TRACKING_USERNAME=admin
+#   MLFLOW_TRACKING_PASSWORD=<password>
+# secrets = ["mlflow-creds"]
+
 # Local model registry for the `local:` embedder scheme. Each entry names a
 # model and its four paths: `config` (JSON architecture), `code` (standalone
 # builder), `weights` (state dict) and `tokenizer` (dir or file). Relative

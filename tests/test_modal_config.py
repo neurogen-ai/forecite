@@ -23,6 +23,7 @@ def test_defaults_when_section_missing() -> None:
     assert cfg.checkpoint_volume is None
     assert cfg.timeout == 86400
     assert cfg.tracking_uri is None
+    assert cfg.secrets == []
 
 
 def _env_modal_absent() -> Env:
@@ -64,6 +65,21 @@ def test_missing_checkpoint_volume_raises_when_required() -> None:
 def test_unknown_key_rejected() -> None:
     with pytest.raises(ValueError, match="Unknown keys"):
         modal_runtime_config(_env({"gpus": "8"}))
+
+
+def test_secrets_round_trip() -> None:
+    cfg = modal_runtime_config(_env({"secrets": ["mlflow-creds", "other"]}))
+    assert cfg.secrets == ["mlflow-creds", "other"]
+
+
+def test_secrets_reject_non_string_entries() -> None:
+    with pytest.raises(ValueError, match="secrets"):
+        modal_runtime_config(_env({"secrets": [1]}))
+
+
+def test_secrets_reject_non_list() -> None:
+    with pytest.raises(ValueError, match="secrets"):
+        modal_runtime_config(_env({"secrets": "mlflow-creds"}))
 
 
 class TestLoadModalRuntimeSection:

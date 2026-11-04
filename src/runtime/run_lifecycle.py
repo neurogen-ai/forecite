@@ -13,6 +13,7 @@ from mlflow.tracking import MlflowClient
 from mlflow.utils.mlflow_tags import MLFLOW_PARENT_RUN_ID
 
 from config.env import Env
+from runtime.mlflow_auth import check_tracking_access
 
 
 def create_run(
@@ -28,6 +29,9 @@ def create_run(
     the pipeline to resume by ``run_id``.
     """
     mlflow.set_tracking_uri(env.tracking_uri)
+    # Loud early gate: a rejected/missing password raises MlflowAuthError here
+    # rather than surfacing later as an opaque 401 mid-pipeline.
+    check_tracking_access(env.tracking_uri)
     client = MlflowClient()
     experiment = client.get_experiment_by_name(experiment_name)
     if experiment is None:

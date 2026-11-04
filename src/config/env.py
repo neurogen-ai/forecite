@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from config.credentials import load_dotenv_if_present
 from utils.get_root_dir import get_root_dir
 
 
@@ -34,6 +35,7 @@ class ModalRuntimeConfig:
     checkpoint_volume: str | None = None
     timeout: int = 86400
     tracking_uri: str | None = None
+    secrets: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,6 +79,10 @@ def load_env(
     model registry consumed by the ``local:`` embedder scheme.
     """
     overrides = overrides or {}
+    # Local MLflow credentials ride the gitignored repo-root .env; the MLflow
+    # client reads MLFLOW_TRACKING_USERNAME/PASSWORD from the environment.
+    # Missing file is a no-op (containers use a Modal secret instead).
+    load_dotenv_if_present()
     data = _load_toml()
     env_data = data.get("env", {})
 
@@ -132,6 +138,12 @@ def modal_runtime_config(
         raise ValueError(f"Unknown keys in [runtime.modal]: {unknown}")
 
     cfg = ModalRuntimeConfig(**known)
+    if not isinstance(cfg.secrets, list) or any(
+        not isinstance(s, str) for s in cfg.secrets
+    ):
+        raise ValueError(
+            "[runtime.modal].secrets must be a list of secret names"
+        )
     if require_checkpoint_volume and not cfg.checkpoint_volume:
         raise ValueError(
             "[runtime.modal].checkpoint_volume is required for remote "

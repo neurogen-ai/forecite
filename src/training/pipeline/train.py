@@ -9,6 +9,7 @@ from mlflow.tracking import MlflowClient
 from config.env import Env
 from config.loader import load_experiment_from_path
 from runtime.base import RunResult
+from runtime.mlflow_auth import check_tracking_access
 from runtime.run_lifecycle import set_run_name
 from training.checkpointing import CheckpointRef
 from training.checkpointing.base import ExperimentFileStore
@@ -328,6 +329,7 @@ def run_train_pipeline(
                 )
 
         mlflow.set_tracking_uri(job.env.tracking_uri)
+        check_tracking_access(job.env.tracking_uri)
 
         with mlflow.start_run(run_id=job.run_id):
             model_name = type(exp.model).__name__

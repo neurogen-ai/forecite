@@ -21,6 +21,7 @@ license-files = ["LICENSE"]
 
 dependencies = [
     'polars==1.38.1',
+    'python-dotenv==1.2.3',
     'pandas==2.3.3',
     'mlflow==3.9.0',
     'transformers==4.48.0',

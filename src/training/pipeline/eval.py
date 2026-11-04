@@ -19,6 +19,7 @@ from config.loader import _EXPERIMENTS_DIR, load_experiment_from_path
 from config.override import config_override
 from data.datasets.types import WindowedDataset
 from runtime.base import RunResult
+from runtime.mlflow_auth import check_tracking_access
 from runtime.run_lifecycle import set_run_name
 from config.loader import read_experiment_name
 from training.checkpointing import CheckpointRef
@@ -267,8 +268,10 @@ def run_eval_pipeline(
     last_metrics: dict[str, float] = {}
     current_t_start = job.start_date
 
+    mlflow.set_tracking_uri(job.env.tracking_uri)
+    check_tracking_access(job.env.tracking_uri)
+
     with mlflow.start_run(run_id=job.eval_run_id):
-        mlflow.set_tracking_uri(job.env.tracking_uri)
         set_run_name(
             job.eval_run_id,
             f"{job.prefix}-{type(exp.model).__name__}-{job.run_id}",

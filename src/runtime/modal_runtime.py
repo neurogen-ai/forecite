@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import modal
 
+from config.credentials import dotenv_path
 from config.env import Env, load_modal_runtime_section, modal_runtime_config
 from config.loader import read_experiment_name
 from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
@@ -199,6 +200,28 @@ class ModalEmbeddingGPU:
 
 
 
+def _build_secrets(names: list[str]) -> list[modal.Secret]:
+    """Secret handles attached to the training container.
+
+    ``[runtime.modal].secrets`` names deployed Modal secrets (MLflow basic-auth
+    credentials, artifact-store keys). When the repo-root ``.env`` exists its
+    values are attached too via ``Secret.from_dotenv``, so a local setup needs
+    no Modal secret. Values are never baked into the image.
+    """
+    secrets = [modal.Secret.from_name(name) for name in names]
+    env_path = dotenv_path()
+    if env_path.is_file():
+        secrets.append(modal.Secret.from_dotenv(env_path))
+    return secrets
+
+
+_raw_secret_names = _MODAL_CONFIG.get("secrets", [])
+_SECRETS = _build_secrets(
+    [s for s in _raw_secret_names if isinstance(s, str)]
+    if isinstance(_raw_secret_names, list)
+    else []
+)
+
 _train_cls_kwargs: dict[str, Any] = dict(
     gpu=_TRAIN_GPU,
     image=preprocess_image,
@@ -206,6 +229,7 @@ _train_cls_kwargs: dict[str, Any] = dict(
         f"/modal/{STAGED_VOLUME_LABEL}": train_staged_volume,
         f"/modal/{_CHECKPOINT_VOLUME_LABEL}": train_checkpoint_volume,
     },
+    secrets=_SECRETS,
     timeout=_TRAIN_TIMEOUT,
     scaledown_window=300,
 )
