@@ -67,6 +67,11 @@ def main(
         "--artifact-loc",
         help="Forwarded to train: override artifact storage location",
     ),
+    runtime_name: str | None = typer.Option(
+        None,
+        "--runtime",
+        help="Forwarded to train: execution backend (local or modal)",
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -182,7 +187,9 @@ def main(
                     # CLI requires a run name; the proposal's auto-naming).
                     cmd += ["--name", run_name]
                 cmd += ["--config-file", tmp_path]
-                cmd += _passthrough(subsample, progress, gpu, tracking_uri, artifact_loc)
+                cmd += _passthrough(
+                    subsample, progress, gpu, tracking_uri, artifact_loc, runtime_name
+                )
                 # `python -m main` cannot resolve this repo's main from the
                 # repo root alone; without PYTHONPATH it would import an
                 # installed (stale) copy from site-packages. Pin src/.
@@ -239,11 +246,13 @@ def _passthrough(
     gpu: bool,
     tracking_uri: str | None,
     artifact_loc: Path | None,
+    runtime_name: str | None,
 ) -> list[str]:
     """The AD7 whitelist: exactly these train flags, nothing else.
 
-    ``--runtime``, ``--dtype``, and ``--compile`` are deliberately cut
-    (plan v2.6a / proposal AD7).
+    ``--runtime`` is forwarded when given so a sweep can dispatch its train
+    runs to Modal; ``--dtype`` and ``--compile`` stay cut (plan v2.6a /
+    proposal AD7).
     """
     args: list[str] = []
     if subsample is not None:
@@ -254,6 +263,8 @@ def _passthrough(
         args += ["--tracking-uri", tracking_uri]
     if artifact_loc is not None:
         args += ["--artifact-loc", str(artifact_loc)]
+    if runtime_name is not None:
+        args += ["--runtime", runtime_name]
     return args
 
 

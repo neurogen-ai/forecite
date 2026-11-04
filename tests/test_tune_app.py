@@ -237,8 +237,26 @@ def test_forbidden_flags_are_never_forwarded(
     fake, launches = _FakeCreateRun(), []
     _invoke_tune(monkeypatch, fake, launches)
     for launch in launches:
-        for flag in ("--runtime", "--dtype", "--compile"):
+        for flag in ("--dtype", "--compile"):
             assert flag not in launch["cmd"]
+        # --runtime is opt-in: forwarded only when tune --runtime is given.
+        assert "--runtime" not in launch["cmd"]
+
+
+def test_passthrough_forwards_runtime_when_given() -> None:
+    """_passthrough forwards --runtime on request and omits it otherwise.
+
+    Direct unit test, independent of the CLI launch flow (which is red at
+    HEAD for unrelated reasons).
+    """
+    from apps.tune import _passthrough
+
+    forwarded = _passthrough(None, True, True, None, None, "modal")
+    assert "--runtime" in forwarded
+    assert forwarded[forwarded.index("--runtime") + 1] == "modal"
+
+    absent = _passthrough(None, True, True, None, None, None)
+    assert "--runtime" not in absent
 
 
 def test_temp_file_deleted_when_the_train_launch_fails(
