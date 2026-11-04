@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from config.env import load_env
+from config.loader import read_experiment_config
 from utils.logging import setup_logger
 
 logger = getLogger(__name__)
@@ -87,6 +88,18 @@ def main(
     runtime = build_runtime(runtime_name, env)
 
     root_obj = ctx.find_root().obj
+    module_name: str = root_obj["experiment_name"]
+
+    # The Modal image no longer bakes instance configs, so the trigger carries
+    # the training experiment's base config in the job payload. Eval resolves
+    # the downloaded experiment artifact's config.experiment_configs import
+    # against it inside the container.
+    config_override: bytes | None = None
+    if module_name:
+        try:
+            config_override = read_experiment_config(module_name)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
 
     job = EvalJob(
         run_id=run_id,
@@ -96,13 +109,14 @@ def main(
         interval=interval,
         interval_unit=interval_unit,
         prefix=prefix,
-        module_name=root_obj["experiment_name"],
+        module_name=module_name,
         experiment_name=experiment,
         dry_run=dry_run,
         gpu=gpu,
         temp_dir=str(temp_dir),
         clean_up=clean_up,
         env=env,
+        config_override=config_override,
     )
 
     result = runtime.run_eval(job)

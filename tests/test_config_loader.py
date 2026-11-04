@@ -254,3 +254,36 @@ class TestModuleSeed:
         seen_torch, numpy_match = json.loads(capture.read_text())
         assert seen_torch == 42
         assert numpy_match is True
+
+
+class TestReadExperimentConfig:
+    """The trigger reads instance-config bytes to ship in the job payload.
+
+    The Modal image no longer bakes the gitignored
+    ``src/config/experiment_configs/`` files, so ``apps/train.py`` and
+    ``apps/eval.py`` read them client-side and carry the bytes to the
+    container.
+    """
+
+    def test_path_is_the_config_package_sibling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(loader, "_EXPERIMENT_CONFIGS_DIR", tmp_path)
+        assert loader.experiment_config_path("stub") == tmp_path / "stub.py"
+
+    def test_reads_bytes_for_known_stem(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payload = b"experiment_name = 'stub'\n_X = 1\n"
+        (tmp_path / "stub.py").write_bytes(payload)
+        monkeypatch.setattr(loader, "_EXPERIMENT_CONFIGS_DIR", tmp_path)
+        assert loader.read_experiment_config("stub") == payload
+
+    def test_missing_stem_raises_value_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(loader, "_EXPERIMENT_CONFIGS_DIR", tmp_path)
+        with pytest.raises(
+            ValueError, match=r"No instance config for experiment 'nope'"
+        ):
+            loader.read_experiment_config("nope")

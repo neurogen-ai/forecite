@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from logging import getLogger
@@ -15,6 +16,7 @@ from torch.utils.data import DataLoader
 
 from config.env import Env
 from config.loader import _EXPERIMENTS_DIR, load_experiment_from_path
+from config.override import config_override
 from data.datasets.types import WindowedDataset
 from runtime.base import RunResult
 from runtime.run_lifecycle import set_run_name
@@ -65,6 +67,7 @@ class EvalJob:
     progress: bool = True
     temp_dir: str = "./.temp/"
     clean_up: bool = False
+    config_override: bytes | None = None  # instance-config bytes; None = no override
     env: Env
 
 
@@ -227,7 +230,18 @@ def run_eval_pipeline(
     experiment_file_path = processor.download_experiment_file(
         run_id=job.run_id, dest=checkpoint_dir
     )
-    exp = load_experiment_from_path(experiment_file_path, runtime, env=job.env)
+    # Install the trigger-carried instance config so the downloaded experiment
+    # file's hardcoded config.experiment_configs.<stem> import resolves
+    # in-container (the image no longer bakes the gitignored configs).
+    override = (
+        config_override(job.module_name, job.config_override)
+        if job.config_override is not None
+        else nullcontext()
+    )
+    with override:
+        exp = load_experiment_from_path(
+            experiment_file_path, runtime, env=job.env
+        )
 
     checkpoint = processor.load(
         ref=CheckpointRef(run_id=job.run_id, epoch=job.epoch),

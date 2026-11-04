@@ -64,3 +64,47 @@ def test_missing_checkpoint_volume_raises_when_required() -> None:
 def test_unknown_key_rejected() -> None:
     with pytest.raises(ValueError, match="Unknown keys"):
         modal_runtime_config(_env({"gpus": "8"}))
+
+
+class TestLoadModalRuntimeSection:
+    """Import-time reader that tolerates an absent config.toml.
+
+    The Modal image no longer bakes config/, so a container re-imports
+    ``runtime.modal_runtime`` with no config file. The reader must fall back
+    to ``ModalRuntimeConfig`` defaults there while still reading client-side
+    values.
+    """
+
+    def test_missing_file_returns_empty_when_tolerated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import config.env as env_mod
+
+        monkeypatch.setattr(
+            env_mod, "_config_toml_path", lambda: tmp_path / "config.toml"
+        )
+        assert env_mod.load_modal_runtime_section(missing_ok=True) == {}
+
+    def test_missing_file_raises_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import config.env as env_mod
+
+        monkeypatch.setattr(
+            env_mod, "_config_toml_path", lambda: tmp_path / "config.toml"
+        )
+        with pytest.raises(FileNotFoundError):
+            env_mod.load_modal_runtime_section()
+
+    def test_reads_section_when_present(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import config.env as env_mod
+
+        path = tmp_path / "config.toml"
+        path.write_text('[runtime.modal]\nproject = "probe"\ntrain_gpu = "L4"\n')
+        monkeypatch.setattr(env_mod, "_config_toml_path", lambda: path)
+        assert env_mod.load_modal_runtime_section(missing_ok=True) == {
+            "project": "probe",
+            "train_gpu": "L4",
+        }

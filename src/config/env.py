@@ -47,9 +47,12 @@ class Env:
     models: dict[str, Any] = field(default_factory=dict)
 
 
+def _config_toml_path() -> Path:
+    return get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
+
+
 def _load_toml() -> dict[str, Any]:
-    path = get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
-    with open(path, "rb") as f:
+    with open(_config_toml_path(), "rb") as f:
         return tomllib.load(f)
 
 
@@ -135,3 +138,24 @@ def modal_runtime_config(
             "train/eval. Add it to config.toml under [runtime.modal]."
         )
     return cfg
+
+
+def load_modal_runtime_section(*, missing_ok: bool = False) -> dict[str, Any]:
+    """Return the raw ``[runtime.modal]`` table from ``config.toml``.
+
+    ``missing_ok`` tolerates an absent ``config.toml``. The Modal image no
+    longer bakes ``config/``, so a container re-imports ``runtime.modal_runtime``
+    with no config file present and must fall back to ``ModalRuntimeConfig``
+    defaults; per-run config travels in the job payload instead. Only the
+    missing-file case is tolerated: TOML parse errors still propagate.
+    """
+    try:
+        env = load_env()
+    except FileNotFoundError:
+        if not missing_ok:
+            raise
+        return {}
+    raw = env.runtime.get("modal", {})
+    if not isinstance(raw, dict):
+        raise ValueError("[runtime.modal] must be a table in config.toml")
+    return raw

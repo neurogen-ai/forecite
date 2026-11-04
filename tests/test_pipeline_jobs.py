@@ -55,6 +55,11 @@ class TestTrainJob:
         assert job.run_id == "run-42"
         assert job.experiment_name == "graph_embed_class"
 
+    def test_config_override_defaults_none_and_carries_bytes(self) -> None:
+        assert _train_job().config_override is None
+        carried = replace(_train_job(), config_override=b"experiment_name = 'x'\n")
+        assert carried.config_override == b"experiment_name = 'x'\n"
+
 
 class TestEvalJob:
     def test_frozen(self) -> None:
@@ -68,6 +73,7 @@ class TestEvalJob:
         assert job.prefix == ""
         assert job.eval_run_id == ""
         assert job.clean_up is False
+        assert job.config_override is None
 
 
 class TestRunResult:

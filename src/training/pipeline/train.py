@@ -53,7 +53,7 @@ class TrainJob:
     gpu: bool = True
     progress: bool = True
     env: Env
-    config_override: bytes | None = None  # instance-config bytes; None = base config
+    config_override: bytes | None = None  # instance-config bytes; None = no override
     run_id: str = ""
 
 

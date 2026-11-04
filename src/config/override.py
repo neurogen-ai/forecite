@@ -22,19 +22,25 @@ from typing import Iterator
 
 
 def _exec_override_module(experiment: str, source: bytes) -> ModuleType:
-    """Exec ``source`` as the config module for ``experiment`` and validate
-    the module-level ``experiment_name`` contract."""
+    """Exec ``source`` as the config module for ``experiment``.
+
+    A declared module-level ``experiment_name`` must be a non-empty string,
+    but it is optional: the pin is keyed by the ``experiment`` argument and
+    the pipeline reads ``_TOP_DIRECTIONS``, not ``experiment_name``. Base
+    instance configs for experiments that declare no such name stay valid.
+    """
     module = ModuleType(f"config.experiment_configs.{experiment}")
     exec(  # noqa: S102 - the caller owns the source (temp config bytes)
         compile(source, f"<config_override:{experiment}>", "exec"),
         module.__dict__,
     )
-    name = getattr(module, "experiment_name", None)
-    if not isinstance(name, str) or not name:
-        raise ValueError(
-            f"Config override for {experiment!r} must declare a module-level"
-            " string 'experiment_name'"
-        )
+    if "experiment_name" in module.__dict__:
+        name = module.__dict__["experiment_name"]
+        if not isinstance(name, str) or not name:
+            raise ValueError(
+                f"Config override for {experiment!r} declares a non-string or"
+                " empty module-level 'experiment_name'"
+            )
     return module
 
 
@@ -43,8 +49,8 @@ def config_override(experiment: str, source: bytes) -> Iterator[None]:
     """Exec ``source`` as a module and pin it in ``sys.modules`` under
     ``config.experiment_configs.<experiment>`` for the block, so the
     experiment module's hardcoded config import resolves to it. Restore the
-    prior binding on exit. Raises ValueError when the temp config has no
-    module-level string ``experiment_name``."""
+    prior binding on exit. Raises ValueError when the temp config declares an
+    ``experiment_name`` that is not a non-empty string."""
     module = _exec_override_module(experiment, source)
     key = f"config.experiment_configs.{experiment}"
     prior = sys.modules.get(key)

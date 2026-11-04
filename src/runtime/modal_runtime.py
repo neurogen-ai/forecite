@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import modal
 
-from config.env import Env, load_env, modal_runtime_config
+from config.env import Env, load_modal_runtime_section, modal_runtime_config
 from config.loader import read_experiment_name
 from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from data.preprocess.model_ref import parse_model_ref
@@ -34,10 +34,19 @@ VOLUME_LABEL = "openalex-staged"
 EMBEDDERS_VOLUME_LABEL = "embedders"
 EMBEDDERS_MOUNT = "/embedders"
 
-# Load runtime config at module import time so Modal image/function decorators can
-# respond to config.toml. Local Python does not need to match the Modal image Python.
-_ENV = load_env()
-_MODAL_CONFIG = _ENV.runtime.get("modal", {})
+# Read [runtime.modal] at module import so the Modal image/function decorators
+# below can respond to config.toml. The image no longer bakes config/, so a
+# Modal container re-imports this module without a config file:
+# load_modal_runtime_section tolerates that and the decorator constants fall
+# back to ModalRuntimeConfig defaults. Per-run config travels in the job
+# payload (job.env), not in the image.
+_MODAL_CONFIG = load_modal_runtime_section(missing_ok=True)
+if not _MODAL_CONFIG:
+    logger.debug(
+        "No [runtime.modal] read (config/config.toml absent or section "
+        "missing); ModalRuntimeConfig defaults in use. Per-run config travels "
+        "in the job payload."
+    )
 _GPU_TYPE = _MODAL_CONFIG.get("gpu", "L4")
 _PYTHON_VERSION = _MODAL_CONFIG.get("python_version", "3.12")
 _EMBEDDER_BATCH_SIZE = int(_MODAL_CONFIG.get("embedder_batch_size", 64))
@@ -46,9 +55,9 @@ _EMBEDDER_BATCH_SIZE = int(_MODAL_CONFIG.get("embedder_batch_size", 64))
 #
 # ``checkpoint_volume`` falls back to a default rather than raising here:
 # Modal resolves this class by module reference, so the *container* re-imports
-# this module with whatever config.toml was baked into the image. A missing
-# key must not crash container import. Client-side dispatch still fails fast
-# via ``modal_runtime_config(require_checkpoint_volume=True)``.
+# this module with no config.toml present. A missing key must not crash
+# container import. Client-side dispatch still fails fast via
+# ``modal_runtime_config(require_checkpoint_volume=True)``.
 _CHECKPOINT_VOLUME_LABEL = _MODAL_CONFIG.get("checkpoint_volume", "cf-checkpoints")
 _TRAIN_GPU = _MODAL_CONFIG.get("train_gpu", "A10G")
 _TRAIN_TIMEOUT = int(_MODAL_CONFIG.get("timeout", 86400))
@@ -61,10 +70,17 @@ STAGED_VOLUME_LABEL = _MODAL_CONFIG.get("staged_volume", "openalex-staged")
 _SNAPSHOT_ENABLED = True
 
 # Training shares the preprocessing image: pyproject deps + flat src-layout.
-# config/ is baked in too, deviating from plan 2.0 §10.3, because this module
-# calls load_env() at import time (client-side for the decorators below, and
-# again inside the container when Modal re-imports it by module reference).
-# Jobs still carry their own Env; the baked config only feeds these constants.
+# The root config/ is not baked, and the gitignored per-experiment instance
+# configs under src/config/experiment_configs/ are excluded from the src layer
+# below. Modal's add_local_dir does not honor .gitignore (ignore defaults to
+# []), so the exclusion is explicit: without it, editing any instance config
+# would change the src layer hash and rebuild the image. Instance configs ride
+# the job payload instead, and __init__.py is kept so the
+# config.experiment_configs package still resolves. src/config/experiments/,
+# src/models/, and src/training/ stay baked: run_eval_pipeline AST-reads the
+# experiment modules in-container, and the rest is framework code. The client
+# still reads [runtime.modal] for the decorators below; the container import
+# falls back to ModalRuntimeConfig defaults.
 
 logger.debug(
     "Modal runtime config: gpu=%r python_version=%r embedder_batch_size=%r "
@@ -90,8 +106,15 @@ preprocess_image = (
     )
     .pip_install_from_pyproject("pyproject.toml")
     .add_local_file("pyproject.toml", "/root/pyproject.toml", copy=True)
-    .add_local_dir("src", remote_path="/root/src", copy=True)
-    .add_local_dir("config", remote_path="/root/config", copy=True)
+    .add_local_dir(
+        "src",
+        remote_path="/root/src",
+        copy=True,
+        ignore=[
+            "config/experiment_configs/*",
+            "!config/experiment_configs/__init__.py",
+        ],
+    )
     .env({"PYTHONPATH": "/root/src"})
 )
 
@@ -132,6 +155,12 @@ class ModalEmbeddingGPU:
     """
 
     model_name: str = modal.parameter(default="answerdotai/ModernBERT-base")
+    # modal 1.6.x reads class annotations with inspect.get_annotations(eval_str=False).
+    # Under ``from __future__ import annotations`` that returns the string "str",
+    # which fails modal.parameter()'s type validation at import. Re-resolve the
+    # type in the class body so the decorator below sees the real type. Safe on
+    # versions that already resolve annotations (it is a no-op there).
+    __annotations__["model_name"] = str
 
     @modal.enter()
     def setup(self) -> None:

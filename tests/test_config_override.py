@@ -146,16 +146,26 @@ def test_override_experiment_name_redirects_experiment_import() -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        b"",
         b"experiment_name = 5\n",
         b"experiment_name = None\n",
-        b"_THETA = 0.75\n",
     ],
 )
-def test_missing_or_non_string_experiment_name_raises(source: bytes) -> None:
+def test_non_string_experiment_name_raises(source: bytes) -> None:
     with pytest.raises(ValueError, match="'experiment_name'"):
         with config_override("__probe_invalid__", source):
             pass  # pragma: no cover - the manager raises before yielding
+
+
+def test_config_without_experiment_name_is_pinned() -> None:
+    """Base instance configs for non-retrieval experiments declare no
+    ``experiment_name``; the override must still pin their bytes, since the
+    pin is keyed by the experiment argument, not the declaration."""
+    key = "config.experiment_configs.__probe_no_name__"
+    source = b"_THETA = 0.75\n"
+    with config_override("__probe_no_name__", source):
+        pinned = sys.modules[key]
+        assert pinned._THETA == 0.75  # noqa: SLF001
+    assert key not in sys.modules
 
 
 class TestTrainPipelineArtifact:

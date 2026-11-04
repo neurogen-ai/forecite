@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from config.env import load_env
+from config.loader import read_experiment_config
 from utils import get_root_dir
 from utils.logging import setup_logger
 
@@ -156,6 +157,15 @@ def main(
 
     root_obj = ctx.find_root().obj
     experiment_name: str = root_obj["experiment_name"]
+
+    # The Modal image no longer bakes instance configs, so the trigger always
+    # carries them in the job payload: an explicit --config-file when given,
+    # otherwise the experiment's base config read from the checkout.
+    if config_override is None:
+        try:
+            config_override = read_experiment_config(experiment_name)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
 
     job = TrainJob(
         experiment_name=experiment_name,

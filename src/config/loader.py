@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 
 _EXPERIMENTS_DIR = Path(__file__).with_name("experiments")
+_EXPERIMENT_CONFIGS_DIR = Path(__file__).with_name("experiment_configs")
 _CONFIG_TOML = get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
 
 
@@ -50,6 +51,29 @@ def resolve_experiment_name(cli: str | None = None) -> str:
         "No experiment selected. Use --experiment/-e or set 'experiment' in "
         f"config/config.toml. Available: {available_experiments()}"
     )
+
+
+def experiment_config_path(name: str) -> Path:
+    """Return the instance config path for an experiment module stem."""
+    return _EXPERIMENT_CONFIGS_DIR / f"{name}.py"
+
+
+def read_experiment_config(name: str) -> bytes:
+    """Return the instance config bytes for an experiment module stem.
+
+    Every experiment module unconditionally imports
+    ``config.experiment_configs.<stem>``, so a missing file cannot build. The
+    trigger reads these bytes and ships them in the job payload, which keeps
+    the Modal image free of the gitignored instance configs.
+    """
+    path = experiment_config_path(name)
+    if not path.is_file():
+        raise ValueError(
+            f"No instance config for experiment {name!r} at {path}. "
+            "Every experiment imports config.experiment_configs.<stem>; "
+            "create the file next to the experiment module."
+        )
+    return path.read_bytes()
 
 
 def read_experiment_name(name: str) -> str:
