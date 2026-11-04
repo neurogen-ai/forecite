@@ -19,10 +19,10 @@ from typing import Literal, NamedTuple
 
 import torch
 import torch.nn as nn
-from data.datasets.types import EmbeddedSequenceBatch
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 from torch import Tensor
 
+from data.datasets.types import EmbeddedSequenceBatch
 from utils import component
 
 from .protocols import Model
@@ -176,7 +176,9 @@ class EmbeddedTransformerClass(
             device=device,
             dtype=dtype,
         )
-        self.head = nn.Linear(config.embed_dim, config.n_out, device=device, dtype=dtype)
+        self.head = nn.Linear(
+            config.embed_dim, config.n_out, device=device, dtype=dtype
+        )
 
     def forward(self, batch: EmbeddedSequenceBatch) -> Output:
         embeddings = batch.x
@@ -201,8 +203,6 @@ class EmbeddedTransformerClass(
         masked_scores = raw_scores.masked_fill(mask == 0, float("-inf"))
         scores = torch.nn.functional.softmax(masked_scores, dim=1)
 
-        # Logits only: sigmoid belongs to the loss/tracker, not the forward
-        # pass (sub-plan 1.4.3).
         logits = torch.sum(self.head(out) * scores, dim=1)
         return Output(logits=logits)
 
@@ -228,5 +228,7 @@ if __name__ == "__main__":
 
     x = torch.randn(2, 5, 32)
     mask = torch.ones(2, 5, dtype=torch.bool)
-    out = model(EmbeddedSequenceBatch(id=torch.zeros(2), x=x, y=torch.zeros(2, 1), mask=mask))
+    out = model(
+        EmbeddedSequenceBatch(id=torch.zeros(2), x=x, y=torch.zeros(2, 1), mask=mask)
+    )
     print(out.logits.shape)
