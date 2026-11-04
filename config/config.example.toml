@@ -22,6 +22,12 @@ gpu = "T4"
 python_version = "3.12"
 embedder_batch_size = 64
 
+# Staged data volume (read by preprocess/describe/engineer and mounted for
+# train/eval) and checkpoint volume. The staged volume is NOT auto-created:
+# create it once before dispatch with  modal volume create openalex-staged
+staged_volume = "openalex-staged"
+checkpoint_volume = "cf-checkpoints"
+
 # Modal secrets attached to the training container. Each name must already
 # exist in the Modal workspace (`modal secret create <name> KEY=VALUE ...`).
 # When a repo-root .env exists it is attached as well via Secret.from_dotenv,

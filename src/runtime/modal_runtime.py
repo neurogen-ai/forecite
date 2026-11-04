@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any
 import modal
 
 from config.credentials import dotenv_path
-from config.env import Env, load_modal_runtime_section, modal_runtime_config
+from config.env import (
+    Env,
+    ModalRuntimeConfig,
+    assert_staged_volume_matches_source,
+    load_modal_runtime_section,
+    modal_runtime_config,
+)
 from config.loader import read_experiment_name
 from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from data.preprocess.model_ref import parse_model_ref
@@ -29,9 +35,10 @@ if TYPE_CHECKING:
 logger = getLogger(__name__)
 _ = setup_logger(logger)
 
-# Volume labels mounted by the remote preprocess function and GPU embedder. These
-# are module constants because Modal function decorators are evaluated at import time.
-VOLUME_LABEL = "openalex-staged"
+# Volume labels are read from [runtime.modal] at import time because Modal
+# function/class decorators are evaluated then. The staged label has one
+# spelling, _STAGED_VOLUME_LABEL, shared by the data-stage functions and the
+# training class. The embedders volume is an infra cache with no config key.
 EMBEDDERS_VOLUME_LABEL = "embedders"
 EMBEDDERS_MOUNT = "/embedders"
 
@@ -62,7 +69,9 @@ _EMBEDDER_BATCH_SIZE = int(_MODAL_CONFIG.get("embedder_batch_size", 64))
 _CHECKPOINT_VOLUME_LABEL = _MODAL_CONFIG.get("checkpoint_volume", "cf-checkpoints")
 _TRAIN_GPU = _MODAL_CONFIG.get("train_gpu", "A10G")
 _TRAIN_TIMEOUT = int(_MODAL_CONFIG.get("timeout", 86400))
-STAGED_VOLUME_LABEL = _MODAL_CONFIG.get("staged_volume", "openalex-staged")
+_STAGED_VOLUME_LABEL = _MODAL_CONFIG.get(
+    "staged_volume", ModalRuntimeConfig().staged_volume
+)
 
 # GPU snapshotting gives fast cold starts for the training container, but
 # ``torch.compile`` cannot survive a snapshot restore, so the dispatcher
@@ -123,12 +132,16 @@ preprocess_image = (
 MODAL_APP_NAME = "text-forecast-data"
 
 app = modal.App(MODAL_APP_NAME)
-volume = modal.Volume.from_name(VOLUME_LABEL, create_if_missing=True)
+# The staged/data volume is not auto-created: a typo in the configured label
+# must fail loudly rather than spin up an empty volume that training then reads
+# zero rows from. Create it once with `modal volume create <label>`.
+staged_volume = modal.Volume.from_name(
+    _STAGED_VOLUME_LABEL, create_if_missing=False
+)
+# Cache and checkpoint volumes are created on demand: output/scratch stores,
+# not data sources.
 embedders_volume = modal.Volume.from_name(
     EMBEDDERS_VOLUME_LABEL, create_if_missing=True
-)
-train_staged_volume = modal.Volume.from_name(
-    STAGED_VOLUME_LABEL, create_if_missing=True
 )
 train_checkpoint_volume = modal.Volume.from_name(
     _CHECKPOINT_VOLUME_LABEL, create_if_missing=True
@@ -226,7 +239,7 @@ _train_cls_kwargs: dict[str, Any] = dict(
     gpu=_TRAIN_GPU,
     image=preprocess_image,
     volumes={
-        f"/modal/{STAGED_VOLUME_LABEL}": train_staged_volume,
+        f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume,
         f"/modal/{_CHECKPOINT_VOLUME_LABEL}": train_checkpoint_volume,
     },
     secrets=_SECRETS,
@@ -303,7 +316,7 @@ def _in_container_runtime() -> _InContainerRuntime:
 
 
 @app.function(
-    volumes={f"/modal/{VOLUME_LABEL}": volume},
+    volumes={f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume},
     image=preprocess_image,
     max_containers=1,
     timeout=3600,
@@ -332,7 +345,7 @@ def run_preprocess_remote(job: PreprocessJob) -> DataSource:
 
 
 @app.function(
-    volumes={f"/modal/{VOLUME_LABEL}": volume},
+    volumes={f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume},
     image=preprocess_image,
     max_containers=1,
     timeout=3600,
@@ -354,7 +367,7 @@ def run_describe_remote(job: DescribeJob) -> None:
 
 
 @app.function(
-    volumes={f"/modal/{VOLUME_LABEL}": volume},
+    volumes={f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume},
     image=preprocess_image,
     max_containers=1,
     timeout=3600,
@@ -382,12 +395,9 @@ class ModalRuntime:
         self._env = env
         self._project = project
 
-        configured_volume = env.source.get("modal", {}).get("volume")
-        if configured_volume != VOLUME_LABEL:
-            raise ValueError(
-                "Modal volume label in config/config.toml must match the "
-                f"module constant: {VOLUME_LABEL!r}. Got: {configured_volume!r}."
-            )
+        # [source.modal].volume decides what the data-stage jobs read and
+        # write; [runtime.modal].staged_volume decides what training mounts.
+        assert_staged_volume_matches_source(self._env)
 
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
         logger.debug("ModalRuntime.get_embedder: key=%r kwargs=%r", key, kwargs)

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from config.env import Env, Path, modal_runtime_config
+from config.env import (
+    Env,
+    Path,
+    assert_staged_volume_matches_source,
+    modal_runtime_config,
+)
 
 
 def _env(modal: dict) -> Env:
@@ -80,6 +85,42 @@ def test_secrets_reject_non_string_entries() -> None:
 def test_secrets_reject_non_list() -> None:
     with pytest.raises(ValueError, match="secrets"):
         modal_runtime_config(_env({"secrets": "mlflow-creds"}))
+
+
+def _staged_env(modal: dict, source_volume: str | None) -> Env:
+    source: dict = {"default": "modal"}
+    if source_volume is not None:
+        source["modal"] = {"volume": source_volume}
+    return Env(
+        tracking_uri="http://127.0.0.1:5000",
+        artifact_loc=Path("/tmp/artifacts"),
+        runtime={"default": "modal", "modal": modal},
+        source=source,
+    )
+
+
+class TestStagedVolumeConsistency:
+    """[source.modal].volume must equal [runtime.modal].staged_volume."""
+
+    def test_matching_volume_passes(self) -> None:
+        env = _staged_env({"staged_volume": "stage-a"}, "stage-a")
+        assert assert_staged_volume_matches_source(env) is None
+
+    def test_default_staged_volume_matches_default_source(self) -> None:
+        env = _staged_env({}, "openalex-staged")
+        assert assert_staged_volume_matches_source(env) is None
+
+    def test_mismatched_volume_raises_naming_both_keys(self) -> None:
+        env = _staged_env({"staged_volume": "stage-a"}, "stage-b")
+        with pytest.raises(
+            ValueError, match=r"\[runtime\.modal\]\.staged_volume"
+        ):
+            assert_staged_volume_matches_source(env)
+
+    def test_missing_source_volume_raises(self) -> None:
+        env = _staged_env({}, None)
+        with pytest.raises(ValueError, match="staged_volume"):
+            assert_staged_volume_matches_source(env)
 
 
 class TestLoadModalRuntimeSection:

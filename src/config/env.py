@@ -152,6 +152,24 @@ def modal_runtime_config(
     return cfg
 
 
+def assert_staged_volume_matches_source(env: Env) -> None:
+    """Fail fast when the Modal source volume and staged volume disagree.
+
+    ``[source.modal].volume`` decides which volume the data-stage jobs read
+    and write; ``[runtime.modal].staged_volume`` decides which one training
+    mounts. A mismatch silently points training at a different (likely empty)
+    volume, so reject it when the runtime is constructed. Pure: imports no
+    Modal SDK, so it is testable without the optional extra.
+    """
+    cfg = modal_runtime_config(env)
+    configured_volume = env.source.get("modal", {}).get("volume")
+    if configured_volume != cfg.staged_volume:
+        raise ValueError(
+            "[source.modal].volume must equal [runtime.modal].staged_volume "
+            f"({cfg.staged_volume!r}); got {configured_volume!r}."
+        )
+
+
 def load_modal_runtime_section(*, missing_ok: bool = False) -> dict[str, Any]:
     """Return the raw ``[runtime.modal]`` table from ``config.toml``.
 

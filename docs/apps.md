@@ -197,7 +197,9 @@ and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
 (empty means inherit `[env].tracking_uri`).
 `config.env.modal_runtime_config(env)` is the typed accessor; pass
 `require_checkpoint_volume=True` on train/eval dispatch paths so a missing
-`checkpoint_volume` fails fast with the key to set.
+`checkpoint_volume` fails fast with the key to set. The staged/data volume is
+not auto-created: create it once with `modal volume create <label>` before
+dispatch.
 
 Useful flags: `--parent-id` to nest MLflow runs, `--start-epoch` to override the
 resume epoch, `--progress/--no-progress` for the Rich bars, `--gpu/--no-gpu`,
