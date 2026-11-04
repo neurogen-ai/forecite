@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader
 from config.env import Env
 from config.experiment import Experiment
 from config.experiment_configs.embedded_transformer_class import (
+    _ACCUMULATION_STEPS,
     _BATCH_SIZE,
     _CHECKPOINT_INTERVAL,
     _EMBED_DIM,
@@ -160,7 +161,7 @@ def build(
             scheduler_spec=scheduler_spec,
             stream=stream_context,
             device=device,
-            accumulation_steps=1,
+            accumulation_steps=_ACCUMULATION_STEPS,
             examples_per_epoch=len(train_dataset),
             mat_mul_precision="high",
         )
