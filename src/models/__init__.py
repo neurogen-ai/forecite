@@ -2,6 +2,7 @@
 from .abstractor import Abstractor
 from .abstractorLM import AbstractorLM
 from .abstractorLM2 import AbstractorLM2
+from .diffusion_rhlm import DiffusionRHLM
 from .embedded_transformer_class import EmbeddedTransformerClass
 from .h_attn import H_ATTN
 from .h_attn_single import H_ATTN_SINGLE
@@ -20,6 +21,7 @@ __all__ = [
     "Abstractor",
     "AbstractorLM",
     "AbstractorLM2",
+    "DiffusionRHLM",
     "EmbeddedTransformerClass",
     "H_ATTN",
     "H_ATTN_SINGLE",

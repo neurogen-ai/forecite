@@ -143,7 +143,14 @@ def test_transformer_lm_generate_smoke() -> None:
     assert len(tokens) == 3 * 4
 
 
-MIGRATED = {"transformerClass.py", "transformerLM.py", "retrieval_forecast_c.py"}
+MIGRATED = {
+    "transformerClass.py",
+    "transformerLM.py",
+    "retrieval_forecast_c.py",
+    "diffusion_rhlm.py",
+    "diffusion_rhlm_shape.py",
+    "diffusion_rhlm_tokenizer.py",
+}
 NON_MODEL_MODULES = {"__init__.py", "protocols.py"}
 
 
