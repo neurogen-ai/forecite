@@ -79,9 +79,9 @@ def load_env(
     model registry consumed by the ``local:`` embedder scheme.
     """
     overrides = overrides or {}
-    # Local MLflow credentials ride the gitignored repo-root .env; the MLflow
-    # client reads MLFLOW_TRACKING_USERNAME/PASSWORD from the environment.
-    # Missing file is a no-op (containers use a Modal secret instead).
+    # Cloudflare Access service tokens and other MLflow env ride the gitignored
+    # repo-root .env; basic auth is scrubbed on load. Missing file is a no-op
+    # (containers use a Modal secret instead).
     load_dotenv_if_present()
     data = _load_toml()
     env_data = data.get("env", {})
