@@ -35,6 +35,11 @@ class MlflowCheckpointProcessor(CheckpointProcessor, ExperimentFileStore):
     _client: MlflowClient = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        # Eval calls experiment_file_exists() before the run-lifecycle auth
+        # gate, so configure the Cloudflare Access headers here too.
+        from runtime.mlflow_auth import configure_mlflow_auth
+
+        configure_mlflow_auth()
         mlflow.set_tracking_uri(self.tracking_uri)
         self._client = MlflowClient()
 

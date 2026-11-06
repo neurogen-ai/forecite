@@ -216,8 +216,8 @@ class ModalEmbeddingGPU:
 def _build_secrets(names: list[str]) -> list[modal.Secret]:
     """Secret handles attached to the training container.
 
-    ``[runtime.modal].secrets`` names deployed Modal secrets (MLflow basic-auth
-    credentials, artifact-store keys). When the repo-root ``.env`` exists its
+    ``[runtime.modal].secrets`` names deployed Modal secrets (Cloudflare Access
+    service token, artifact-store keys). When the repo-root ``.env`` exists its
     values are attached too via ``Secret.from_dotenv``, so a local setup needs
     no Modal secret. Values are never baked into the image.
     """

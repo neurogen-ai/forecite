@@ -1,11 +1,12 @@
 """Loud MLflow authentication failures.
 
-MLflow reads ``MLFLOW_TRACKING_USERNAME`` / ``MLFLOW_TRACKING_PASSWORD`` (or a
-token) from the process environment, so credentials are wired by setting those
-variables: the repo-root ``.env`` locally, a Modal secret in containers. What
-this module adds is the failure mode. A rejected or missing credential becomes
-an ``MlflowAuthError`` naming the host and the fix, instead of a raw 401 buried
-in a log line.
+Authentication is Cloudflare Access: ``runtime.mlflow_cf_access`` injects the
+service-token headers from ``CF_ACCESS_CLIENT_ID`` / ``CF_ACCESS_CLIENT_SECRET``
+(the repo-root ``.env`` locally, a Modal secret in containers), and MLflow
+basic auth is disabled (``config.credentials.disable_mlflow_basic_auth``). What
+this module adds is the failure mode. A rejected or missing service token
+becomes an ``MlflowAuthError`` naming the host and the fix, instead of a raw
+401 buried in a log line.
 
 No secret value is ever included in the message. ``mlflow`` is imported inside
 the functions so importing this module stays light.
@@ -16,7 +17,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
-from config.credentials import credential_summary
+from config.credentials import credential_summary, disable_mlflow_basic_auth
+from runtime.mlflow_cf_access import register_cf_access_provider
 
 _AUTH_ERROR_CODES = {
     "CUSTOMER_UNAUTHORIZED",
@@ -31,6 +33,17 @@ _AUTH_MESSAGE_MARKERS = (
     "customer_unauthorized",
     "authentication",
 )
+
+
+def configure_mlflow_auth() -> None:
+    """Apply the process-wide MLflow auth policy before the first request.
+
+    Idempotent. Disables MLflow basic auth (for now) and registers the
+    Cloudflare Access service-token header provider. Every path that talks to
+    the tracking server calls this before its first HTTP request.
+    """
+    disable_mlflow_basic_auth()
+    register_cf_access_provider()
 
 
 class MlflowAuthError(RuntimeError):
@@ -68,11 +81,12 @@ def raise_for_auth_failure(exc: BaseException, *, tracking_uri: str) -> None:
     if parsed.port:
         host = f"{host}:{parsed.port}"
     raise MlflowAuthError(
-        f"MLflow rejected the credentials for {host!r} "
-        f"(credentials present: {credential_summary()}). Set "
-        "MLFLOW_TRACKING_USERNAME and MLFLOW_TRACKING_PASSWORD in the "
-        "repo-root .env for local runs, and in the Modal secret attached to "
-        "the training container for remote runs. Server response: "
+        f"MLflow rejected the request for {host!r} "
+        f"(auth configured: {credential_summary()}). Cloudflare Access "
+        "service tokens are read from CF_ACCESS_CLIENT_ID and "
+        "CF_ACCESS_CLIENT_SECRET in the repo-root .env for local runs, and "
+        "from the Modal secret attached to the training container for remote "
+        "runs. MLflow basic auth is disabled. Server response: "
         f"{exc}"
     ) from exc
 
@@ -84,6 +98,7 @@ def check_tracking_access(tracking_uri: str, *, client: Any | None = None) -> No
     ``MlflowAuthError`` on a 401/403. Non-auth errors (connection refused,
     server 5xx) propagate unchanged.
     """
+    configure_mlflow_auth()
     import mlflow
     from mlflow.tracking import MlflowClient
 

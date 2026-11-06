@@ -29,8 +29,8 @@ def create_run(
     the pipeline to resume by ``run_id``.
     """
     mlflow.set_tracking_uri(env.tracking_uri)
-    # Loud early gate: a rejected/missing password raises MlflowAuthError here
-    # rather than surfacing later as an opaque 401 mid-pipeline.
+    # Loud early gate: a rejected/missing Cloudflare Access service token
+    # raises MlflowAuthError here rather than surfacing later as an opaque 401.
     check_tracking_access(env.tracking_uri)
     client = MlflowClient()
     experiment = client.get_experiment_by_name(experiment_name)
