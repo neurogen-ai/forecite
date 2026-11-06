@@ -239,6 +239,37 @@ can reach it by the service name `mlflow` on port 5000.
 
 ---
 
+## Step 8b — Protect the hostname with Cloudflare Access
+
+The tunnel gives you HTTPS, not authentication. Add a Cloudflare Access
+application so only your identity and a service token can reach MLflow. In
+Zero Trust → **Access → Applications**:
+
+1. **Add an application → Self-hosted.**
+2. Application domain: `mlflow.yourdomain.com`.
+3. Add two policies:
+   - An **Allow** policy for your own email (browser/UI access).
+   - A **Service Auth** policy for the service token you create next.
+4. Save.
+
+Then go to Zero Trust → **Access → Service Auth → Service Tokens** and create a
+token (e.g. `modal-mlflow`). Copy the **Client ID** and **Client Secret** — the
+secret is shown once. They become `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` in the client environment (Step 11).
+
+API requests must then send both headers:
+
+```
+CF-Access-Client-Id: <client-id>
+CF-Access-Client-Secret: <client-secret>
+```
+
+`runtime/mlflow_cf_access.py` attaches them to every MLflow tracking request.
+MLflow basic auth is disabled for now (`config/credentials.py`); Cloudflare
+Access is the gate.
+
+---
+
 ## Step 9 — Start the server
 
 On the VPS:
@@ -258,12 +289,17 @@ docker compose logs -f cloudflared
 Wait ~30 seconds, then test from your local machine:
 
 ```bash
-curl https://mlflow.yourdomain.com/api/2.0/mlflow/experiments/list
+curl https://mlflow.yourdomain.com/api/2.0/mlflow/experiments/list \
+  -H "CF-Access-Client-Id: <client-id>" \
+  -H "CF-Access-Client-Secret: <client-secret>"
 ```
 
-You should get a JSON response with an empty experiment list.
+You should get a JSON response with an empty experiment list. Without the two
+headers Cloudflare Access returns a login page or a 403 — that is the gate
+working.
 
-Open `https://mlflow.yourdomain.com` in a browser. You should see the MLflow UI.
+Open `https://mlflow.yourdomain.com` in a browser. Cloudflare prompts for the
+email you allowed in Step 8b, then you should see the MLflow UI.
 
 ---
 
@@ -291,15 +327,28 @@ create these secrets in Modal:
 ```bash
 modal secret create mlflow-creds \
   MLFLOW_TRACKING_URI=https://mlflow.yourdomain.com \
-  MLFLOW_TRACKING_USERNAME= \
-  MLFLOW_TRACKING_PASSWORD= \
+  CF_ACCESS_CLIENT_ID=<service-token-client-id> \
+  CF_ACCESS_CLIENT_SECRET=<service-token-client-secret> \
   AWS_ACCESS_KEY_ID=<r2-access-key-id> \
   AWS_SECRET_ACCESS_KEY=<r2-secret-access-key> \
   MLFLOW_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
 ```
 
-If you add basic auth to MLflow later, set `MLFLOW_TRACKING_USERNAME` and
-`MLFLOW_TRACKING_PASSWORD`.
+For local runs, put the same `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`
+in the gitignored repo-root `.env`; `config/credentials.py` loads it and
+`runtime/mlflow_cf_access.py` sends the headers.
+
+MLflow's own basic auth (`MLFLOW_TRACKING_USERNAME` / `MLFLOW_TRACKING_PASSWORD`)
+is disabled for now: `config.credentials.disable_mlflow_basic_auth()` scrubs
+those variables even if a stale secret still carries them, so Cloudflare Access
+is the only client-side gate. Re-enabling basic auth is a one-line change
+there.
+
+> **Server side:** the client no longer sends basic auth, so the MLflow server
+> must stop demanding it. If the VPS command still has `--app-name basic-auth`
+> (and a mounted `basic_auth.ini`), drop that flag and restart the container:
+> `docker compose up -d --force-recreate mlflow`. Cloudflare Access now runs the
+> gate in front of the server.
 
 Reference the secret in `config.toml` under `[runtime.modal]` when plan 2.1
 implements secrets management:
