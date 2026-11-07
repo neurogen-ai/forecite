@@ -13,8 +13,9 @@ import torch
 from torch import Tensor
 
 from data.datasets.types import TokenBatch
-from models import RetrievalForecastC, TransformerClass, TransformerLM
+from models import RetrievalForecastC, RHLMClass, TransformerClass, TransformerLM
 from models.retrieval_forecast_c import RetrievalModelConfigC
+from models.rhlm_class import RHLMClassConfig
 from models.transformerClass import ModelConfig
 from models.transformerLM import ModelConfig as LMModelConfig
 
@@ -101,6 +102,33 @@ def test_retrieval_forecast_c_conforms() -> None:
     check_logits(model, out, config.n_out)
 
 
+def test_rhlm_class_conforms() -> None:
+    """The RHLM classifier on the canonical batch contract: a synthetic
+    TokenBatch in, (B, n_out) logits out (no decoder, attention pool only)."""
+    config = RHLMClassConfig(
+        n_cycles=2,
+        n_heads=2,
+        block_widths=[2, 2],
+        layers=[["GRU", "T"], ["GRU", "T"]],
+        mamba_cfg={"d_model": 16, "d_state": 8, "d_conv": 2, "expand": 2},
+        n_out=1,
+        d_model=16,
+        d_hidden=32,
+        bias=True,
+        scale_max=1.0,
+        scale_init=0.0,
+        dropout=0.01,
+        max_len=T,
+        vocab_size=VOCAB,
+        pad_id=0,
+    )
+    model = RHLMClass(cfg=config, device=torch.device("cpu"), dtype=torch.float32)
+    model.eval()
+    with torch.no_grad():
+        out = model.forward(synthetic_token_batch())
+    check_logits(model, out, config.n_out)
+
+
 def test_transformer_lm_conforms() -> None:
     config = LMModelConfig(
         model_name="test-lm",
@@ -150,6 +178,7 @@ MIGRATED = {
     "diffusion_rhlm.py",
     "diffusion_rhlm_shape.py",
     "diffusion_rhlm_tokenizer.py",
+    "rhlm_class.py",
 }
 NON_MODEL_MODULES = {"__init__.py", "protocols.py"}
 
