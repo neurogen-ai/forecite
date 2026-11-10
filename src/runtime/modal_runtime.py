@@ -479,7 +479,11 @@ class ModalRuntime:
             run_id, _TRAIN_GPU,
         )
         with modal.enable_output():
-            call = ModalTrainingGPU().train.spawn(container_job)
+            # Look up the deployed class by name: a local handle created at
+            # import time is never hydrated (the app is not running in the CLI
+            # process), so .spawn() would raise before reaching Modal.
+            cls = modal.Cls.from_name(MODAL_APP_NAME, "ModalTrainingGPU")
+            call = cls().train.spawn(container_job)
         logger.info(
             "ModalRuntime.run_train: spawned run=%r function_call_id=%r",
             run_id, call.object_id,
@@ -524,7 +528,8 @@ class ModalRuntime:
             eval_run_id, _TRAIN_GPU,
         )
         with modal.enable_output():
-            call = ModalTrainingGPU().eval.spawn(container_job)
+            cls = modal.Cls.from_name(MODAL_APP_NAME, "ModalTrainingGPU")
+            call = cls().eval.spawn(container_job)
         logger.info(
             "ModalRuntime.run_eval: spawned eval_run=%r function_call_id=%r",
             eval_run_id, call.object_id,
