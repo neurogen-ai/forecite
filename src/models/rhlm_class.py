@@ -466,9 +466,7 @@ class AttentionPool(nn.Module):
         dtype: torch.dtype,
     ):
         super().__init__()
-        self.scorer = MultiHeadSelfAttn(
-            d_model, n_heads, 1, dropout, device, dtype
-        )
+        self.scorer = MultiHeadSelfAttn(d_model, n_heads, 1, dropout, device, dtype)
         self.head = nn.Linear(d_model, n_out, device=device, dtype=dtype)
 
     def forward(self, x: Tensor, mask: Tensor) -> Tensor:
@@ -667,9 +665,7 @@ class RHLMClass(nn.Module, Model[RHLMClassConfig, TokenBatch, Output]):
         is the final/most-refined state, matching ``output_hidden_states``.
         """
         cutoff = self.hidden_cutoff if hidden_cutoff is None else hidden_cutoff
-        want_hidden = (
-            self.cfg.output_hidden if output_hidden is None else output_hidden
-        )
+        want_hidden = self.cfg.output_hidden if output_hidden is None else output_hidden
         if not 1 <= cutoff <= self.cfg.n_cycles:
             raise ValueError(
                 f"hidden_cutoff must satisfy 1 <= cutoff <= {self.cfg.n_cycles}, "
@@ -687,9 +683,7 @@ class RHLMClass(nn.Module, Model[RHLMClassConfig, TokenBatch, Output]):
                     chunk = texts[start : start + batch_size]
                     input_ids, attention_mask = tok.tokenize(chunk)
                     ids = torch.tensor(input_ids, dtype=torch.long, device=device)
-                    mask = torch.tensor(
-                        attention_mask, dtype=torch.bool, device=device
-                    )
+                    mask = torch.tensor(attention_mask, dtype=torch.bool, device=device)
                     states = self._encode(self.embed(ids), mask)
                     ordered = list(reversed(states))  # least refined first
                     selected = ordered[-cutoff:]
@@ -729,11 +723,7 @@ class RHLMClass(nn.Module, Model[RHLMClassConfig, TokenBatch, Output]):
             n = t // width
             reduced = torch.any(reduced.view(b, n, width), dim=2)
             t = n
-        return (
-            reduced.unsqueeze(1)
-            .expand(b, n_states, t)
-            .reshape(b, n_states * t)
-        )
+        return reduced.unsqueeze(1).expand(b, n_states, t).reshape(b, n_states * t)
 
     def forward(self, batch: TokenBatch) -> Output:
         """Classify a padded token sequence into ``(B, n_out)`` logits.

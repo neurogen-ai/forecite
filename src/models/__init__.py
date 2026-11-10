@@ -14,6 +14,8 @@ from .retrieval_forecast import RetrievalForecast
 from .retrieval_forecast_b import RetrievalForecastB
 from .retrieval_forecast_f import RetrievalForecastF
 from .rhlm import RH_LM
+from .rhlm_2 import RH_LM_2
+from .rhlm_2_class import RHLMClass_2
 from .rhlm_class import RHLMClass
 from .transformerClass import TransformerClass
 from .transformerLM import TransformerLM
@@ -36,6 +38,8 @@ __all__ = [
     "TransformerClass",
     "TransformerLM",
     "RH_LM",
+    "RH_LM_2",
+    "RHLMClass_2",
     "RHLMClass",
 ]
 # <<< build_helper:auto
