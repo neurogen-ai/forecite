@@ -244,7 +244,7 @@ _train_cls_kwargs: dict[str, Any] = dict(
     },
     secrets=_SECRETS,
     timeout=_TRAIN_TIMEOUT,
-    scaledown_window=300,
+    scaledown_window=30,
 )
 if _SNAPSHOT_ENABLED:
     _train_cls_kwargs["enable_memory_snapshot"] = True
