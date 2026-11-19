@@ -73,12 +73,6 @@ _STAGED_VOLUME_LABEL = _MODAL_CONFIG.get(
     "staged_volume", ModalRuntimeConfig().staged_volume
 )
 
-# GPU snapshotting gives fast cold starts for the training container, but
-# ``torch.compile`` cannot survive a snapshot restore, so the dispatcher
-# clears ``compile_mode`` on the job whenever this is enabled (plan 2.0
-# §10.1 caveat).
-_SNAPSHOT_ENABLED = True
-
 # Training shares the preprocessing image: pyproject deps + flat src-layout.
 # The root config/ is not baked, and the gitignored per-experiment instance
 # configs under src/config/experiment_configs/ are excluded from the src layer
@@ -246,9 +240,6 @@ _train_cls_kwargs: dict[str, Any] = dict(
     timeout=_TRAIN_TIMEOUT,
     scaledown_window=30,
 )
-if _SNAPSHOT_ENABLED:
-    _train_cls_kwargs["enable_memory_snapshot"] = True
-    _train_cls_kwargs["experimental_options"] = {"enable_gpu_snapshot": True}
 
 
 @app.cls(**_train_cls_kwargs)
@@ -259,12 +250,11 @@ class ModalTrainingGPU:
     plan §11). The image and GPU come from config; the staged and checkpoint
     volumes are mounted exactly where ``container_env`` maps paths.
 
-    ``torch.compile`` is disabled by dropping ``compile_mode`` on the job at
-    dispatch time when snapshotting is enabled, because compilation breaks
-    snapshot restore. Experiment files never adapt to this (plan P1).
+    ``compile_mode`` from the job is forwarded unchanged to
+    ``run_train_pipeline``.
     """
 
-    @modal.enter(snap=True)
+    @modal.enter()
     def setup(self) -> None:
         logger.info(
             "ModalTrainingGPU.setup: container ready gpu=%r", _TRAIN_GPU
@@ -461,17 +451,11 @@ class ModalRuntime:
             parent_id=job.parent_id,
         )
 
-        dispatch_compile = "" if _SNAPSHOT_ENABLED else job.compile_mode
-        if _SNAPSHOT_ENABLED and job.compile_mode:
-            logger.warning(
-                "torch.compile cleared for Modal snapshot restore: "
-                "compile_mode=%r dropped", job.compile_mode
-            )
         container_job = replace(
             job,
             env=container_env(job.env, cfg, tracking_uri),
             run_id=run_id,
-            compile_mode=dispatch_compile,
+            compile_mode=job.compile_mode,
         )
 
         logger.info(
