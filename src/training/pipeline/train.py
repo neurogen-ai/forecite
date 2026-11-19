@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+from logging import getLogger
+
 import mlflow
 import torch
 from mlflow.tracking import MlflowClient
@@ -28,6 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from config.override import config_override
+
+logger = getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -281,6 +286,31 @@ def compose_train_params(
     return roots
 
 
+def _model_weight_checksum(model: torch.nn.Module) -> str:
+    """Deterministic fingerprint of the model's starting weights.
+
+    Cross-venue debugging helper: the same seed does not imply identical
+    parameters, because modules constructed with ``device=cuda`` draw from the
+    CUDA generator rather than the CPU one. Hashing the starting weights
+    separates an initialisation difference from training-loop/backend drift.
+    Parameters are cast to float32 so bf16/fp16 values hash exactly and
+    portably across venues.
+    """
+    digest = hashlib.sha256()
+    for name, tensor in sorted(model.state_dict().items()):
+        if not isinstance(tensor, torch.Tensor):
+            continue
+        digest.update(name.encode())
+        digest.update(
+            tensor.detach()
+            .to(device="cpu", dtype=torch.float32)
+            .contiguous()
+            .numpy()
+            .tobytes()
+        )
+    return digest.hexdigest()[:16]
+
+
 def run_train_pipeline(
     job: TrainJob,
     *,
@@ -359,6 +389,12 @@ def run_train_pipeline(
                 resolve_keys(
                     collect_scalars(*compose_train_params(exp, runtime))
                 )
+            )
+
+            start_checksum = _model_weight_checksum(exp.model)
+            mlflow.set_tag("model_init_checksum", start_checksum)
+            logger.info(
+                "run_train_pipeline: starting-weight checksum=%s", start_checksum
             )
 
             engine = Engine(

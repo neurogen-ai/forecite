@@ -57,6 +57,7 @@ class Engine[T_Batch: _HasBatchSize]:
         # config's ``_TOP_DIRECTIONS`` override merged over the default map.
         self._best: BestState = dict(initial_best) if initial_best else {}
         self._top_directions = top_directions
+        self._step0_logged = False
 
         if progress is not None:
             self._epoch_task = progress[0].add_task(
@@ -123,7 +124,15 @@ class Engine[T_Batch: _HasBatchSize]:
         )
 
         for batch in self.experiment.train_loader:
-            _ = strategy.training_step(batch)
+            loss = strategy.training_step(batch)
+            if not self._step0_logged:
+                # First optimizer-visible batch of this process; its loss is
+                # computed before this step's optimizer update (true step-0 on
+                # a fresh run). Logged to separate parameter-initialisation
+                # divergence from training-loop/backend drift across venues.
+                # Post-resume it is the first post-resume batch.
+                mlflow.set_tag("step0_train_loss", f"{loss:.10f}")
+                self._step0_logged = True
             self._advance(0, advance=self._batch_size(batch))
 
     def eval_epoch(
