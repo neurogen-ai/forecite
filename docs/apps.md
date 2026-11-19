@@ -184,9 +184,8 @@ returns immediately with the MLflow run id and the Modal FunctionCall id
 `modal.FunctionCall.from_id(<id>).get()` or open the run in the MLflow UI.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
 Modal-trained run resumes locally (and vice versa) with no extra steps.
-`torch.compile` is dropped when GPU snapshotting is enabled, since
-compilation breaks snapshot restore; this is a dispatch decision and
-experiment files are untouched.
+`compile_mode` is forwarded to the container unchanged; experiment files are
+untouched.
 
 ### Modal config
 
