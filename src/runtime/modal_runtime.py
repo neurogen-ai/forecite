@@ -210,9 +210,7 @@ app = modal.App(MODAL_APP_NAME)
 # The staged/data volume is not auto-created: a typo in the configured label
 # must fail loudly rather than spin up an empty volume that training then reads
 # zero rows from. Create it once with `modal volume create <label>`.
-staged_volume = modal.Volume.from_name(
-    _STAGED_VOLUME_LABEL, create_if_missing=False
-)
+staged_volume = modal.Volume.from_name(_STAGED_VOLUME_LABEL, create_if_missing=False)
 # Cache and checkpoint volumes are created on demand: output/scratch stores,
 # not data sources.
 embedders_volume = modal.Volume.from_name(
@@ -230,8 +228,8 @@ train_checkpoint_volume = modal.Volume.from_name(
     scaledown_window=300,
     image=preprocess_image,
     volumes={EMBEDDERS_MOUNT: embedders_volume},
-    #enable_memory_snapshot=True,
-    #experimental_options={"enable_gpu_snapshot": True},
+    # enable_memory_snapshot=True,
+    # experimental_options={"enable_gpu_snapshot": True},
 )
 @modal.concurrent(max_inputs=1)
 class ModalEmbeddingGPU:
@@ -557,7 +555,8 @@ class ModalRuntime:
             call = cls().train.spawn(container_job)
         logger.info(
             "ModalRuntime.run_train: spawned run=%r function_call_id=%r",
-            run_id, call.object_id,
+            run_id,
+            call.object_id,
         )
         return RunResult(
             run_id=run_id,
@@ -648,6 +647,7 @@ def _resolve_output_shape(model_name: str) -> tuple[int, ...]:
         "Add it to EMBEDDERS in src/data/preprocess/embed_registry.py."
     )
 
+
 def _build_modal_embedder(key: str, **kwargs: Any) -> TextEmbedder:
     from data.preprocess.embed_modal import ModalEmbedder
 
@@ -661,10 +661,7 @@ def _build_modal_embedder(key: str, **kwargs: Any) -> TextEmbedder:
     logger.debug("_build_modal_embedder: key=%r kwargs=%r", key, kwargs)
     model_name = kwargs.get("model_name") or _key_to_model_name(key)
     output_shape = _resolve_output_shape(model_name)
-    batch_size = int(
-        kwargs.get("batch_size")
-        or _EMBEDDER_BATCH_SIZE
-    )
+    batch_size = int(kwargs.get("batch_size") or _EMBEDDER_BATCH_SIZE)
     logger.debug(
         "_build_modal_embedder: model_name=%r output_shape=%r batch_size=%d",
         model_name,
