@@ -3,7 +3,7 @@ from typing import Any, NamedTuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from mamba_ssm import Mamba2
+# from mamba_ssm import Mamba2
 from pydantic import BaseModel, NonNegativeInt, PositiveFloat, PositiveInt
 from torch import Tensor
 from transformers.models.camembert.tokenization_camembert_fast import CamembertTokenizer
