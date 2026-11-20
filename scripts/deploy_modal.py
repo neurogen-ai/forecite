@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy the text-forecast Modal app and build its image.
+"""Deploy the forecite Modal app and build its image.
 
 Run from the repository root (the script also chdirs there for you):
 
@@ -41,7 +41,7 @@ def _prepare_import_path() -> Path:
     """
     root = _repo_root()
     if not (root / "pyproject.toml").is_file():
-        raise SystemExit(f"not a text-forecast checkout: {root}")
+        raise SystemExit(f"not a forecite checkout: {root}")
     os.chdir(root)
     src = str(root / "src")
     if not sys.path or sys.path[0] != src:
@@ -51,7 +51,7 @@ def _prepare_import_path() -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Deploy the text-forecast Modal app and build its image."
+        description="Deploy the forecite Modal app and build its image."
     )
     parser.add_argument(
         "--tag",

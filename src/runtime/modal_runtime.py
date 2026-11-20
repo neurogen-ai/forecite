@@ -94,7 +94,7 @@ _STAGED_VOLUME_LABEL = _MODAL_CONFIG.get(
 # and bakes it into the image environment. The container reads that spec back
 # and rebuilds handles with the same arity and order. Secret *values* never
 # enter the image; only names and a boolean.
-_SECRET_SPEC_ENV_VAR = "TEXT_FORECAST_MODAL_SECRET_SPEC"
+_SECRET_SPEC_ENV_VAR = "FORECITE_MODAL_SECRET_SPEC"
 
 
 def _secret_spec_from_config() -> list[dict[str, Any]]:

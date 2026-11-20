@@ -16,7 +16,7 @@ needs ``data/`` to exist; no skipif is required for missing staged data.
 
 Re-pinning (only after an owner-approved deliberate change): run
 
-    TEXT_FORECAST_FAMILY_PROBE_UPDATE=1 PYTHONPATH=src .venv/bin/python \
+    FORECITE_FAMILY_PROBE_UPDATE=1 PYTHONPATH=src .venv/bin/python \
         -m pytest -q tests/test_family_freeze_probe.py
 
 and commit the regenerated ``tests/family_probe_baseline.json`` in the
@@ -246,7 +246,7 @@ def _diff(live: Any, pinned: Any, path: str) -> list[str]:
 
 def _assert_graph_frozen(module_name: str, env: Env) -> None:
     live = _capture(module_name, env)
-    if os.environ.get("TEXT_FORECAST_FAMILY_PROBE_UPDATE"):
+    if os.environ.get("FORECITE_FAMILY_PROBE_UPDATE"):
         pinned = (
             json.loads(BASELINE_PATH.read_text())
             if BASELINE_PATH.exists()
