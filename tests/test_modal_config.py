@@ -22,7 +22,7 @@ def _env(modal: dict) -> Env:
 
 def test_defaults_when_section_missing() -> None:
     cfg = modal_runtime_config(_env_modal_absent())
-    assert cfg.project == "text-forecast"
+    assert cfg.project == "forecite"
     assert cfg.gpu == "L4"
     assert cfg.python_version == "3.12"
     assert cfg.train_gpu == "A10G"

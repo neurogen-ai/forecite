@@ -204,7 +204,7 @@ preprocess_image = (
 )
 
 # Shared by the preprocess, describe, and engineer remote functions.
-MODAL_APP_NAME = "text-forecast-data"
+MODAL_APP_NAME = "forecite-data"
 
 app = modal.App(MODAL_APP_NAME)
 # The staged/data volume is not auto-created: a typo in the configured label
