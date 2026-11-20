@@ -90,6 +90,4 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
-authors = [
-    { name = 'Felix Noble', email = 'felix.noble@live.co.uk' }
-]
+authors = [{ name = 'Felix Noble', email = 'felix.noble@live.co.uk' }]
