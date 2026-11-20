@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import replace
 from logging import getLogger
 from pathlib import Path
@@ -79,6 +81,79 @@ _STAGED_VOLUME_LABEL = _MODAL_CONFIG.get(
     "staged_volume", ModalRuntimeConfig().staged_volume
 )
 
+# The training container's ``secrets`` are Modal *dependencies*: at deploy Modal
+# records one object id per secret and the container re-imports this module to
+# rebuild the same handles before hydrating them. ``config.toml`` and the
+# repo-root ``.env`` are deliberately not baked into the image, so a container
+# re-import cannot re-derive the list and would build fewer dependencies than
+# the deployed function. Modal then aborts with "Function has N dependencies
+# but container got M object ids".
+#
+# To keep the two imports in lockstep, the client resolves a small JSON
+# description of the secrets (names and whether a ``.env`` secret is attached)
+# and bakes it into the image environment. The container reads that spec back
+# and rebuilds handles with the same arity and order. Secret *values* never
+# enter the image; only names and a boolean.
+_SECRET_SPEC_ENV_VAR = "TEXT_FORECAST_MODAL_SECRET_SPEC"
+
+
+def _secret_spec_from_config() -> list[dict[str, Any]]:
+    """Describe the training secrets from client-side config and ``.env``.
+
+    ``[runtime.modal].secrets`` becomes one ``{"kind": "name"}`` entry per
+    name, in order; a repo-root ``.env`` appends one ``{"kind": "dotenv"}``
+    entry. This is the only place the local files are consulted for the spec.
+    """
+    spec: list[dict[str, Any]] = []
+    raw = _MODAL_CONFIG.get("secrets", [])
+    if isinstance(raw, list):
+        for name in raw:
+            if isinstance(name, str):
+                spec.append({"kind": "name", "name": name})
+    if dotenv_path().is_file():
+        spec.append({"kind": "dotenv"})
+    return spec
+
+
+def _secret_spec_from_env() -> list[dict[str, Any]]:
+    """Read the secret spec baked into the image at build time.
+
+    Only the container takes this path (it has no ``config.toml``). A malformed
+    value is treated as empty rather than crashing container import.
+    """
+    raw = os.environ.get(_SECRET_SPEC_ENV_VAR)
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        logger.warning("Ignoring malformed %s", _SECRET_SPEC_ENV_VAR)
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [entry for entry in parsed if isinstance(entry, dict)]
+
+
+# Client (config present) derives the spec; container (no config) reads the
+# baked copy so both imports build the identical secret handles.
+_SECRET_SPEC: list[dict[str, Any]] = (
+    _secret_spec_from_config() if _MODAL_CONFIG else _secret_spec_from_env()
+)
+
+
+def _image_env() -> dict[str, str]:
+    """Environment baked into the shared preprocessing image.
+
+    ``PYTHONPATH`` makes the flat ``src`` layout importable. The secret spec is
+    the deterministic copy the container reads back to rebuild the training
+    container's secret handles; secret values never enter the image.
+    """
+    return {
+        "PYTHONPATH": "/root/src",
+        _SECRET_SPEC_ENV_VAR: json.dumps(_SECRET_SPEC),
+    }
+
+
 # Training shares the preprocessing image: pyproject deps + flat src-layout.
 # The root config/ is not baked, and the gitignored per-experiment instance
 # configs under src/config/experiment_configs/ are excluded from the src layer
@@ -125,7 +200,7 @@ preprocess_image = (
             "!config/experiment_configs/__init__.py",
         ],
     )
-    .env({"PYTHONPATH": "/root/src"})
+    .env(_image_env())
 )
 
 # Shared by the preprocess, describe, and engineer remote functions.
@@ -212,28 +287,34 @@ class ModalEmbeddingGPU:
         return result
 
 
-
-def _build_secrets(names: list[str]) -> list[modal.Secret]:
-    """Secret handles attached to the training container.
+def _build_secrets(spec: list[dict[str, Any]]) -> list[modal.Secret]:
+    """Rebuild the training-secret handles described by ``spec``.
 
     ``[runtime.modal].secrets`` names deployed Modal secrets (Cloudflare Access
     service token, artifact-store keys). When the repo-root ``.env`` exists its
     values are attached too via ``Secret.from_dotenv``, so a local setup needs
     no Modal secret. Values are never baked into the image.
+
+    The client resolves ``.env`` into a real secret at deploy time. The
+    container has no ``.env``, so it substitutes a dehydrated placeholder with
+    the same arity; Modal hydration replaces the placeholder's object id with
+    the deployed secret's, and the placeholder is never resolved.
     """
-    secrets = [modal.Secret.from_name(name) for name in names]
     env_path = dotenv_path()
-    if env_path.is_file():
-        secrets.append(modal.Secret.from_dotenv(env_path))
+    secrets: list[modal.Secret] = []
+    for entry in spec:
+        kind = entry.get("kind")
+        if kind == "name" and isinstance(entry.get("name"), str):
+            secrets.append(modal.Secret.from_name(entry["name"]))
+        elif kind == "dotenv":
+            if env_path.is_file():
+                secrets.append(modal.Secret.from_dotenv(env_path))
+            else:
+                secrets.append(modal.Secret.from_dict({}))
     return secrets
 
 
-_raw_secret_names = _MODAL_CONFIG.get("secrets", [])
-_SECRETS = _build_secrets(
-    [s for s in _raw_secret_names if isinstance(s, str)]
-    if isinstance(_raw_secret_names, list)
-    else []
-)
+_SECRETS = _build_secrets(_SECRET_SPEC)
 
 _train_cls_kwargs: dict[str, Any] = dict(
     gpu=_TRAIN_GPU,
