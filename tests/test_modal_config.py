@@ -24,6 +24,7 @@ def test_defaults_when_section_missing() -> None:
     cfg = modal_runtime_config(_env_modal_absent())
     assert cfg.project == "text-forecast"
     assert cfg.gpu == "L4"
+    assert cfg.python_version == "3.12"
     assert cfg.train_gpu == "A10G"
     assert cfg.checkpoint_volume is None
     assert cfg.timeout == 86400

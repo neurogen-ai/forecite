@@ -22,7 +22,13 @@ from data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from data.preprocess.model_ref import parse_model_ref
 from data.sources.base import DataSource
 from runtime.base import RunResult, Runtime, TextEmbedder
-from runtime.modal_env import container_env, remote_tracking_uri
+from runtime.modal_env import (
+    assert_no_paths,
+    container_env,
+    remote_tracking_uri,
+    restore_env,
+    wire_env,
+)
 from utils.logging import setup_logger
 
 if TYPE_CHECKING:
@@ -256,23 +262,21 @@ class ModalTrainingGPU:
 
     @modal.enter()
     def setup(self) -> None:
-        logger.info(
-            "ModalTrainingGPU.setup: container ready gpu=%r", _TRAIN_GPU
-        )
+        logger.info("ModalTrainingGPU.setup: container ready gpu=%r", _TRAIN_GPU)
 
     @modal.method()
     def train(self, job: TrainJob) -> RunResult:
         from training.pipeline.train import run_train_pipeline
 
         logger.info("ModalTrainingGPU.train: starting train job")
-        return run_train_pipeline(job)
+        return run_train_pipeline(replace(job, env=restore_env(job.env)))
 
     @modal.method()
     def eval(self, job: EvalJob) -> RunResult:
         from training.pipeline.eval import run_eval_pipeline
 
         logger.info("ModalTrainingGPU.eval: starting eval job")
-        return run_eval_pipeline(job)
+        return run_eval_pipeline(replace(job, env=restore_env(job.env)))
 
 
 class _InContainerRuntime:
@@ -453,14 +457,16 @@ class ModalRuntime:
 
         container_job = replace(
             job,
-            env=container_env(job.env, cfg, tracking_uri),
+            env=wire_env(container_env(job.env, cfg, tracking_uri)),
             run_id=run_id,
             compile_mode=job.compile_mode,
         )
+        assert_no_paths(container_job)
 
         logger.info(
             "ModalRuntime.run_train: spawning train run=%r on %r",
-            run_id, _TRAIN_GPU,
+            run_id,
+            _TRAIN_GPU,
         )
         with modal.enable_output():
             # Look up the deployed class by name: a local handle created at
@@ -503,20 +509,23 @@ class ModalRuntime:
 
         container_job = replace(
             job,
-            env=container_env(job.env, cfg, tracking_uri),
+            env=wire_env(container_env(job.env, cfg, tracking_uri)),
             eval_run_id=eval_run_id,
         )
+        assert_no_paths(container_job)
 
         logger.info(
             "ModalRuntime.run_eval: spawning eval run=%r on %r",
-            eval_run_id, _TRAIN_GPU,
+            eval_run_id,
+            _TRAIN_GPU,
         )
         with modal.enable_output():
             cls = modal.Cls.from_name(MODAL_APP_NAME, "ModalTrainingGPU")
             call = cls().eval.spawn(container_job)
         logger.info(
             "ModalRuntime.run_eval: spawned eval_run=%r function_call_id=%r",
-            eval_run_id, call.object_id,
+            eval_run_id,
+            call.object_id,
         )
         return RunResult(
             run_id=eval_run_id,

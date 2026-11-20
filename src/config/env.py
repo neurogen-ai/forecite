@@ -29,6 +29,9 @@ class ModalRuntimeConfig:
     gpu: str = "L4"
     train_gpu: str = "A10G"
     embedder_batch_size: int = 64
+    # The image Python is independent of the client interpreter. The train/eval
+    # payload is kept free of ``pathlib`` objects so a 3.13 client can dispatch
+    # to a 3.12 image (see ``runtime.modal_env.wire_env``).
     python_version: str = "3.12"
     raw_volume: str = "openalex-raw"
     staged_volume: str = "openalex-staged"

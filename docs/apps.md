@@ -200,6 +200,14 @@ and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
 not auto-created: create it once with `modal volume create <label>` before
 dispatch.
 
+`python_version` sets the image interpreter and may differ from the CLI's
+Python. Modal pickles the job payload, and `pathlib.Path` is version-specific
+(Python 3.13 pickles `pathlib._local.PosixPath`, which a 3.12 image cannot
+import), so the train/eval payload is kept free of `pathlib` objects:
+`runtime.modal_env.wire_env` stringifies `artifact_loc` on dispatch and
+`restore_env` rebuilds it in-container. `assert_no_paths` rejects any new
+`Path` field before spawn rather than failing inside the container.
+
 Useful flags: `--parent-id` to nest MLflow runs, `--start-epoch` to override the
 resume epoch, `--progress/--no-progress` for the Rich bars, `--gpu/--no-gpu`,
 `--runtime` to select the execution backend (overrides `[runtime].default`).
