@@ -174,7 +174,11 @@ def test_sample_renders_newlines_safely_and_nulls_readably(
         ("text,,title,", ["text", "title"]),
         (",", []),
         ("   ", []),
+        (["text"], ["text"]),
+        (["text,title", "score"], ["text", "title", "score"]),
+        ([" text ", "", "score,,title"], ["text", "score", "title"]),
+        ([], []),
     ],
 )
-def test_split_columns(raw: str, expected: list[str]) -> None:
+def test_split_columns(raw: str | list[str], expected: list[str]) -> None:
     assert split_columns(raw) == expected

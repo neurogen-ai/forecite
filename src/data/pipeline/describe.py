@@ -7,6 +7,7 @@ Modal container without the app knowing which.
 from __future__ import annotations
 
 import random
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from logging import getLogger
@@ -51,14 +52,18 @@ def _format_sample_value(
     )
 
 
-def split_columns(raw: str) -> list[str]:
-    """Split a comma-separated ``--column`` value into column names.
+def split_columns(raw: str | Iterable[str]) -> list[str]:
+    """Split ``--column`` input into column names.
 
-    Whitespace around each entry is trimmed and empty entries are dropped, so
-    ``"text, title ,,"`` becomes ``["text", "title"]``. An empty string
+    Accepts either a single comma-separated string or an iterable of them
+    (repeated flags). Each entry is comma-split, trimmed, and empties dropped,
+    so both ``"text,title"`` and ``["text", "title"]`` work. An empty value
     yields an empty list, which ``DescribeJob`` reads as "all columns".
     """
-    return [name for part in raw.split(",") if (name := part.strip())]
+    chunks = [raw] if isinstance(raw, str) else raw
+    return [
+        name for chunk in chunks for part in chunk.split(",") if (name := part.strip())
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)

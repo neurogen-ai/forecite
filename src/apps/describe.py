@@ -36,8 +36,11 @@ def main(
     time_col: str = typer.Option(
         "publication_date", "--time-col", "-tc", help="Date/Time col in dataset."
     ),
-    describe_cols: str = typer.Option(
-        "", "--column", "-c", help="Comma-separated columns to describe (default: all)"
+    describe_cols: list[str] = typer.Option(
+        [],
+        "--column",
+        "-c",
+        help="Columns to describe; comma-separated and/or repeated (default: all)",
     ),
     buckets: list[float] = typer.Option(
         [],
