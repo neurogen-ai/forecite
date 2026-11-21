@@ -82,6 +82,15 @@ optionally bucketed by value ranges (`--bucket`) and filtered by time window
 (`--start-time`/`--end-time` on `--time-col`) or a raw Polars expression
 (`--filter-expr`). Runs on any runtime.
 
+A random row sample is printed after the statistics (`--sample`/`-n`, default
+10; `0` disables it). Sampling uses `--column` when given and all columns
+otherwise. Each sampled row is a separate segment: a bright coloured
+separator and `Sample i/n` header, then the selected columns stacked
+vertically, each value on its own line with a dim `dtype=` descriptor (plus
+`charlength=` for string values) and a subtle dim separator between columns.
+Values print in full up to `--char-limit`/`-cl` characters (default 500,
+truncated with `…`); embedded newlines render as `↵` and nulls as `null`.
+
 ## engineer
 
 Feature engineering pass. Computes column lengths (`--calc-len`, written as
