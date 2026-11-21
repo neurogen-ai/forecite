@@ -66,8 +66,10 @@ forecite preprocess my-dataset --runtime modal \
 ```
 
 Also filters rows by date (`--start-date`/`--end-date`), field id, language,
-document type, and license (`--filt-license` on by default;
-`--replace-non-permissive-col` names columns to null instead of dropping).
+document type, and license. License filtering is off by default
+(`--filt-license` enables it, dropping non-permissive rows);
+`--replace-non-permissive-col` names columns to null on non-permissive rows
+and reads `is_license_safe` when provided.
 Output is partitioned via
 `--partitions`/`-p` or `--rows-per-part`/`-rp` with zstd compression
 (`--compression-level`). Supports `--runtime modal` for GPU embedding;

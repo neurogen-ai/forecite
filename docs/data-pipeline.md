@@ -44,14 +44,16 @@ and tests).
 `run_preprocess_pipeline` scans all parquet files under the origin source,
 applies global filters up front:
 
-- license filter (`is_license_safe`, on by default)
+- license filter (`is_license_safe`, off by default; `--filt-license` enables
+  it and then reads the column)
 - publication date window (`start_date` inclusive, `end_date` exclusive)
 - field id, language, and document type whitelists
 
 It then assigns rows to partitions (`--partitions` or `--rows-per-part`;
 defaults to one partition per input file) and processes each partition in
-sequence, applying license scrubbing first (columns in
-`replace_non_permissive_cols` are nulled where `is_license_safe` is false),
+sequence, applying license scrubbing first (when
+`replace_non_permissive_cols` is non-empty, those columns are nulled where
+`is_license_safe` is false — this reads the column even with the filter off),
 then each pipeline step in order via its registered handler (`HANDLERS` in
 `pipeline.py`), sinking to `part_<i>.parquet` with zstd compression. Step
 handlers:
