@@ -179,6 +179,11 @@ def main(
         "--replace-non-permissive-col",
         help="Replace non-permissively licensed col with None",
     ),
+    assign_id: bool = typer.Option(
+        False,
+        "--assign-id",
+        help="Assign an id column from the row number (default: off)",
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -306,6 +311,7 @@ def main(
         types=types,
         filt_license=filt_license,
         replace_non_permissive_cols=replace_non_permissive_cols,
+        assign_id=assign_id,
         dry_run=dry_run,
         max_threads=max_threads,
         runtime_name=runtime_name,

@@ -68,6 +68,7 @@ class PreprocessJob:
     types: list[str] = field(default_factory=list)
     filt_license: bool = False
     replace_non_permissive_cols: list[str] = field(default_factory=list)
+    assign_id: bool = False
     dry_run: bool = False
     max_threads: int = 8
     runtime_name: str = "local"
@@ -230,8 +231,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         n_partitions = len(files)
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
 
+    # ``id`` is the row number over the filtered stream; aliasing ``idx``
+    # overwrites an ``id`` the source already carried.
+    id_exprs = [pl.col("idx").alias("id")] if job.assign_id else []
     lf_whole = lf_whole.with_row_index("idx").with_columns(
-        (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part")
+        (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part"),
+        *id_exprs,
     )
 
     progress_bar = Progress(
