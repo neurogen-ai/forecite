@@ -36,8 +36,8 @@ def main(
     time_col: str = typer.Option(
         "publication_date", "--time-col", "-tc", help="Date/Time col in dataset."
     ),
-    describe_cols: list[str] = typer.Option(
-        [], "--column", "-c", help="Columns to describe"
+    describe_cols: str = typer.Option(
+        "", "--column", "-c", help="Comma-separated columns to describe (default: all)"
     ),
     buckets: list[float] = typer.Option(
         [],
@@ -76,7 +76,7 @@ def main(
         None, "--artifact-loc", help="Override artifact storage location"
     ),
 ) -> None:
-    from data.pipeline.describe import DescribeJob
+    from data.pipeline.describe import DescribeJob, split_columns
     from runtime.factory import build_runtime
 
     env = load_env(
@@ -116,7 +116,7 @@ def main(
         start_time=start_time,
         end_time=end_time,
         time_col=time_col,
-        describe_cols=list(describe_cols),
+        describe_cols=split_columns(describe_cols),
         buckets=list(buckets),
         filter_expr=filter_expr if filter_expr else None,
         sample=sample,

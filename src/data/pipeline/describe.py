@@ -51,6 +51,16 @@ def _format_sample_value(
     )
 
 
+def split_columns(raw: str) -> list[str]:
+    """Split a comma-separated ``--column`` value into column names.
+
+    Whitespace around each entry is trimmed and empty entries are dropped, so
+    ``"text, title ,,"`` becomes ``["text", "title"]``. An empty string
+    yields an empty list, which ``DescribeJob`` reads as "all columns".
+    """
+    return [name for part in raw.split(",") if (name := part.strip())]
+
+
 @dataclass(frozen=True, kw_only=True)
 class DescribeJob:
     """Fully serialisable description of a describe job.
