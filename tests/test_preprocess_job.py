@@ -7,6 +7,7 @@ Primary coverage is the pickle round-trip: Modal dispatches jobs via
 
 from __future__ import annotations
 
+import logging
 import pickle
 from datetime import datetime, timedelta
 from typing import Any
@@ -243,6 +244,33 @@ def test_assign_id_overrides_existing_id_column(tmp_path) -> None:
     assert df["text"].to_list() == ["keep one", "keep two"]
 
 
+def test_assign_id_warns_when_overwriting_source_id(tmp_path, caplog) -> None:
+    """Replacing a source ``id`` is called out; a source without one is not."""
+    origin, destination = _id_source(tmp_path, ["W1", "W2"], "overwrite_warn")
+    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+        run_preprocess_pipeline(
+            PreprocessJob(
+                origin=origin, destination=destination, steps=(), assign_id=True
+            ),
+            _StubRuntime(),  # type: ignore[arg-type]
+        )
+    assert "already carries an 'id' column" in caplog.text
+
+    caplog.clear()
+    plain_origin, plain_destination = _id_source(tmp_path, None, "plain_warn")
+    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+        run_preprocess_pipeline(
+            PreprocessJob(
+                origin=plain_origin,
+                destination=plain_destination,
+                steps=(),
+                assign_id=True,
+            ),
+            _StubRuntime(),  # type: ignore[arg-type]
+        )
+    assert "already carries an 'id' column" not in caplog.text
+
+
 def test_default_adds_no_id_column(tmp_path) -> None:
     """A default run leaves a source without ``id`` without one."""
     origin, destination = _id_source(tmp_path, None, "off_plain")
@@ -284,8 +312,7 @@ def test_assign_id_offsets_by_finished_rows(tmp_path) -> None:
     written = _read_output(run_preprocess_pipeline(job, _StubRuntime()))  # type: ignore[arg-type]
     assert written["id"].to_list() == [0, 1, 2]
 
-    # Ids the destination does not already hold, so the anti-join keeps both
-    # rows and the offset is what places them.
+    # A second source batch feeding the same destination.
     second = _numbered_source(tmp_path, "src_b", [10, 11])
     run_preprocess_pipeline(
         PreprocessJob(
@@ -299,6 +326,40 @@ def test_assign_id_offsets_by_finished_rows(tmp_path) -> None:
     assert sorted(combined["id"].to_list()) == [0, 1, 2, 3, 4]
     assert combined["id"].n_unique() == combined.height
     assert combined["id"].dtype == pl.UInt32
+
+
+def test_assign_id_resume_appends_string_ids_without_join(tmp_path, caplog) -> None:
+    """A destination holding rows is appended to instead of joined against, so
+    string source ``id`` values no longer raise the schema mismatch the
+    anti-join produced."""
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    first = _numbered_source(tmp_path, "src_a", ["W1", "W2"])
+    written = _read_output(
+        run_preprocess_pipeline(
+            PreprocessJob(
+                origin=first, destination=destination, steps=(), assign_id=True
+            ),
+            _StubRuntime(),  # type: ignore[arg-type]
+        )
+    )
+    assert written["id"].dtype == pl.UInt32
+
+    second = _numbered_source(tmp_path, "src_b", ["W3"])
+    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+        caplog.clear()
+        run_preprocess_pipeline(
+            PreprocessJob(
+                origin=second, destination=destination, steps=(), assign_id=True
+            ),
+            _StubRuntime(),  # type: ignore[arg-type]
+        )
+
+    combined = _read_output(destination)
+    assert combined.height == written.height + 1
+    assert combined["id"].to_list() == [0, 1, 2]
+    assert combined["id"].n_unique() == combined.height
+    assert combined["id"].dtype == pl.UInt32
+    assert "skipping de-duplication" in caplog.text
 
 
 def test_assign_id_off_leaves_finished_rows_untouched(tmp_path) -> None:
