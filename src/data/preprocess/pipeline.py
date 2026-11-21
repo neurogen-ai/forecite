@@ -185,8 +185,18 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
                 files_finished, extra_columns="ignore"
         )
         n_finished: int = _measure_lf(lf_finished, True)
-        logger.info(f'Skipping {n_finished:,} finished rows')
-        lf_whole = lf_whole.join(lf_finished, on='id', how='anti')
+        if job.assign_id:
+            # The destination ids are assigned row numbers, so they do not
+            # identify the source rows they came from and cannot key a join.
+            logger.warning(
+                f"assign_id=True: skipping de-duplication against "
+                f"{n_finished:,} finished rows; assigned ids continue from "
+                f"{int(n_finished):,} and re-applying a source dataset already "
+                f"in this destination will duplicate those rows"
+            )
+        else:
+            logger.info(f'Skipping {n_finished:,} finished rows')
+            lf_whole = lf_whole.join(lf_finished, on='id', how='anti')
     else:
         n_finished = 0
 
@@ -236,7 +246,15 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     # dataset; aliasing ``idx`` overwrites an ``id`` the source carried.
     # ``n_finished`` is a float from ``_measure_lf``, so cast it back to keep
     # the id column an unsigned integer like ``with_row_index``.
-    id_exprs = [(pl.col("idx") + int(n_finished)).alias("id")] if job.assign_id else []
+    id_exprs: list[pl.Expr] = []
+    if job.assign_id:
+        if "id" in lf_whole.collect_schema().names():
+            logger.warning(
+                "assign_id=True: the source already carries an 'id' column, "
+                "which is overwritten with the assigned row numbers and the "
+                "original values are dropped from the output"
+            )
+        id_exprs = [(pl.col("idx") + int(n_finished)).alias("id")]
     lf_whole = lf_whole.with_row_index("idx").with_columns(
         (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part"),
         *id_exprs,
