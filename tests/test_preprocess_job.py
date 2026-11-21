@@ -190,6 +190,78 @@ def test_filt_license_defaults_off(sources) -> None:
     assert job.filt_license is False
 
 
+# ---------------------------------------------------------------------------
+# Row-number id column (`assign_id`)
+# ---------------------------------------------------------------------------
+
+
+def _id_source(
+    tmp_path, ids: list[str] | None, tag: str
+) -> tuple[LocalDataSource, LocalDataSource]:
+    """Two-row source parquet, carrying an ``id`` column only when given."""
+    src_dir = tmp_path / f"src_{tag}"
+    dst_dir = tmp_path / f"dst_{tag}"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    cols: dict[str, Any] = {"text": ["keep one", "keep two"]}
+    if ids is not None:
+        cols["id"] = ids
+    pl.DataFrame(cols).write_parquet(src_dir / "part_0.parquet")
+    return (
+        LocalDataSource(base_dir=tmp_path, name=f"src_{tag}"),
+        LocalDataSource(base_dir=tmp_path, name=f"dst_{tag}"),
+    )
+
+
+def test_assign_id_defaults_off(sources) -> None:
+    origin, destination = sources
+    job = PreprocessJob(origin=origin, destination=destination, steps=())
+    assert job.assign_id is False
+
+
+def test_assign_id_adds_row_number_without_source_id(sources) -> None:
+    """Opting in gives a source without ``id`` one holding the row number."""
+    origin, destination = sources
+    job = PreprocessJob(
+        origin=origin, destination=destination, steps=(), assign_id=True
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert df["id"].to_list() == list(range(df.height))
+
+
+def test_assign_id_overrides_existing_id_column(tmp_path) -> None:
+    """An existing ``id`` is overwritten in place, never duplicated."""
+    origin, destination = _id_source(tmp_path, ["a", "b"], "override")
+    job = PreprocessJob(
+        origin=origin, destination=destination, steps=(), assign_id=True
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert list(df.columns).count("id") == 1
+    assert df["id"].to_list() == [0, 1]
+    assert df["text"].to_list() == ["keep one", "keep two"]
+
+
+def test_default_adds_no_id_column(tmp_path) -> None:
+    """A default run leaves a source without ``id`` without one."""
+    origin, destination = _id_source(tmp_path, None, "off_plain")
+    job = PreprocessJob(origin=origin, destination=destination, steps=())
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert "id" not in df.columns
+
+
+def test_default_passes_through_source_id(tmp_path) -> None:
+    """A default run leaves a source ``id`` untouched."""
+    origin, destination = _id_source(tmp_path, ["a", "b"], "off_keep")
+    job = PreprocessJob(origin=origin, destination=destination, steps=())
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert list(df.columns).count("id") == 1
+    assert df["id"].to_list() == ["a", "b"]
+
+
 def test_default_run_ignores_missing_license_column(tmp_path) -> None:
     """With license filtering off, no ``is_license_safe`` column is needed."""
     src_dir = tmp_path / "src"

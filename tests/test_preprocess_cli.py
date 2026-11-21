@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import polars as pl
 import typer
@@ -78,6 +79,38 @@ def test_cli_dry_run_clean_dropna(tmp_path) -> None:
     # dry-run prints the collected frame
     assert "shape:" in result.output
     assert "hello world" in result.output
+
+
+def test_cli_assign_id_off_by_default(tmp_path) -> None:
+    """``--assign-id`` is off by default; the flag opts in."""
+    origin, base_dir = _make_fixture(tmp_path)
+
+    def run(name: str, extra: list[str]) -> pl.DataFrame:
+        result = runner.invoke(
+            app,
+            [
+                "preprocess",
+                origin,
+                "--name",
+                name,
+                "--op",
+                "clean:text",
+                "--source-base-dir",
+                base_dir,
+                *extra,
+            ],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+        files = sorted((Path(base_dir) / name).glob("*.parquet"))
+        assert files, f"no parquet output for {name}"
+        return pl.read_parquet(files)
+
+    without_id = run("without_id", [])
+    assert "id" not in without_id.columns
+
+    with_id = run("with_id", ["--assign-id"])
+    assert with_id["id"].to_list() == list(range(with_id.height))
 
 
 def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path) -> None:
