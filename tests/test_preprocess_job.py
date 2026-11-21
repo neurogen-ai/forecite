@@ -262,6 +262,67 @@ def test_default_passes_through_source_id(tmp_path) -> None:
     assert df["id"].to_list() == ["a", "b"]
 
 
+def _numbered_source(tmp_path, name: str, ids: list[Any]) -> LocalDataSource:
+    """Source dataset whose parquet already carries ``id`` values."""
+    src_dir = tmp_path / name
+    src_dir.mkdir()
+    pl.DataFrame({"id": ids, "text": [f"row {i}" for i in ids]}).write_parquet(
+        src_dir / "part_0.parquet"
+    )
+    return LocalDataSource(base_dir=tmp_path, name=name)
+
+
+def test_assign_id_offsets_by_finished_rows(tmp_path) -> None:
+    """A later run continues the destination's numbering rather than
+    restarting at 0, so one destination holds unique ids no matter how many
+    source datasets feed it."""
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    first = _numbered_source(tmp_path, "src_a", [0, 1, 2])
+    job = PreprocessJob(
+        origin=first, destination=destination, steps=(), assign_id=True
+    )
+    written = _read_output(run_preprocess_pipeline(job, _StubRuntime()))  # type: ignore[arg-type]
+    assert written["id"].to_list() == [0, 1, 2]
+
+    # Ids the destination does not already hold, so the anti-join keeps both
+    # rows and the offset is what places them.
+    second = _numbered_source(tmp_path, "src_b", [10, 11])
+    run_preprocess_pipeline(
+        PreprocessJob(
+            origin=second, destination=destination, steps=(), assign_id=True
+        ),
+        _StubRuntime(),  # type: ignore[arg-type]
+    )
+
+    combined = _read_output(destination)
+    assert combined.height == 5
+    assert sorted(combined["id"].to_list()) == [0, 1, 2, 3, 4]
+    assert combined["id"].n_unique() == combined.height
+    assert combined["id"].dtype == pl.UInt32
+
+
+def test_assign_id_off_leaves_finished_rows_untouched(tmp_path) -> None:
+    """With numbering off, a later run into the same destination adds no
+    row-number id and passes the source ``id`` through instead."""
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    first = _numbered_source(tmp_path, "src_a", ["a", "b"])
+    run_preprocess_pipeline(
+        PreprocessJob(origin=first, destination=destination, steps=()),
+        _StubRuntime(),  # type: ignore[arg-type]
+    )
+
+    second = _numbered_source(tmp_path, "src_b", ["c", "d"])
+    run_preprocess_pipeline(
+        PreprocessJob(origin=second, destination=destination, steps=()),
+        _StubRuntime(),  # type: ignore[arg-type]
+    )
+
+    combined = _read_output(destination)
+    assert combined.height == 4
+    assert sorted(combined["id"].to_list()) == ["a", "b", "c", "d"]
+    assert combined["id"].dtype == pl.String
+
+
 def test_default_run_ignores_missing_license_column(tmp_path) -> None:
     """With license filtering off, no ``is_license_safe`` column is needed."""
     src_dir = tmp_path / "src"
