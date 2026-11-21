@@ -66,7 +66,7 @@ class PreprocessJob:
     field_id: list[int] = field(default_factory=list)
     languages: list[str] = field(default_factory=list)
     types: list[str] = field(default_factory=list)
-    filt_license: bool = True
+    filt_license: bool = False
     replace_non_permissive_cols: list[str] = field(default_factory=list)
     dry_run: bool = False
     max_threads: int = 8

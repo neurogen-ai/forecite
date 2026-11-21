@@ -171,8 +171,8 @@ def main(
         help="Types of document (eg. article, book chapter) to include",
     ),
     filt_license: bool = typer.Option(
-        True,
-        help="Remove non-permissive licenses",
+        False,
+        help="Remove non-permissive licenses (default: off)",
     ),
     replace_non_permissive_cols: list[str] = typer.Option(
         [],
