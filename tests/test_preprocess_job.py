@@ -356,7 +356,8 @@ def test_assign_id_resume_appends_string_ids_without_join(tmp_path, caplog) -> N
 
     combined = _read_output(destination)
     assert combined.height == written.height + 1
-    assert combined["id"].to_list() == [0, 1, 2]
+    # Files are uuid-named, so read order is arbitrary; ids are what matter.
+    assert sorted(combined["id"].to_list()) == [0, 1, 2]
     assert combined["id"].n_unique() == combined.height
     assert combined["id"].dtype == pl.UInt32
     assert "skipping de-duplication" in caplog.text
