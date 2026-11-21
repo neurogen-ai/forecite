@@ -231,9 +231,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         n_partitions = len(files)
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
 
-    # ``id`` is the row number over the filtered stream; aliasing ``idx``
-    # overwrites an ``id`` the source already carried.
-    id_exprs = [pl.col("idx").alias("id")] if job.assign_id else []
+    # ``id`` is the row number over the filtered stream, offset by the rows the
+    # destination already holds so every run continues one id space for that
+    # dataset; aliasing ``idx`` overwrites an ``id`` the source carried.
+    # ``n_finished`` is a float from ``_measure_lf``, so cast it back to keep
+    # the id column an unsigned integer like ``with_row_index``.
+    id_exprs = [(pl.col("idx") + int(n_finished)).alias("id")] if job.assign_id else []
     lf_whole = lf_whole.with_row_index("idx").with_columns(
         (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part"),
         *id_exprs,
