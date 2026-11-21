@@ -8,7 +8,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from data.pipeline.describe import DescribeJob, run_describe_pipeline
+from data.pipeline.describe import DescribeJob, run_describe_pipeline, split_columns
 
 
 class _LocalSource:
@@ -162,3 +162,19 @@ def test_sample_renders_newlines_safely_and_nulls_readably(
     messages = _messages(caplog)
     assert "line1↵line2" in messages
     assert "null" in messages
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", []),
+        ("text", ["text"]),
+        ("text,title,score", ["text", "title", "score"]),
+        (" text , title , score ", ["text", "title", "score"]),
+        ("text,,title,", ["text", "title"]),
+        (",", []),
+        ("   ", []),
+    ],
+)
+def test_split_columns(raw: str, expected: list[str]) -> None:
+    assert split_columns(raw) == expected
