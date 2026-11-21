@@ -50,6 +50,15 @@ def main(
         "--filter-expr",
         help="Raw Polars expression string applied to the dataset",
     ),
+    sample: int = typer.Option(
+        10, "--sample", "-n", help="Number of random rows to print"
+    ),
+    char_limit: int = typer.Option(
+        500,
+        "--char-limit",
+        "-cl",
+        help="Max characters printed per value before truncation",
+    ),
     runtime_name: str | None = typer.Option(
         None,
         "--runtime",
@@ -110,5 +119,7 @@ def main(
         describe_cols=list(describe_cols),
         buckets=list(buckets),
         filter_expr=filter_expr if filter_expr else None,
+        sample=sample,
+        char_limit=char_limit,
     )
     runtime.run_describe(job)

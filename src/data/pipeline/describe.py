@@ -6,11 +6,13 @@ Modal container without the app knowing which.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from datetime import datetime
 from logging import getLogger
 
 import polars as pl
+from rich.markup import escape
 
 from data.sources.base import DataSource
 from utils.logging import setup_logger
@@ -18,6 +20,35 @@ from utils.logging import setup_logger
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
+
+_ROW_SEPARATOR = "[bold bright_blue]" + "═" * 30 + "[/bold bright_blue]"
+_COL_SEPARATOR = "[dim]" + "─" * 30 + "[/dim]"
+
+
+def _format_sample_value(
+    col: str, value: object, dtype: pl.DataType, char_limit: int
+) -> str:
+    """Render one sampled cell as a single-line rich-markup log message."""
+    if value is None:
+        text = "null"
+        charlength: int | None = None
+    else:
+        text = str(value)
+        charlength = len(value) if dtype == pl.String else None
+
+    # Keep embedded newlines from breaking the row/column separators.
+    display = text.replace("\n", "↵").replace("\r", "")
+    if char_limit > 0 and len(display) > char_limit:
+        display = display[:char_limit] + "…"
+
+    descriptors = f"dtype={dtype}"
+    if charlength is not None:
+        descriptors += f"  charlength={charlength}"
+
+    return (
+        f"[bold]{escape(col)}[/bold]: {escape(display)}"
+        f"  [dim]{escape(descriptors)}[/dim]"
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -36,10 +67,13 @@ class DescribeJob:
     describe_cols: list[str] = field(default_factory=list)
     buckets: list[float] = field(default_factory=list)
     filter_expr: str | None = None
+    sample: int = 10
+    char_limit: int = 500
 
 
 def run_describe_pipeline(job: DescribeJob) -> None:
-    """Log bucket counts/proportions/weights and column descriptives."""
+    """Log bucket counts/proportions/weights, column descriptives, and a
+    random row sample."""
     source_path = job.source.resolve()
     logger.info(f"Describing dataset at {source_path}")
 
@@ -103,5 +137,37 @@ def run_describe_pipeline(job: DescribeJob) -> None:
 
         description = lf.select(pl.col(col)).describe()
         logger.info(description)
+
+    if job.sample > 0:
+        cols = job.describe_cols or schema.names()
+        height = lf.select(pl.len()).collect(engine="streaming").item()
+        n = min(job.sample, height)
+        if n > 0:
+            # Pick the rows ourselves and collect only those, so the full frame
+            # is never materialised just to take a sample.
+            row_indices = random.sample(range(height), n)
+            sampled = (
+                lf.select(cols)
+                .with_row_index("__describe_row_index")
+                .filter(pl.col("__describe_row_index").is_in(row_indices))
+                .drop("__describe_row_index")
+                .collect()
+            )
+            logger.info(f"[bold bright_blue]Random sample ({n} rows)[/bold bright_blue]")
+            for i, row in enumerate(sampled.iter_rows(named=True)):
+                logger.info(_ROW_SEPARATOR)
+                logger.info(
+                    f"[bold bright_blue]Sample {i + 1}/{n}[/bold bright_blue]"
+                )
+                for j, col in enumerate(cols):
+                    logger.info(
+                        _format_sample_value(
+                            col, row[col], schema.get(col), job.char_limit
+                        )
+                    )
+                    if j < len(cols) - 1:
+                        logger.info(_COL_SEPARATOR)
+        else:
+            logger.info("[dim]Random sample: dataset has no rows[/dim]")
 
     logger.info("Finished Describe")
