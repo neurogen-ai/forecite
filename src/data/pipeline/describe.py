@@ -45,6 +45,16 @@ def run_describe_pipeline(job: DescribeJob) -> None:
 
     lf = pl.scan_parquet(list(source_path.glob("*.par*")))
 
+    schema = lf.collect_schema()
+    column_table = pl.DataFrame(
+        {
+            "column": schema.names(),
+            "dtype": [str(dtype) for dtype in schema.dtypes()],
+        }
+    )
+    logger.info(f"Columns ({len(schema)}):")
+    logger.info(column_table)
+
     if job.start_time is not None:
         lf = lf.filter(pl.col(job.time_col) >= job.start_time)
     if job.end_time is not None:
