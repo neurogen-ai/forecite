@@ -65,6 +65,13 @@ def sources(tmp_path) -> tuple[LocalDataSource, LocalDataSource]:
     return origin, destination
 
 
+def _read_output(destination: LocalDataSource) -> pl.DataFrame:
+    """Read the partition parquet(s) the pipeline wrote (UUID filenames)."""
+    files = sorted(destination.resolve().glob("*.parquet"))
+    assert files, f"no parquet output in {destination.resolve()}"
+    return pl.read_parquet(files)
+
+
 def _full_job(
     origin: LocalDataSource, destination: LocalDataSource
 ) -> PreprocessJob:
@@ -138,7 +145,7 @@ def test_dispatch_order_is_respected(sources, tmp_path) -> None:
         dst = LocalDataSource(base_dir=tmp_path, name=f"dst_{steps[0].tag}")
         job = PreprocessJob(origin=origin, destination=dst, steps=steps)
         result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
-        return pl.read_parquet(result.resolve() / "part_0.parquet")
+        return _read_output(result)
 
     clean_then_drop = run(
         (
@@ -164,9 +171,7 @@ def test_zero_length_steps(sources) -> None:
     origin, destination = sources
     job = PreprocessJob(origin=origin, destination=destination, steps=())
     result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
-    out = result.resolve() / "part_0.parquet"
-    assert out.exists()
-    df = pl.read_parquet(out)
+    df = _read_output(result)
     # No global filters set and no steps: output identical to input apart
     # from partitioning.
     assert df.height == 4
@@ -177,6 +182,63 @@ def test_zero_length_steps(sources) -> None:
         "another good long sentence",
         "http spam link",
     ]
+
+
+def test_filt_license_defaults_off(sources) -> None:
+    origin, destination = sources
+    job = PreprocessJob(origin=origin, destination=destination, steps=())
+    assert job.filt_license is False
+
+
+def test_default_run_ignores_missing_license_column(tmp_path) -> None:
+    """With license filtering off, no ``is_license_safe`` column is needed."""
+    src_dir = tmp_path / "src"
+    dst_dir = tmp_path / "dst"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    pl.DataFrame(
+        {
+            "text": ["keep one", "keep two"],
+            "publication_date": [datetime(2020, 1, 1)] * 2,
+        }
+    ).write_parquet(src_dir / "part_0.parquet")
+    job = PreprocessJob(
+        origin=LocalDataSource(base_dir=tmp_path, name="src"),
+        destination=LocalDataSource(base_dir=tmp_path, name="dst"),
+        steps=(),
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert df.height == 2
+    assert "is_license_safe" not in df.columns
+
+
+def test_replace_non_permissive_reads_license_with_filter_off(tmp_path) -> None:
+    """An explicit replace request still consults ``is_license_safe``."""
+    src_dir = tmp_path / "src"
+    dst_dir = tmp_path / "dst"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    pl.DataFrame(
+        {
+            "text": ["safe text", "unsafe text"],
+            "is_license_safe": [True, False],
+            "publication_date": [datetime(2020, 1, 1)] * 2,
+        }
+    ).write_parquet(src_dir / "part_0.parquet")
+    job = PreprocessJob(
+        origin=LocalDataSource(base_dir=tmp_path, name="src"),
+        destination=LocalDataSource(base_dir=tmp_path, name="dst"),
+        steps=(),
+        replace_non_permissive_cols=["text"],
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    by_safe = dict(zip(df["is_license_safe"].to_list(), df["text"].to_list()))
+    # Rows kept (filter is off) but the non-permissive row's text is nulled.
+    assert len(by_safe) == 2
+    assert by_safe[True] == "safe text"
+    assert by_safe[False] is None
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +299,7 @@ def test_global_filters_and_clean_trim(tmp_path) -> None:
         filt_license=True,
     )
     result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
-    out_df = pl.read_parquet(result.resolve() / "part_0.parquet")
+    out_df = _read_output(result)
 
     expected_texts = [
         r["text"]
