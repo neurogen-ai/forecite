@@ -75,9 +75,11 @@ Output is partitioned via
 (`--compression-level`). Dataset-wide row numbering is off by default:
 `--assign-id` opts in and writes the row number into `id`, offset by the rows
 the destination already holds so ids stay unique across every run that feeds
-it, replacing an `id` column the source already carried; a default run leaves
-the source columns untouched. Supports `--runtime modal` for GPU embedding;
-`--dry-run` slices 500 rows.
+it. With numbering on, a destination that already holds rows is appended to
+without de-duplication, so re-applying the same source duplicates those rows,
+and an `id` column the source carried is overwritten with its values dropped;
+both cases log a warning. A default run leaves the source columns untouched.
+Supports `--runtime modal` for GPU embedding; `--dry-run` slices 500 rows.
 
 ## describe
 

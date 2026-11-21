@@ -51,11 +51,14 @@ applies global filters up front:
 
 Optionally, it numbers the rows first (`--assign-id`, off by default; ids are
 the row number offset by the row count the destination already holds, which
-keeps one id space for the destination across every run that feeds it, and it
-overwrites any `id` column the source carried), then assigns them to
-partitions (`--partitions` or `--rows-per-part`; defaults to one partition
-per input file), and processes each partition in sequence, applying license
-scrubbing first (when
+keeps one id space for the destination across every run that feeds it). With
+numbering on the anti-join against rows already in the destination is skipped
+— assigned ids no longer identify the rows they came from — so a run appends
+without de-duplicating them, and any `id` column the source carried is
+overwritten with its values dropped; both cases log a warning. It then assigns
+rows to partitions (`--partitions` or `--rows-per-part`; defaults to one
+partition per input file), and processes each partition in sequence, applying
+license scrubbing first (when
 `replace_non_permissive_cols` is non-empty, those columns are nulled where
 `is_license_safe` is false — this reads the column even with the filter off),
 then each pipeline step in order via its registered handler (`HANDLERS` in
