@@ -49,7 +49,9 @@ applies global filters up front:
 - publication date window (`start_date` inclusive, `end_date` exclusive)
 - field id, language, and document type whitelists
 
-Optionally, it numbers the rows first (`--assign-id`, off by default, which
+Optionally, it numbers the rows first (`--assign-id`, off by default; ids are
+the row number offset by the row count the destination already holds, which
+keeps one id space for the destination across every run that feeds it, and it
 overwrites any `id` column the source carried), then assigns them to
 partitions (`--partitions` or `--rows-per-part`; defaults to one partition
 per input file), and processes each partition in sequence, applying license

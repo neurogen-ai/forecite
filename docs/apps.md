@@ -72,10 +72,11 @@ document type, and license. License filtering is off by default
 and reads `is_license_safe` when provided.
 Output is partitioned via
 `--partitions`/`-p` or `--rows-per-part`/`-rp` with zstd compression
-(`--compression-level`). Row numbering is off by default:
-`--assign-id` opts in and writes the row number into `id`, replacing an `id`
-column the source already carried; a default run leaves the source columns
-untouched. Supports `--runtime modal` for GPU embedding;
+(`--compression-level`). Dataset-wide row numbering is off by default:
+`--assign-id` opts in and writes the row number into `id`, offset by the rows
+the destination already holds so ids stay unique across every run that feeds
+it, replacing an `id` column the source already carried; a default run leaves
+the source columns untouched. Supports `--runtime modal` for GPU embedding;
 `--dry-run` slices 500 rows.
 
 ## describe
