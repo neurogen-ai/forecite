@@ -49,9 +49,11 @@ applies global filters up front:
 - publication date window (`start_date` inclusive, `end_date` exclusive)
 - field id, language, and document type whitelists
 
-It then assigns rows to partitions (`--partitions` or `--rows-per-part`;
-defaults to one partition per input file) and processes each partition in
-sequence, applying license scrubbing first (when
+Optionally, it numbers the rows first (`--assign-id`, off by default, which
+overwrites any `id` column the source carried), then assigns them to
+partitions (`--partitions` or `--rows-per-part`; defaults to one partition
+per input file), and processes each partition in sequence, applying license
+scrubbing first (when
 `replace_non_permissive_cols` is non-empty, those columns are nulled where
 `is_license_safe` is false — this reads the column even with the filter off),
 then each pipeline step in order via its registered handler (`HANDLERS` in
