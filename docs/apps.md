@@ -77,7 +77,8 @@ Output is partitioned via
 
 Dataset profiling. Always logs every dataset column and its dtype as a
 readable table at INFO (rendered and colourised by the logger's
-`RichHandler`), then prints statistics over columns chosen with `--column`,
+`RichHandler`), then prints statistics over columns chosen with `--column`
+(comma-separated),
 optionally bucketed by value ranges (`--bucket`) and filtered by time window
 (`--start-time`/`--end-time` on `--time-col`) or a raw Polars expression
 (`--filter-expr`). Runs on any runtime.
