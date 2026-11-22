@@ -605,7 +605,9 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
 
         return latent[-1]
 
-    def encode(self, x: Tensor, mask: Tensor | None = None) -> list[Tensor]:
+    def encode(
+        self, x: Tensor, mask: Tensor | None = None, return_out: bool = False
+    ) -> tuple[list[Tensor], Tensor] | list[Tensor]:
 
         b, t, _ = x.shape
         masks: list[Tensor | None] = [mask]
@@ -639,7 +641,10 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
             residual = x - out
             latent = residual
 
-        return emb
+        if return_out:
+            return emb, out
+        else:
+            return emb
 
     def _decode(self, emb: Tensor, i: int) -> Tensor:
         "encoded embedding -> output sequence with weights from cycle [i]"
@@ -676,10 +681,18 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
         outputs:
             out: class logits (B, T, C)
         """
-        x = self.embed(batch.x)
+        if self.training:
+            x = self.embed(batch.x)
 
-        emb = self.encode(x, batch.mask)
+            _, out = self.encode(x, batch.mask, return_out=True)
 
-        logits = self.decode(emb)
+            logits = self.head(out)
 
-        return Output(logits=logits)
+            return Output(logits=logits)
+        else:
+            raise NotImplementedError("Not Implemented")
+            x = self.embed(batch.x)
+
+            emb = self.encode(x, batch.mask, return_out=False)
+
+            return emb
