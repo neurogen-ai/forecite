@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler
 
 from config.env import Env
 from config.experiment import Experiment
@@ -58,6 +58,13 @@ def build(
     train_dataset = TextSequenceDataset(config=train_config, source=source)
     val_dataset = TextSequenceDataset(config=val_config, source=source)
 
+    # Per-epoch random subset: draw TRAIN_SAMPLES_PER_EPOCH indices without
+    # replacement from the full dataset, reshuffled each epoch. Gives virtual
+    # epochs of that many examples instead of one full pass.
+    train_sampler = RandomSampler(
+        train_dataset, num_samples=TRAIN_SAMPLES_PER_EPOCH
+    )
+
     model = RHAE(
         cfg=MODEL_CONFIG,
         device=device,
@@ -83,7 +90,7 @@ def build(
             stream=stream_context,
             device=device,
             accumulation_steps=ACC_STEPS,
-            examples_per_epoch=len(train_dataset),
+            examples_per_epoch=len(train_sampler),
             mat_mul_precision="high",
         )
     )
@@ -95,7 +102,8 @@ def build(
         prefetch_factor=4,
         persistent_workers=True,
         pin_memory=True,
-        shuffle=True,
+        sampler=train_sampler,
+        shuffle=False,
         drop_last=True,
     )
     val_loader = DataLoader(
