@@ -21,6 +21,7 @@ from torch import Tensor
 from torch.utils.data import Dataset  # type: ignore[reportUnknownVariableType]
 from torch.utils.data import default_collate  # type: ignore[reportUnknownVariableType]
 
+from data.datasets.ipc_cache import load_or_build, source_stamp
 from data.datasets.types import EmbeddingBatch, TokenBatch
 
 from data.datasets.text_token_dataset import (
@@ -129,7 +130,6 @@ class VectorStoreDataset(Dataset):
         if not files:
             raise FileNotFoundError(f"No parquet files under {data_path}")
 
-        lf = pl.scan_parquet(files)
         needed = [config.embedding_col]
         if config.filter is not None:
             # The predicate may reference columns beyond the embedding column.
@@ -145,20 +145,45 @@ class VectorStoreDataset(Dataset):
             needed += [c for c in config.text_cols if c not in needed]
         if config.time_col is not None and config.time_col not in needed:
             needed.append(config.time_col)
-        if config.filter is not None:
-            lf = lf.filter(config.filter)
-        if config.time_col is not None:
-            if config.t_start is not None:
-                #config.t_start = date(1920,1,1)
-                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
-            if config.t_end is not None:
-                #config.t_end = date(2015,1,1)
-                lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
-        lf = lf.select(needed)
-        lf = lf.drop_nulls(needed)
+        def build() -> dict[str, pl.LazyFrame]:
+            lf = pl.scan_parquet(files)
+            if config.filter is not None:
+                lf = lf.filter(config.filter)
+            if config.time_col is not None:
+                if config.t_start is not None:
+                    lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+                if config.t_end is not None:
+                    lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
-        df = lf.collect(engine="streaming").select(needed)
+            lf = lf.select(needed)
+            lf = lf.drop_nulls(needed)
+            return {column: lf.select(column) for column in needed}
+
+        frames = load_or_build(
+            name=config.name,
+            columns=needed,
+            build=build,
+            manifest={
+                "name": config.name,
+                "embedding_col": config.embedding_col,
+                "filter": repr(config.filter),
+                "time_col": config.time_col,
+                "t_start": config.t_start,
+                "t_end": config.t_end,
+                "id_col": config.id_col,
+                "text_cols": config.text_cols,
+                "needed": needed,
+                "source": source_stamp(files),
+            },
+            # No ``auto_remove`` knob on these configs: reuse the cache
+            # whenever the manifest still matches.
+            auto_remove=False,
+        )
+        # Rebuild the working frame from the memory-mapped parts so the
+        # tensor/FAISS code below is unchanged; row alignment holds by
+        # construction because every part is one column of the same scan.
+        df = pl.DataFrame({column: frames[column][column] for column in needed})
         n_corpus = len(df)
         if config.max_rows is not None and n_corpus > config.max_rows:
             df = df.sample(n=config.max_rows, shuffle=True, seed=0)
@@ -198,7 +223,9 @@ class VectorStoreDataset(Dataset):
         self.ids: Tensor | None = None
         if config.id_col is not None:
             self.ids = torch.from_numpy(
-                df[config.id_col].to_numpy().astype("int64", copy=False)
+                # copy=True: the cached column is backed by a read-only
+                # mmap, so the ids buffer must be writable for torch.
+                df[config.id_col].to_numpy().astype("int64", copy=True)
             )
             logger.info(
                 f"{config.name}: ids {tuple(self.ids.shape)} "
@@ -401,24 +428,49 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
         if config.time_col is not None and config.time_col not in needed:
             needed.append(config.time_col)
 
-        lf = pl.scan_parquet(files).select(needed).drop_nulls(needed)
-        if config.filter is not None:
-            lf = lf.filter(config.filter)
-        if config.time_col is not None:
-            if config.t_start is not None:
-                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
-            if config.t_end is not None:
-                lf = lf.filter(pl.col(config.time_col) < config.t_end)
+        def build() -> dict[str, pl.LazyFrame]:
+            lf = pl.scan_parquet(files).select(needed).drop_nulls(needed)
+            if config.filter is not None:
+                lf = lf.filter(config.filter)
+            if config.time_col is not None:
+                if config.t_start is not None:
+                    lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+                if config.t_end is not None:
+                    lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
-        if config.subsample is not None:
-            logger.info(f"{config.name}: taking {config.subsample} subsamples")
-            lf = (
-                lf.collect(engine="streaming")
-                .sample(n=config.subsample)
-                .lazy()
-            )
+            if config.subsample is not None:
+                logger.info(f"{config.name}: taking {config.subsample} subsamples")
+                lf = (
+                    lf.collect(engine="streaming")
+                    .sample(n=config.subsample, seed=0)
+                    .lazy()
+                )
+            return {column: lf.select(column) for column in needed}
 
-        df = lf.collect(engine="streaming")
+        frames = load_or_build(
+            name=config.name,
+            columns=needed,
+            build=build,
+            manifest={
+                "name": config.name,
+                "embedding_col": config.embedding_col,
+                "y": config.y,
+                "id_col": config.id_col,
+                "filter": repr(config.filter),
+                "subsample": config.subsample,
+                "time_col": config.time_col,
+                "t_start": config.t_start,
+                "t_end": config.t_end,
+                "needed": needed,
+                "source": source_stamp(files),
+            },
+            # No ``auto_remove`` knob on these configs: reuse the cache
+            # whenever the manifest still matches.
+            auto_remove=False,
+        )
+        # Rebuild the working frame from the memory-mapped parts; row
+        # alignment holds by construction (one column per part, same scan).
+        df = pl.DataFrame({column: frames[column][column] for column in needed})
         n_rows = len(df)
         if n_rows == 0:
             raise ValueError(
@@ -443,10 +495,12 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
             flat.reshape(n_rows, flat.size // n_rows).copy()
         )
         self.ids: Tensor = torch.from_numpy(
-            df[config.id_col].to_numpy().astype("int64", copy=False)
+            # copy=True: the cached column is backed by a read-only mmap, so
+            # the ids buffer must be writable for torch.
+            df[config.id_col].to_numpy().astype("int64", copy=True)
         )
         raw_y = torch.tensor(
-            df[config.y].to_numpy().astype("float32", copy=False)
+            df[config.y].to_numpy().astype("float32", copy=True)
         )
         self.y: Tensor = (raw_y > config.theta).float().unsqueeze(1)
         logger.info(

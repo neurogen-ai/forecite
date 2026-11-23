@@ -31,6 +31,7 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
     default_collate,
 )
 
+from data.datasets.ipc_cache import load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
 from data.datasets.truncation import TruncateMethod, apply_truncation_policy
 from data.datasets.types import EmbeddedSequenceBatch
@@ -113,44 +114,83 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
         self.weights = config.weights
         self.theta = config.theta
 
-        columns = list(
-            set(
-                config.x
-                + config.y
-                + config.meta_cols
-                + ([config.id_col] if config.return_id else [])
-            )
-        )
-        if config.time_col:
-            columns.append(config.time_col)
-
         files = list(Path(self.data_path).glob("*.par*"))
-        lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
-        lf = lf.drop_nulls(columns)
 
-        if config.filter is not None:
-            lf = lf.filter(config.filter)
-        if config.t_start is not None and config.time_col:
-            lf = lf.filter(pl.col(config.time_col) >= config.t_start)
-        if config.t_end is not None and config.time_col:
-            lf = lf.filter(pl.col(config.time_col) < config.t_end)
+        # Stem -> source column for each cached ``.ipc`` file (same layout as
+        # TextTokenDataset).
+        parts: dict[str, str] = {"x": self.x_col, "y": self.y_col}
+        if self.return_id:
+            parts["id"] = self.id_col
 
-        # Drop rows whose embedded sequence exceeds max_len when the policy
-        # says so; otherwise log and truncate per item in __getitem__.
-        lf = apply_truncation_policy(
-            lf,
+        def build() -> dict[str, pl.LazyFrame]:
+            columns = list(
+                set(
+                    config.x
+                    + config.y
+                    + config.meta_cols
+                    + ([config.id_col] if config.return_id else [])
+                )
+            )
+            if config.time_col:
+                columns.append(config.time_col)
+
+            lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
+            lf = lf.drop_nulls(columns)
+
+            if config.filter is not None:
+                lf = lf.filter(config.filter)
+            if config.t_start is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+            if config.t_end is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) < config.t_end)
+
+            # Drop rows whose embedded sequence exceeds max_len when the policy
+            # says so; otherwise log and truncate per item in __getitem__.
+            lf = apply_truncation_policy(
+                lf,
+                name=self.name,
+                limits={self.x_col: self.max_len},
+                truncate=self.truncate,
+                method=config.truncate_method,
+            )
+
+            if self.subsample is not None:
+                logger.info(f"{self.name}: taking {self.subsample} subsamples")
+                lf = (
+                    lf.collect(engine="streaming")
+                    .sample(n=self.subsample, seed=0)
+                    .lazy()
+                )
+
+            return {stem: lf.select(column) for stem, column in parts.items()}
+
+        frames = load_or_build(
             name=self.name,
-            limits={self.x_col: self.max_len},
-            truncate=self.truncate,
-            method=config.truncate_method,
+            columns=list(parts),
+            build=build,
+            manifest={
+                "name": self.name,
+                "t_start": config.t_start,
+                "t_end": config.t_end,
+                "filter": repr(config.filter),
+                "subsample": config.subsample,
+                "x": list(config.x),
+                "y": list(config.y),
+                "id_col": config.id_col,
+                "time_col": config.time_col,
+                "meta_cols": list(config.meta_cols),
+                "max_len": config.max_len,
+                "truncate": config.truncate,
+                "truncate_method": config.truncate_method,
+                "return_id": config.return_id,
+                "source": source_stamp(files),
+            },
+            auto_remove=config.auto_remove,
         )
-
-        if self.subsample is not None:
-            logger.info(f"{self.name}: taking {self.subsample} subsamples")
-            lf = lf.collect(engine="streaming").sample(n=self.subsample).lazy()
-
-        self.df = lf.collect(engine="streaming")
-        logger.info(f"{self.name}: loaded {len(self.df)} rows")
+        self.df_x = frames["x"]
+        self.df_y = frames["y"]
+        self.df_id: pl.DataFrame | None = frames.get("id")
+        logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
 
     def with_window(
         self,
@@ -165,12 +205,11 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
         return type(self)(config=new_config, source=self.source)
 
     def __len__(self) -> int:
-        return len(self.df)
+        return len(self.df_x)
 
     @override
     def __getitem__(self, idx: int) -> EmbeddedSequenceBatch:
-        row = self.df.row(idx, named=True)
-        seq = row[self.x_col]
+        seq = self.df_x.row(idx)[0]
         if seq is None:
             raise ValueError(
                 f"{self.name}: null {self.x_col} at row {idx}; the dataset "
@@ -209,12 +248,13 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
         x_out[:real] = x[:real]
         mask[:real] = True
 
-        y_raw = torch.tensor(float(row[self.y_col]), dtype=torch.float32)
+        y_raw = torch.tensor(float(self.df_y.row(idx)[0]), dtype=torch.float32)
         y = (y_raw > self.theta).float().reshape(1)
 
         id_out = torch.tensor(float("nan"))
         if self.return_id:
-            id_out = torch.tensor(row[self.id_col])
+            assert self.df_id is not None  # cached when return_id
+            id_out = torch.tensor(self.df_id.row(idx)[0])
 
         weight: Tensor | None = None
         if self.weights is not None:

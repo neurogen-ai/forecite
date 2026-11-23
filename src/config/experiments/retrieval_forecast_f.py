@@ -217,7 +217,7 @@ def build(
     if _TRAIN_PORTION is not None:
         # Class labels from the raw target column, thresholded exactly like
         # TextTokenDataset.__getitem__ (y_raw > theta).
-        train_labels = train_dataset.df["y"].list.first().gt(_THETA).to_list()
+        train_labels = train_dataset.df_y["y"].list.first().gt(_THETA).to_list()
         train_sampler = StratifiedClassSampler(
             train_labels, portion=_TRAIN_PORTION
         )

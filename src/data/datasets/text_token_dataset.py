@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 from torch import Tensor
 from torch.utils.data import Dataset, default_collate  # type: ignore[reportUnknownVariableType]
 
+from data.datasets.ipc_cache import load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
 from data.datasets.truncation import TruncateMethod, apply_truncation_policy
 from data.datasets.types import TokenBatch
@@ -95,59 +96,105 @@ class TextTokenDataset(Dataset[TokenBatch]):
         self.weights = config.weights
         self.theta = config.theta
 
-        columns = list(
-            set(
-                config.x
-                + config.y
-                + config.meta_cols
-                + ([config.id_col] if config.return_id else [])
-            )
-        )
-        if config.time_col:
-            columns.append(config.time_col)
-
         files = list(Path(self.data_path).glob("*.par*"))
-        lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
 
-        lf = lf.drop_nulls(columns)
+        # Stem -> source column for each cached ``.ipc`` file. The target is
+        # always "y"/"x" (``concat_list`` output names); the id and date
+        # parts keep their configured column names. ``__getitem__`` indexes
+        # the cached frames by position, so stems and column names may differ.
+        parts: dict[str, str] = {"x": "x", "y": "y"}
+        if self.return_id:
+            parts["id"] = self.id_col
+        if self.return_date:
+            assert self.time_col is not None  # validated above
+            parts["date"] = self.time_col
 
-        if config.filter is not None:
-            lf = lf.filter(config.filter)
+        def build() -> dict[str, pl.LazyFrame]:
+            columns = list(
+                set(
+                    config.x
+                    + config.y
+                    + config.meta_cols
+                    + ([config.id_col] if config.return_id else [])
+                )
+            )
+            if config.time_col:
+                columns.append(config.time_col)
 
-        if config.t_start is not None and config.time_col:
-            lf = lf.filter(pl.col(config.time_col) >= config.t_start)
-        if config.t_end is not None and config.time_col:
-            lf = lf.filter(pl.col(config.time_col) < config.t_end)
+            lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
 
-        # The time column stays in the frame when return_date is set, so
-        # __getitem__ can emit per-example publication dates for retrieval
-        # models that filter their vector search by date (delta filter).
-        if config.time_col and not self.return_date:
-            lf = lf.drop(config.time_col)
-        if config.meta_cols:
-            lf = lf.drop(config.meta_cols)
+            lf = lf.drop_nulls(columns)
 
-        lf = lf.with_columns(
-            x=pl.concat_list(config.x),
-            y=pl.concat_list(config.y),
-        )
+            if config.filter is not None:
+                lf = lf.filter(config.filter)
 
-        lf = apply_truncation_policy(
-            lf,
+            if config.t_start is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+            if config.t_end is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) < config.t_end)
+
+            # The time column stays in the frame when return_date is set, so
+            # __getitem__ can emit per-example publication dates for retrieval
+            # models that filter their vector search by date (delta filter).
+            if config.time_col and not self.return_date:
+                lf = lf.drop(config.time_col)
+            if config.meta_cols:
+                lf = lf.drop(config.meta_cols)
+
+            lf = lf.with_columns(
+                x=pl.concat_list(config.x),
+                y=pl.concat_list(config.y),
+            )
+
+            lf = apply_truncation_policy(
+                lf,
+                name=self.name,
+                limits={
+                    "x": self.max_len
+                },
+                truncate=self.truncate,
+                method=config.truncate_method,
+            )
+
+            if self.subsample is not None:
+                logger.info(f"{self.name}: taking {self.subsample} subsamples")
+                lf = (
+                    lf.collect(engine="streaming")
+                    .sample(n=self.subsample, seed=0)
+                    .lazy()
+                )
+
+            return {stem: lf.select(column) for stem, column in parts.items()}
+
+        frames = load_or_build(
             name=self.name,
-            limits={
-                "x": self.max_len
+            columns=list(parts),
+            build=build,
+            manifest={
+                "name": self.name,
+                "t_start": config.t_start,
+                "t_end": config.t_end,
+                "filter": repr(config.filter),
+                "subsample": config.subsample,
+                "x": list(config.x),
+                "y": list(config.y),
+                "id_col": config.id_col,
+                "time_col": config.time_col,
+                "meta_cols": list(config.meta_cols),
+                "max_len": config.max_len,
+                "truncate": config.truncate,
+                "truncate_method": config.truncate_method,
+                "return_id": config.return_id,
+                "return_date": config.return_date,
+                "source": source_stamp(files),
             },
-            truncate=self.truncate,
-            method=config.truncate_method,
+            auto_remove=config.auto_remove,
         )
-
-        if self.subsample is not None:
-            logger.info(f"{self.name}: taking {self.subsample} subsamples")
-            lf = lf.collect(engine="streaming").sample(n=self.subsample).lazy()
-
-        self.df = lf.collect(engine="streaming")
-        logger.info(f"{self.name}: loaded {len(self.df)} rows")
+        self.df_x = frames["x"]
+        self.df_y = frames["y"]
+        self.df_id: pl.DataFrame | None = frames.get("id")
+        self.df_date: pl.DataFrame | None = frames.get("date")
+        logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
 
     def with_window(
         self,
@@ -162,13 +209,13 @@ class TextTokenDataset(Dataset[TokenBatch]):
         return type(self)(config=new_config, source=self.source)
 
     def __len__(self) -> int:
-        return len(self.df)
+        return len(self.df_x)
 
     @override
     def __getitem__(self, idx: int) -> TokenBatch:
-        row = self.df.row(idx, named=True)
-        x: Tensor = torch.tensor(row["x"], dtype=torch.long)
-        y_raw: Tensor = torch.tensor(row["y"], dtype=torch.float32).flatten()
+        x: Tensor = torch.tensor(self.df_x.row(idx)[0], dtype=torch.long)
+        y_raw: Tensor = torch.tensor(self.df_y.row(idx)[0], dtype=torch.float32)
+        y_raw = y_raw.flatten()
         y = (y_raw > self.theta).float()
 
         if self.pad and x.size(0) < self.max_len:
@@ -185,12 +232,14 @@ class TextTokenDataset(Dataset[TokenBatch]):
 
         id_out = torch.tensor(float("nan"))
         if self.return_id:
-            id_out = torch.tensor(row[self.id_col])
+            assert self.df_id is not None  # cached when return_id
+            id_out = torch.tensor(self.df_id.row(idx)[0])
 
         date_out: Tensor | None = None
         if self.return_date:
             assert self.time_col is not None  # validated in __init__
-            raw_date = row[self.time_col]
+            assert self.df_date is not None  # cached when return_date
+            raw_date = self.df_date.row(idx)[0]
             if raw_date is None:
                 raise ValueError(
                     f"{self.name}: null {self.time_col} at row {idx}; "
