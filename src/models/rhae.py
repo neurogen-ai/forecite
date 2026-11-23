@@ -690,9 +690,10 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
 
             return Output(logits=logits)
         else:
-            raise NotImplementedError("Not Implemented")
             x = self.embed(batch.x)
 
-            emb = self.encode(x, batch.mask, return_out=False)
+            _, out = self.encode(x, batch.mask, return_out=True)
 
-            return emb
+            logits = self.head(out)
+
+            return Output(logits=logits)
