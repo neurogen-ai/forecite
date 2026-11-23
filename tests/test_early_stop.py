@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import pytest
@@ -19,6 +20,7 @@ from training.callbacks.early_stop import (
 @dataclass
 class _RunData:
     metrics: dict[str, float] = field(default_factory=dict)
+    params: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -32,6 +34,14 @@ class _Run:
     data: _RunData
 
 
+@dataclass
+class _MetricPoint:
+    """One ``get_metric_history`` point: ``.value`` at ``.step``."""
+
+    value: float
+    step: int
+
+
 class _FakeClient:
     def __init__(
         self,
@@ -40,12 +50,17 @@ class _FakeClient:
         raises: bool = False,
         per_filter: dict[str, list[_Run]] | None = None,
         failing_filters: set[str] | None = None,
+        history: dict[tuple[str, str], list[_MetricPoint]] | None = None,
+        failing_history: set[tuple[str, str]] | None = None,
     ):
         self.runs = list(runs or [])
         self.raises = raises
         self.per_filter = per_filter
         self.failing_filters = failing_filters or set()
+        self.history = history or {}
+        self.failing_history = failing_history or set()
         self.calls: list[dict[str, object]] = []
+        self.history_calls: list[tuple[str, str]] = []
 
     def search_runs(
         self,
@@ -68,6 +83,18 @@ class _FakeClient:
         if self.raises:
             raise RuntimeError("mlflow down")
         return self.runs
+
+    def get_metric_history(
+        self, run_id: str, key: str
+    ) -> list[_MetricPoint]:
+        self.history_calls.append((run_id, key))
+        if (run_id, key) in self.failing_history:
+            raise RuntimeError("history down")
+        return list(self.history.get((run_id, key), []))
+
+
+def _point(value: float, step: int) -> _MetricPoint:
+    return _MetricPoint(value=value, step=step)
 
 
 def _run(run_id: str, **metrics: float) -> _Run:
@@ -94,16 +121,20 @@ def _stopper(
     client: _FakeClient,
     parent_ids: tuple[str, ...] = (),
     run_names: tuple[str, ...] = (),
+    align_step: bool = False,
+    current_params: dict[str, str] | None = None,
 ) -> EarlyStopper:
     return EarlyStopper(
         config=EarlyStopConfig(
             rules=tuple(rules),
             parent_ids=parent_ids,
             run_names=run_names,
+            align_step=align_step,
         ),
         client=client,
         experiment_id="exp-1",
         current_run_id="self",
+        current_params=current_params,
     )
 
 
@@ -328,6 +359,175 @@ def test_metric_absent_from_all_reference_runs_is_skipped() -> None:
     assert stopper.should_stop({"val_accuracy": 0.0}, 1) is False
 
 
+# --- step-aligned mode (align_step) ---------------------------------------
+
+
+def test_aligned_mode_picks_best_reference_value_at_the_matching_step() -> None:
+    client = _FakeClient(
+        [
+            _run("a", val_accuracy=0.1, val_MAE=0.9),
+            _run("b", val_accuracy=0.2, val_MAE=0.8),
+        ],
+        history={
+            ("a", "val_accuracy"): [
+                _point(0.7, 1),
+                _point(0.95, 2),
+                _point(0.2, 3),
+            ],
+            ("b", "val_accuracy"): [_point(0.8, 2)],
+            ("a", "val_MAE"): [_point(0.4, 2), _point(0.9, 3)],
+            ("b", "val_MAE"): [_point(0.3, 2)],
+        },
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", direction="max"),
+        _rule("val_MAE", direction="min"),
+        client=client,
+        align_step=True,
+    )
+
+    assert stopper.refresh(2) is True
+    # Best among the step-2 points only; every other step is ignored.
+    assert stopper.baselines == {"val_accuracy": 0.95, "val_MAE": 0.3}
+
+
+def test_aligned_mode_ignores_references_without_a_point_at_the_step() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9), _run("b", val_accuracy=0.9)],
+        history={
+            ("a", "val_accuracy"): [_point(0.7, 1)],
+            ("b", "val_accuracy"): [_point(0.8, 2)],
+        },
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+
+    assert stopper.refresh(2) is True
+    # "a" has no step-2 point, so only "b" contributes.
+    assert stopper.baselines == {"val_accuracy": 0.8}
+
+
+def test_aligned_mode_with_no_reference_point_at_the_step_is_inert() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9)],
+        history={("a", "val_accuracy"): [_point(0.9, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2),
+        client=client,
+        align_step=True,
+    )
+
+    assert stopper.refresh(2) is True
+    assert stopper.baselines == {}
+    # No baseline -> no counter change and no stop, even with patience 2.
+    assert stopper.should_stop({"val_accuracy": 0.0}, 2) is False
+    assert stopper.should_stop({"val_accuracy": 0.0}, 2) is False
+    assert stopper.stopped is False
+
+    # A later step with a reference point counts from zero.
+    client.history[("a", "val_accuracy")] = [_point(0.9, 3)]
+    assert stopper.refresh(3) is True
+    assert stopper.should_stop({"val_accuracy": 0.0}, 3) is False
+    assert stopper.should_stop({"val_accuracy": 0.0}, 3) is True
+
+
+def test_aligned_prime_has_no_step_baselines() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9)],
+        history={("a", "val_accuracy"): [_point(0.9, 1)]},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+
+    assert stopper.prime() is True
+    assert stopper.baselines == {}
+
+
+def test_aligned_history_read_failure_skips_that_reference() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9), _run("b", val_accuracy=0.9)],
+        history={("b", "val_accuracy"): [_point(0.8, 1)]},
+        failing_history={("a", "val_accuracy")},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 0.8}
+
+
+def test_aligned_failed_refresh_clears_cached_per_epoch_baselines() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9)],
+        history={("a", "val_accuracy"): [_point(0.9, 1)]},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+
+    # No snapshot yet: a failed search reports "no cache".
+    client.raises = True
+    assert stopper.refresh(1) is False
+
+    client.raises = False
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 0.9}
+
+    # A later failed refresh keeps the cache available but clears the
+    # per-epoch values: epoch 1's points cannot stand in for epoch 2.
+    client.raises = True
+    assert stopper.refresh(2) is True
+    assert stopper.baselines == {}
+
+
+def test_aligned_mode_warns_once_per_mismatched_param(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(
+        [
+            _Run(
+                info=_RunInfo("a"),
+                data=_RunData(
+                    metrics={"val_accuracy": 0.9},
+                    params={"examples_per_epoch": "200", "EPOCHS": "8"},
+                ),
+            )
+        ],
+        history={("a", "val_accuracy"): [_point(0.9, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy"),
+        client=client,
+        align_step=True,
+        current_params={"examples_per_epoch": "100", "EPOCHS": "8"},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is True
+        assert stopper.refresh(2) is True
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "step-aligned comparison" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    message = warnings[0]
+    assert "a" in message
+    assert "examples_per_epoch" in message
+    assert "200" in message and "100" in message
+    # The matching EPOCHS value is not a mismatch.
+    assert "EPOCHS" not in message
+
+
+def test_latest_mode_uses_run_data_metrics_not_history() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.6)],
+        history={("a", "val_accuracy"): [_point(0.99, 1)]},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 0.6}
+    assert client.history_calls == []
+
+
 def test_parse_metric_spec_defaults() -> None:
     rule = parse_metric_spec(
         "val_accuracy", threshold=0.05, patience=5, directions={}
@@ -447,6 +647,56 @@ def test_build_early_stop_config_carries_filters() -> None:
             direction="max",
         ),
     )
+
+
+def test_build_early_stop_config_carries_align_step() -> None:
+    config = build_early_stop_config(
+        specs=["val_accuracy"],
+        threshold=0.05,
+        patience=5,
+        parent_ids=[],
+        run_names=[],
+        directions={},
+        align_step=True,
+    )
+    assert config.align_step is True
+
+    default = build_early_stop_config(
+        specs=["val_accuracy"],
+        threshold=0.05,
+        patience=5,
+        parent_ids=[],
+        run_names=[],
+        directions={},
+    )
+    assert default.align_step is False
+
+
+def test_log_early_stop_params_includes_align_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from training.pipeline import train as train_pipeline
+
+    captured: dict[str, str] = {}
+    monkeypatch.setattr(
+        train_pipeline, "log_params_guarded", captured.update
+    )
+
+    train_pipeline._log_early_stop_params(
+        EarlyStopConfig(
+            rules=(
+                EarlyStopRule(
+                    metric="val_accuracy",
+                    threshold=0.1,
+                    patience=2,
+                    direction="max",
+                ),
+            ),
+            align_step=True,
+        )
+    )
+
+    assert captured["early_stop.align_step"] == "True"
 
 
 def test_extract_top_directions_plain_assignment() -> None:

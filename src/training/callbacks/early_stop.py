@@ -14,6 +14,17 @@ failed refresh keeps the last good cache and never stops training by itself.
 When no cache was ever retrieved the engine treats the reference data as
 unavailable and ends the run.
 
+By default a baseline is each reference run's latest logged value for the
+metric.  In step-aligned mode (``align_step``) the baseline for epoch E is
+the best value among the reference runs *at the same step E*, read from
+``get_metric_history``.  A reference run with no point at step E contributes
+nothing to that epoch, and when no reference has a point at step E the rule
+is inert for the epoch (no counter change, no stop): a successful search
+never ends a run merely because no reference reached E.  Aligned mode also
+warns when a reference run's comparability params (``examples_per_epoch``,
+``EPOCHS``, ``_EPOCHS``, ``epochs``) differ from the current run's, because
+step-aligned comparison assumes matching values.
+
 Thresholds are relative for every metric: a maximised metric fails when
 ``value < best * (1 - threshold)``, a minimised metric when
 ``value > best * (1 + threshold)``.  Tiny-valued metrics need a larger
@@ -37,6 +48,10 @@ DEFAULT_THRESHOLD = 0.05
 DEFAULT_PATIENCE = 5
 DEFAULT_MAX_REFERENCE_RUNS = 200
 
+# Params that make epoch E the same training point across runs; a mismatch
+# makes step-aligned comparison meaningless.
+_COMPARABILITY_PARAM_KEYS = ("examples_per_epoch", "EPOCHS", "_EPOCHS", "epochs")
+
 
 @dataclass(frozen=True, kw_only=True)
 class EarlyStopRule:
@@ -56,6 +71,7 @@ class EarlyStopConfig:
     parent_ids: tuple[str, ...] = ()
     run_names: tuple[str, ...] = ()
     max_reference_runs: int = DEFAULT_MAX_REFERENCE_RUNS
+    align_step: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -73,6 +89,8 @@ class _SearchClient(Protocol):
         max_results: int = DEFAULT_MAX_REFERENCE_RUNS,
     ) -> list: ...
 
+    def get_metric_history(self, run_id: str, key: str) -> list: ...
+
 
 def _quote(value: str) -> str:
     """Escape a string literal for an MLflow filter expression."""
@@ -89,11 +107,16 @@ class EarlyStopper:
         client: _SearchClient,
         experiment_id: str,
         current_run_id: str,
+        current_params: dict[str, str] | None = None,
     ) -> None:
         self.config = config
         self._client = client
         self._experiment_id = experiment_id
         self._current_run_id = current_run_id
+        # The current run's params, used only for the aligned-mode
+        # comparability warning against reference runs.
+        self._current_params = dict(current_params or {})
+        self._warned_param_mismatches: set[tuple[str, str]] = set()
         self._baselines: dict[str, float] = {}
         self._has_snapshot = False
         self._reference_run_ids: tuple[str, ...] = ()
@@ -170,23 +193,10 @@ class EarlyStopper:
             return None
         return list(merged.values())
 
-    def _refresh(self, *, epoch: int | None) -> bool:
-        runs = self._search()
-        if runs is None:
-            if not self._has_snapshot:
-                logger.warning(
-                    "Early-stop reference search failed and no cache exists "
-                    "(epoch %s)",
-                    epoch,
-                )
-                return False
-            logger.warning(
-                "Early-stop reference refresh failed at epoch %s; keeping "
-                "cached baselines",
-                epoch,
-            )
-            return True
-
+    def _latest_baselines(
+        self, runs: list, epoch: int | None
+    ) -> dict[str, float]:
+        """Best value per metric from each run's latest ``data.metrics``."""
         baselines: dict[str, float] = {}
         for rule in self.config.rules:
             values = [
@@ -208,6 +218,117 @@ class EarlyStopper:
             baselines[rule.metric] = (
                 max(values) if rule.direction == "max" else min(values)
             )
+        return baselines
+
+    def _aligned_baselines(
+        self, runs: list, epoch: int | None
+    ) -> dict[str, float]:
+        """Best value per metric among reference points at ``epoch``.
+
+        Only metric-history points whose ``.step`` equals ``epoch`` count; a
+        reference run with no point at that step contributes nothing.  A
+        failed history read is logged and skipped so a read never kills the
+        run.
+        """
+        if epoch is None:
+            return {}
+        baselines: dict[str, float] = {}
+        for rule in self.config.rules:
+            values: list[float] = []
+            for run in runs:
+                try:
+                    history = self._client.get_metric_history(
+                        run.info.run_id, rule.metric
+                    )
+                except Exception as exc:  # noqa: BLE001 - a read must never kill a run
+                    logger.warning(
+                        "Early-stop metric history read failed for run %r "
+                        "metric %r: %s",
+                        run.info.run_id,
+                        rule.metric,
+                        exc,
+                    )
+                    continue
+                for point in history:
+                    if point.step != epoch:
+                        continue
+                    value = float(point.value)
+                    if value != value:  # NaN carries no comparison
+                        continue
+                    values.append(value)
+            if not values:
+                logger.warning(
+                    "Early-stop metric %r has no reference point at step %s "
+                    "over %d reference run(s)",
+                    rule.metric,
+                    epoch,
+                    len(runs),
+                )
+                continue
+            baselines[rule.metric] = (
+                max(values) if rule.direction == "max" else min(values)
+            )
+        return baselines
+
+    def _warn_param_mismatches(self, runs: list) -> None:
+        """Warn once per (run, key) when comparability params differ.
+
+        Step-aligned comparison assumes the reference and current runs cover
+        the same examples per epoch; a mismatch means step E is not the same
+        training point in both runs.
+        """
+        for run in runs:
+            params = getattr(run.data, "params", {}) or {}
+            for key in _COMPARABILITY_PARAM_KEYS:
+                if key not in params or key not in self._current_params:
+                    continue
+                reference_value = str(params[key])
+                current_value = str(self._current_params[key])
+                if reference_value == current_value:
+                    continue
+                marker = (run.info.run_id, key)
+                if marker in self._warned_param_mismatches:
+                    continue
+                self._warned_param_mismatches.add(marker)
+                logger.warning(
+                    "Early-stop reference run %r has %s=%r but this run has "
+                    "%r; step-aligned comparison assumes matching values",
+                    run.info.run_id,
+                    key,
+                    reference_value,
+                    current_value,
+                )
+
+    def _refresh(self, *, epoch: int | None) -> bool:
+        runs = self._search()
+        if runs is None:
+            if not self._has_snapshot:
+                logger.warning(
+                    "Early-stop reference search failed and no cache exists "
+                    "(epoch %s)",
+                    epoch,
+                )
+                return False
+            if self.config.align_step:
+                # Per-epoch values cannot be reused for a new epoch.
+                self._baselines = {}
+                logger.warning(
+                    "Early-stop reference refresh failed at epoch %s; "
+                    "discarding per-epoch baselines",
+                    epoch,
+                )
+            else:
+                logger.warning(
+                    "Early-stop reference refresh failed at epoch %s; "
+                    "keeping cached baselines",
+                    epoch,
+                )
+            return True
+
+        if self.config.align_step:
+            baselines = self._aligned_baselines(runs, epoch)
+        else:
+            baselines = self._latest_baselines(runs, epoch)
 
         self._baselines = baselines
         self._has_snapshot = True
@@ -219,6 +340,8 @@ class EarlyStopper:
             len(runs),
             baselines,
         )
+        if self.config.align_step:
+            self._warn_param_mismatches(runs)
         return True
 
     def should_stop(
@@ -368,6 +491,7 @@ def build_early_stop_config(
     parent_ids: list[str],
     run_names: list[str],
     directions: dict[str, str],
+    align_step: bool = False,
 ) -> EarlyStopConfig:
     """Validate every spec and assemble the config; at least one is required."""
     if not specs:
@@ -393,4 +517,5 @@ def build_early_stop_config(
         rules=tuple(parsed),
         parent_ids=tuple(parent_ids),
         run_names=tuple(run_names),
+        align_step=align_step,
     )

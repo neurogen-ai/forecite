@@ -114,6 +114,7 @@ def _log_early_stop_params(config: EarlyStopConfig) -> None:
         params["early_stop.parent_ids"] = ",".join(config.parent_ids)
     if config.run_names:
         params["early_stop.run_names"] = ",".join(config.run_names)
+    params["early_stop.align_step"] = str(config.align_step)
     log_params_guarded(params)
 
 
@@ -416,13 +417,13 @@ def run_train_pipeline(
             early_stopper = None
             if job.early_stop is not None and job.early_stop.rules:
                 _client = MlflowClient()
+                _run = _client.get_run(job.run_id)
                 early_stopper = EarlyStopper(
                     config=job.early_stop,
                     client=_client,
-                    experiment_id=_client.get_run(
-                        job.run_id
-                    ).info.experiment_id,
+                    experiment_id=_run.info.experiment_id,
                     current_run_id=job.run_id,
+                    current_params=dict(_run.data.params),
                 )
                 _log_early_stop_params(job.early_stop)
 
