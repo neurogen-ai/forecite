@@ -119,6 +119,37 @@ def main(
         help="Instance config file to run against instead of the base "
         "config (exec-and-pinned for this run; logged as config_override.py)",
     ),
+    early_stop: bool = typer.Option(
+        False,
+        "--early-stop/--no-early-stop",
+        help="Enable early stopping against reference-run metrics",
+    ),
+    early_stop_metric: list[str] = typer.Option(
+        [],
+        "--early-stop-metric",
+        help="Watched metric as name[:threshold[:patience]]; repeatable",
+    ),
+    early_stop_threshold: float = typer.Option(
+        0.05,
+        "--early-stop-threshold",
+        help="Default relative threshold for metrics without one",
+    ),
+    early_stop_patience: int = typer.Option(
+        5,
+        "--early-stop-patience",
+        min=1,
+        help="Default patience (evaluations) for metrics without one",
+    ),
+    early_stop_parent_id: list[str] = typer.Option(
+        [],
+        "--early-stop-parent-id",
+        help="Reference parent run id; repeatable. OR-combined with run names",
+    ),
+    early_stop_run_name: list[str] = typer.Option(
+        [],
+        "--early-stop-run-name",
+        help="Reference run name; repeatable. OR-combined with parent ids",
+    ),
 ) -> None:
     """Train an experiment using dependency-injected configuration."""
     assert not (run_name and run_suffix), (
@@ -167,6 +198,30 @@ def main(
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
+    early_stop_config = None
+    if early_stop:
+        from training.callbacks.early_stop import (
+            build_early_stop_config,
+            extract_top_directions,
+        )
+
+        try:
+            early_stop_config = build_early_stop_config(
+                specs=early_stop_metric,
+                threshold=early_stop_threshold,
+                patience=early_stop_patience,
+                parent_ids=early_stop_parent_id,
+                run_names=early_stop_run_name,
+                directions=extract_top_directions(config_override),
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif early_stop_metric or early_stop_parent_id or early_stop_run_name:
+        raise typer.BadParameter(
+            "--early-stop-metric/--early-stop-parent-id/--early-stop-run-name "
+            "require --early-stop"
+        )
+
     job = TrainJob(
         experiment_name=experiment_name,
         experiment_source=_experiment_file_path(experiment_name).read_bytes(),
@@ -185,6 +240,7 @@ def main(
         progress=progress,
         env=env,
         config_override=config_override,
+        early_stop=early_stop_config,
     )
 
     result = runtime.run_train(job)
