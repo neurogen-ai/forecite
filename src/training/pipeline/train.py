@@ -14,6 +14,7 @@ from config.loader import load_experiment_from_path
 from runtime.base import RunResult
 from runtime.mlflow_auth import check_tracking_access
 from runtime.run_lifecycle import set_run_name
+from training.callbacks.early_stop import EarlyStopConfig, EarlyStopper
 from training.checkpointing import CheckpointRef
 from training.checkpointing.base import ExperimentFileStore
 from training.engine import Engine, ProgressBars
@@ -61,6 +62,7 @@ class TrainJob:
     env: Env
     config_override: bytes | None = None  # instance-config bytes; None = no override
     run_id: str = ""
+    early_stop: EarlyStopConfig | None = None  # reference-run early stopping
 
 
 def _load_experiment_with_override(
@@ -99,6 +101,20 @@ def _resolve_start_epoch(job: TrainJob) -> int:
     if job.load_epoch is not None:
         return job.load_epoch + 1
     return 1
+
+
+def _log_early_stop_params(config: EarlyStopConfig) -> None:
+    """Log the early-stop policy as MLflow params for later auditing."""
+    params: dict[str, str] = {}
+    for rule in config.rules:
+        params[f"early_stop.{rule.metric}.threshold"] = str(rule.threshold)
+        params[f"early_stop.{rule.metric}.patience"] = str(rule.patience)
+        params[f"early_stop.{rule.metric}.direction"] = rule.direction
+    if config.parent_ids:
+        params["early_stop.parent_ids"] = ",".join(config.parent_ids)
+    if config.run_names:
+        params["early_stop.run_names"] = ",".join(config.run_names)
+    log_params_guarded(params)
 
 
 def _is_config_instance(cfg: object) -> bool:
@@ -397,6 +413,19 @@ def run_train_pipeline(
                 "run_train_pipeline: starting-weight checksum=%s", start_checksum
             )
 
+            early_stopper = None
+            if job.early_stop is not None and job.early_stop.rules:
+                _client = MlflowClient()
+                early_stopper = EarlyStopper(
+                    config=job.early_stop,
+                    client=_client,
+                    experiment_id=_client.get_run(
+                        job.run_id
+                    ).info.experiment_id,
+                    current_run_id=job.run_id,
+                )
+                _log_early_stop_params(job.early_stop)
+
             engine = Engine(
             experiment=exp,
             runtime=runtime,
@@ -411,10 +440,28 @@ def run_train_pipeline(
                 else None
             ),
             top_directions=top_directions,
+            early_stopper=early_stopper,
         )
             metrics = engine.fit(
                 start_epoch=_resolve_start_epoch(job), run_id=job.run_id
             )
+
+            mlflow.set_tag(
+                "stopped_early",
+                "true" if engine.stopped_early else "false",
+            )
+            if engine.stopped_early:
+                if engine.stop_metric:
+                    mlflow.set_tag("early_stop.metric", engine.stop_metric)
+                if engine.stop_epoch is not None:
+                    mlflow.set_tag(
+                        "early_stop.stop_epoch", str(engine.stop_epoch)
+                    )
+                    mlflow.log_metric(
+                        "early_stop.stop_epoch", float(engine.stop_epoch)
+                    )
+                if engine.stop_reason:
+                    mlflow.set_tag("early_stop.reason", engine.stop_reason)
 
         artifacts = MlflowClient().list_artifacts(job.run_id)
         checkpoints = [
@@ -423,7 +470,7 @@ def run_train_pipeline(
 
     return RunResult(
         run_id=job.run_id,
-        status="completed",
+        status="stopped_early" if engine.stopped_early else "completed",
         checkpoints=checkpoints,
         metrics=dict(metrics) if metrics else {},
     )

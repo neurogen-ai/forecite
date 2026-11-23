@@ -21,8 +21,9 @@ class RunResult:
     """Outcome of a train/eval job dispatched through a ``Runtime``.
 
     For local runs ``status`` is ``"completed"`` and ``metrics`` carries the
-    final summary.  For spawned remote jobs ``status`` is ``"spawned"`` and
-    ``modal_function_call_id`` is the join key used to poll completion.
+    final summary.  A local run ended by early stopping reports
+    ``"stopped_early"``.  For spawned remote jobs ``status`` is ``"spawned"``
+    and ``modal_function_call_id`` is the join key used to poll completion.
     """
 
     run_id: str
