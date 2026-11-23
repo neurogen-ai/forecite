@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler
 
 from config.env import Env
 from config.experiment import Experiment
@@ -87,6 +87,7 @@ def build(
             mat_mul_precision="high",
         )
     )
+    train_sampler = RandomSampler(train_dataset, num_samples=TRAIN_SAMPLES_PER_EPOCH)
 
     train_loader = DataLoader(
         train_dataset,
@@ -95,7 +96,8 @@ def build(
         prefetch_factor=4,
         persistent_workers=True,
         pin_memory=True,
-        shuffle=True,
+        shuffle=False,
+        sampler=train_sampler,
         drop_last=True,
     )
     val_loader = DataLoader(
