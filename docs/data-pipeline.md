@@ -221,35 +221,41 @@ column selection (`x`, `y`), padding/truncation (`max_len`, `pad_token_id`),
 temporal windowing (`time_col`, `t_start`, `t_end`, used by eval's sliding
 windows), sampling limits (`sample`, `subsample`), and id passthrough.
 
-Base classes:
+Graph datasets build citation-graph neighbourhoods per example:
 
-- **PolarsDataset** (`polars_dataset.py`) - base for tabular serving from
-  parquet. Handles loading, filtering, shuffling, padding/masking, weights,
-  and target distribution plotting. Returns `(id, x, y, weight, mask)`.
+- **GraphDataset** (`graph_dataset.py`) - the graph dataset: neighbour lookup,
+  top-k selection, category/sort columns, `graph_max_len`, `top_k`, `add_x`;
+  supports `with_window(t_start, t_end)` temporal slicing, which eval depends
+  on.
 
-Task-specific variants override `_format_y` mostly:
+Text datasets return `TokenBatch`/`TextSequenceBatch`/`EmbeddedSequenceBatch`
+per example:
 
-- **BinaryThresholdDataset** - binarises a continuous target at `theta`
-  (inclusive).
-- **BinaryCategorialDataset** - binary labels from categorical columns.
-- **OrdinalDataset** - bins a continuous target into ordinal classes via
-  `boundaries`; also returns `y_orig`.
-- **LogRegressDataset** - log-transformed regression target.
 - **TextTokenDataset** - concatenates requested token columns (e.g.
   `title abstract_tokens`) for plain sequence classification. No graph
   neighbourhood. Suits TransformerClass-style models.
-- **GenerativePretrainDataset(2)** - language-modelling style datasets for
-  pretraining.
+- **TextSequenceDataset** - the same token loading without a separate target
+  column: the target is `x` itself (sequence-to-sequence serving).
+- **EmbeddedSequenceDataset** - reads an already-embedded `(T, D)` sequence
+  column instead of token ids; the model performs no embedding lookup.
 
-Graph datasets build citation-graph neighbourhoods per example:
+Retrieval datasets:
 
-- **CitationGraphDataset** (`citation_graph_dataset.py`) - the full-featured
-  graph dataset: neighbour lookup, top-k selection, category/sort columns.
-- **GraphDataset** (`graph_dataset.py`) - generic base with `graph_max_len`,
-  `top_k`, `add_x`; supports `with_window(t_start, t_end)` temporal slicing,
-  which eval depends on.
-- **OrdinalGraphDataset**, **BinaryThresholdGraphDataset** - task heads on top
-  of graph serving.
+- **RetrievalDataset** (`retrieval_dataset.py`) - `TextTokenDataset` behaviour
+  under a distinct class so retrieval runs are identifiable in configs and
+  logs.
+- **VectorStoreDataset** - an in-memory vector database over a precomputed
+  embedding column (FAISS when available, torch matmul otherwise), optionally
+  exposing ids, publication dates (recency filter) and concatenated token
+  texts for the retrieved rows.
+- **EmbeddingDataset** - row-per-example serving of a precomputed embedding
+  column with the thresholded target and id, for models that consume raw
+  embeddings.
+
+Columnar datasets share `data/datasets/ipc_cache.py`: each dataset writes one
+Arrow IPC file per column under `<cache_root>/hot/<name>/` (streamed with
+`sink_ipc`), reuses them when the recorded manifest matches and
+`auto_remove=False`, and otherwise rebuilds them.
 
 ## Samplers (`data/samplers/`)
 
