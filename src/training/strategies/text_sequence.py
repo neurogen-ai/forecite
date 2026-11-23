@@ -3,15 +3,18 @@ import sys
 from pathlib import Path
 from typing import Protocol, TypeVar, cast
 
-import numpy as np
 import torch
 from rouge_score import rouge_scorer
-from sacrebleu import corpus_bleu
 from torch import Tensor
 from transformers import AutoTokenizer
 
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
+from training.tracking.text_metrics_worker import (
+    TextMetricsJob,
+    TextMetricsWorker,
+    compute_text_metrics,
+)
 
 from .base import BaseStrategy, StrategyConfig
 
@@ -72,6 +75,11 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
     logits in tracker stores is too memory intensive.
     """
 
+    # Set in ``__init__``; the class defaults keep ``object.__new__`` test
+    # instances (and the synchronous fallback) working.
+    _worker: TextMetricsWorker | None = None
+    _copy_stream: torch.cuda.Stream | None = None
+
     def __init__(self, config):
         super().__init__(config)
         t_name = "openai/gpt-oss-120b"
@@ -85,6 +93,17 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         self.rouge = rouge_scorer.RougeScorer(
             ["rouge1", "rouge2", "rougeL"],
             use_stemmer=True,
+        )
+
+        self._worker = TextMetricsWorker(
+            tokenizer=self.tokenizer,
+            rouge=self.rouge,
+            tracker=self.tracker,
+        )
+        # Dedicated D2H stream for the metrics copy, distinct from the H2D
+        # stream (``self.stream``) and the compute stream.
+        self._copy_stream = (
+            torch.cuda.Stream() if self.device.type == "cuda" else None
         )
 
     def move_to_device(self, batch: TextSequenceBatch) -> TextSequenceBatch:
@@ -102,58 +121,102 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         batch: TextSequenceBatch,
         loss_item: float,
     ) -> None:
-        """Log token-level reconstruction metrics computed online.
+        """Hand one batch's text metrics to the background worker.
 
-        The ``(B, T, V)`` logits are reduced to scalars here and never enter
-        a tracker store. ``loss_item`` is the token-mean cross-entropy with
-        padding already ignored by the loss, so ``exp(loss)`` is the
-        token-level perplexity. Weights are non-padding token counts, making
-        the epoch aggregate token-weighted rather than batch-weighted.
+        Only the argmax runs here: the ``(B, T, V)`` logits are reduced to
+        ``(B, T)`` predictions on the main stream and copied to pinned host
+        memory on ``self._copy_stream``. Decoding, ROUGE and BLEU run on the
+        worker (see :mod:`training.tracking.text_metrics_worker`). When no
+        worker is configured the computation runs synchronously, which keeps
+        the ``object.__new__`` test harness working.
         """
-        n_tokens = int(batch.mask.sum().item())
-        if n_tokens == 0:
-            return
-
-        try:
-            perplexity = math.exp(loss_item)
-        except OverflowError:
-            perplexity = float("inf")
-        self.tracker.log_metric(f"{prefix}_perplexity", perplexity, n_tokens)
-
         with torch.no_grad():
             preds = out.logits.detach().argmax(dim=-1)
-            correct = int(((preds == batch.y) & batch.mask).sum().item())
-        self.tracker.log_metric(
-            f"{prefix}_token_accuracy", correct / n_tokens, n_tokens
-        )
 
-        preds_text = self.tokenizer.batch_decode(
-            preds.cpu(),
-            skip_special_tokens=True,
-        )
-        targets_text = self.tokenizer.batch_decode(
-            batch.y.detach().cpu(),
-            skip_special_tokens=True,
-        )
+        job = self._metrics_job(prefix, preds, batch, loss_item)
+        if self._worker is None:
+            compute_text_metrics(
+                job.prefix,
+                job.loss_item,
+                job.preds,
+                job.y,
+                job.mask,
+                job.batch_size,
+                self.tokenizer,
+                self.rouge,
+                self.tracker,
+            )
+        else:
+            self._worker.submit(job)
 
-        scores = [
-            self.rouge.score(ref, pred) for pred, ref in zip(preds_text, targets_text)
-        ]
+    def _metrics_job(
+        self,
+        prefix: str,
+        preds: Tensor,
+        batch: TextSequenceBatch,
+        loss_item: float,
+    ) -> TextMetricsJob:
+        """Materialise one batch's metric inputs on the host.
 
-        for name in ["rouge1", "rouge2", "rougeL"]:
-            self.tracker.log_metric(
-                f"{prefix}_{name}_f1",
-                np.mean([s[name].fmeasure for s in scores]).item(),
-                batch.x.shape[0],
+        On CUDA the transfer is a non-blocking copy on ``self._copy_stream``,
+        recorded behind an event the worker waits on; ``record_stream`` keeps
+        the source tensors alive until the copy retires. On CPU it is a plain
+        synchronous copy.
+        """
+        y = batch.y.detach()
+        mask = batch.mask
+        batch_size = int(preds.shape[0])
+
+        copy_stream = self._copy_stream
+        if copy_stream is None:
+            return TextMetricsJob(
+                prefix=prefix,
+                loss_item=loss_item,
+                preds=preds.cpu(),
+                y=y.cpu(),
+                mask=mask.cpu(),
+                batch_size=batch_size,
             )
 
-        # BLEU: corpus-level score for this batch
-        bleu_score = corpus_bleu(
-            preds_text,
-            [targets_text],
-        ).score
+        preds_cpu = torch.empty(preds.shape, dtype=preds.dtype, pin_memory=True)
+        y_cpu = torch.empty(y.shape, dtype=y.dtype, pin_memory=True)
+        mask_cpu = torch.empty(mask.shape, dtype=mask.dtype, pin_memory=True)
 
-        self.tracker.log_metric(f"{prefix}_bleu", bleu_score, batch.x.shape[0])
+        # Capture the producing stream *before* entering the copy-stream
+        # context: inside it ``current_stream()`` is ``copy_stream`` and the
+        # wait below would be a no-op, letting the D2H race the argmax.
+        main_stream = torch.cuda.current_stream()
+        event = torch.cuda.Event()
+        with torch.cuda.stream(copy_stream):
+            copy_stream.wait_stream(main_stream)
+            preds_cpu.copy_(preds, non_blocking=True)
+            y_cpu.copy_(y, non_blocking=True)
+            mask_cpu.copy_(mask, non_blocking=True)
+            event.record(copy_stream)
+
+        preds.record_stream(copy_stream)
+        y.record_stream(copy_stream)
+        mask.record_stream(copy_stream)
+
+        return TextMetricsJob(
+            prefix=prefix,
+            loss_item=loss_item,
+            preds=preds_cpu,
+            y=y_cpu,
+            mask=mask_cpu,
+            batch_size=batch_size,
+            event=event,
+        )
+
+    def flush_metrics(self) -> None:
+        """Block until the background worker has logged every pending batch."""
+        if self._worker is not None:
+            self._worker.flush()
+
+    def close(self) -> None:
+        """Stop the background worker (idempotent)."""
+        if self._worker is not None:
+            self._worker.close()
 
     def training_step(self, batch: TextSequenceBatch) -> float:
         """One training step: forward, backward, optimizer step, logging."""

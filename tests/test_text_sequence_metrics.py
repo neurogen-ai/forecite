@@ -7,6 +7,7 @@ with a recording tracker stub, mirroring ``test_id_feed.py``.
 
 import math
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -14,6 +15,7 @@ import torch
 import training.strategies.base  # noqa: F401 — breaks circular import
 from data.datasets.types import TextSequenceBatch
 from training.strategies.text_sequence import TextSequenceStrategy
+from training.tracking.text_metrics_worker import TextMetricsWorker
 
 
 class RecordingTracker:
@@ -108,6 +110,8 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
     strategy.device = torch.device("cpu")
     strategy.stream = nullcontext()
     strategy.stream_sync = lambda: None
+    strategy._worker = None
+    strategy._copy_stream = None
     strategy.accumulation_steps = 2  # one batch never steps the optimizer
     strategy.examples_per_epoch = 4
     strategy.epoch_i = 1
@@ -176,3 +180,116 @@ def test_training_step_raises_on_inf_loss() -> None:
 
     with pytest.raises(RuntimeError, match="Loss is NaN"):
         strategy.training_step(_make_batch())
+
+
+def _attach_worker(strategy: TextSequenceStrategy) -> TextMetricsWorker:
+    worker = TextMetricsWorker(
+        tokenizer=strategy.tokenizer,
+        rouge=strategy.rouge,
+        tracker=strategy.tracker,
+    )
+    strategy._worker = worker
+    return worker
+
+
+def test_metrics_job_waits_copy_stream_on_producer(monkeypatch) -> None:
+    """The D2H must wait on the producing stream, not the copy stream.
+
+    Regression guard: ``copy_stream.wait_stream(torch.cuda.current_stream())``
+    evaluated inside ``with torch.cuda.stream(copy_stream):`` is a self-wait,
+    which lets the copy race the argmax that produced ``preds``.
+    """
+    import training.strategies.text_sequence as ts
+
+    class _FakeStream:
+        def __init__(self) -> None:
+            self.waited_on: list[object] = []
+
+        def wait_stream(self, other: object) -> None:
+            self.waited_on.append(other)
+
+    class _FakeEvent:
+        def __init__(self) -> None:
+            self.recorded_on: object | None = None
+
+        def record(self, stream: object) -> None:
+            self.recorded_on = stream
+
+    class _FakeTensor:
+        def __init__(self, shape, dtype=None) -> None:
+            self.shape = shape
+            self.dtype = dtype
+            self.recorded_streams: list[object] = []
+
+        def copy_(self, src, non_blocking=False):  # noqa: ARG002
+            return self
+
+        def record_stream(self, stream) -> None:
+            self.recorded_streams.append(stream)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self
+
+    state: dict[str, object] = {"current": None}
+    main_stream = _FakeStream()
+    copy_stream = _FakeStream()
+
+    class _StreamContext:
+        def __init__(self, stream) -> None:
+            self.stream = stream
+
+        def __enter__(self) -> None:
+            state["current"] = self.stream
+
+        def __exit__(self, *exc: object) -> bool:
+            state["current"] = None
+            return False
+
+    monkeypatch.setattr(
+        ts.torch.cuda, "current_stream", lambda: state["current"] or main_stream
+    )
+    monkeypatch.setattr(ts.torch.cuda, "stream", lambda stream: _StreamContext(stream))
+    monkeypatch.setattr(ts.torch.cuda, "Event", _FakeEvent)
+    monkeypatch.setattr(
+        ts.torch,
+        "empty",
+        lambda *args, **kwargs: _FakeTensor(args[0], kwargs.get("dtype")),
+    )
+
+    strategy = object.__new__(TextSequenceStrategy)
+    strategy._copy_stream = copy_stream
+    preds = _FakeTensor((2, 3))
+    y = _FakeTensor((2, 3))
+    mask = _FakeTensor((2, 3))
+    batch = SimpleNamespace(y=y, mask=mask)
+
+    job = strategy._metrics_job("train", preds, batch, 0.5)
+
+    assert copy_stream.waited_on == [main_stream]
+    assert job.event is not None
+    # The event is recorded on the copy stream, after the copies, and every
+    # source tensor is pinned to that stream for allocator lifetime safety.
+    assert job.event.recorded_on is copy_stream
+    assert preds.recorded_streams == [copy_stream]
+    assert y.recorded_streams == [copy_stream]
+    assert mask.recorded_streams == [copy_stream]
+
+
+def test_worker_path_logs_metrics_after_flush() -> None:
+    """The async path defers text metrics to the worker until ``flush``."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    _attach_worker(strategy)
+    try:
+        strategy.training_step(_make_batch())
+        strategy.flush_metrics()
+    finally:
+        strategy.close()
+
+    assert tracker.metrics["train_perplexity"] == (
+        pytest.approx(math.exp(0.5)),
+        4,
+    )
+    assert tracker.metrics["train_token_accuracy"] == (pytest.approx(1.0), 4)

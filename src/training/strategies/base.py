@@ -37,6 +37,10 @@ class Strategy(Protocol[T_Batch]):
 
     def validation_step(self, batch: T_Batch) -> float: ...
 
+    def flush_metrics(self) -> None: ...
+
+    def close(self) -> None: ...
+
     def scheduler_step(self) -> None: ...
 
     def load_optimizer_state(
@@ -135,6 +139,18 @@ class BaseStrategy(ABC, Generic[T_Batch]):
 
     @abstractmethod
     def move_to_device(self, batch: T_Batch) -> T_Batch: ...
+
+    def flush_metrics(self) -> None:
+        """Flush any asynchronous metric work (default: nothing to flush).
+
+        Strategies that compute metrics on a background worker override this
+        so the engine can drain them before ``report``/``clear``.
+        """
+        return
+
+    def close(self) -> None:
+        """Release strategy-owned resources (default: nothing to release)."""
+        return
 
     def scheduler_step(self) -> None:
         """Advance the learning-rate scheduler once per epoch."""

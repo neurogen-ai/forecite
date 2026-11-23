@@ -247,6 +247,8 @@ def _make_experiment(
         training_step=lambda batch: None,
         scheduler_step=lambda: None,
         validation_step=lambda batch: None,
+        flush_metrics=lambda: None,
+        close=lambda: None,
     )
     return SimpleNamespace(
         epochs=epochs,

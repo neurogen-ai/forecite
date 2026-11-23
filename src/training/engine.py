@@ -151,6 +151,9 @@ class Engine[T_Batch: _HasBatchSize]:
                 self._step0_logged = True
             self._advance(0, advance=self._batch_size(batch))
 
+        # Drain any background metric work before the epoch is reported.
+        strategy.flush_metrics()
+
     def eval_epoch(
         self,
         epoch: int,
@@ -171,6 +174,8 @@ class Engine[T_Batch: _HasBatchSize]:
             _ = strategy.validation_step(batch)
             self._advance(1, advance=self._batch_size(batch))
 
+        # Drain val metrics before the tracker reduces the epoch.
+        strategy.flush_metrics()
         self.experiment.tracker.calc_metrics(prefix="val", step=epoch)
 
     def fit(self, *, start_epoch: int, run_id: str) -> dict[str, float] | None:
@@ -250,6 +255,9 @@ class Engine[T_Batch: _HasBatchSize]:
                         ),
                     )
                     break
+        # Stop any background worker now that the run is done; daemon threads
+        # would otherwise outlive a completed run.
+        strategy.close()
         self._log_best_tags()
         return last_metrics
 
