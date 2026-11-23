@@ -8,6 +8,7 @@ apps.
 
 from __future__ import annotations
 
+from logging import getLogger
 from typing import Protocol, TypeVar
 
 import mlflow
@@ -17,9 +18,14 @@ from torch.utils.data import DataLoader
 
 from config.experiment import Experiment
 from config.runtime import RunContext
+from training.callbacks.early_stop import EarlyStopper
 from training.checkpointing import Checkpoint
 from training.tracking.best_metrics import BestState, update_best
 from training.tracking.log_lrs import log_lrs
+from utils.logging import setup_logger
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
 
 
 class _HasBatchSize(Protocol):
@@ -48,6 +54,7 @@ class Engine[T_Batch: _HasBatchSize]:
         progress: ProgressBars = None,
         initial_best: BestState | None = None,
         top_directions: dict[str, str] | None = None,
+        early_stopper: EarlyStopper | None = None,
     ) -> None:
         self.experiment = experiment
         self.runtime = runtime
@@ -58,6 +65,15 @@ class Engine[T_Batch: _HasBatchSize]:
         self._best: BestState = dict(initial_best) if initial_best else {}
         self._top_directions = top_directions
         self._step0_logged = False
+        # Engine-owned early stopping: the pipeline hands in a stopper built
+        # from the job's reference-run config; the pipeline reads the stop
+        # state back off the engine after ``fit`` to set the run outcome and
+        # MLflow tags.
+        self._early_stopper = early_stopper
+        self.stopped_early = False
+        self.stop_metric: str | None = None
+        self.stop_epoch: int | None = None
+        self.stop_reason: str | None = None
 
         if progress is not None:
             self._epoch_task = progress[0].add_task(
@@ -167,6 +183,11 @@ class Engine[T_Batch: _HasBatchSize]:
         strategy = self.experiment.strategy
         last_metrics: dict[str, float] | None = None
 
+        if self._early_stopper is not None:
+            # Best-effort cache warm; a failure is only fatal once we need a
+            # baseline at the end of an epoch (see below).
+            _ = self._early_stopper.prime()
+
         for epoch in range(start_epoch, start_epoch + self.experiment.epochs):
             log_lrs(strategy.scheduler, epoch)
             self.train_epoch(epoch)
@@ -201,6 +222,34 @@ class Engine[T_Batch: _HasBatchSize]:
                 self._log_best(metrics, epoch)
             self.experiment.tracker.clear()
             self._advance_epoch()
+
+            if self._early_stopper is not None:
+                if not self._early_stopper.refresh(epoch):
+                    logger.error(
+                        "Early stopping: no reference cache available; "
+                        "ending run at epoch %d",
+                        epoch,
+                    )
+                    self.stopped_early = True
+                    self.stop_reason = "reference_unavailable"
+                    break
+                if metrics and self._early_stopper.should_stop(metrics, epoch):
+                    self.stopped_early = True
+                    self.stop_metric = self._early_stopper.stop_metric
+                    self.stop_epoch = self._early_stopper.stop_epoch
+                    self.stop_reason = "threshold"
+                    logger.warning(
+                        "Early stopping at epoch %d: metric %r outside its "
+                        "threshold for %d consecutive evaluation(s)",
+                        epoch,
+                        self.stop_metric,
+                        next(
+                            rule.patience
+                            for rule in self._early_stopper.config.rules
+                            if rule.metric == self.stop_metric
+                        ),
+                    )
+                    break
         self._log_best_tags()
         return last_metrics
 
