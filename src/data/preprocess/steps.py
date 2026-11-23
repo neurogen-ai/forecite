@@ -9,9 +9,10 @@ from __future__ import annotations
 import dataclasses
 import logging
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Literal, Union, cast, get_type_hints
+from typing import Any, Literal, Union, cast, get_origin, get_type_hints
 
 __all__ = [
+    "ByteEncodingStep",
     "CleanStep",
     "DropNaStep",
     "EmbedStep",
@@ -64,7 +65,15 @@ class DropNaStep:
     cols: tuple[str, ...]
 
 
-PipelineStep = Union[CleanStep, TokeniseStep, EmbedStep, DropNaStep]
+@dataclass(frozen=True, kw_only=True)
+class ByteEncodingStep:
+    tag: Literal["byte_encoding"] = "byte_encoding"
+    cols: tuple[str, ...]
+
+
+PipelineStep = Union[
+    CleanStep, TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep
+]
 
 _STEP_TYPES: dict[str, type[PipelineStep]] = {
     s.tag: s  # type: ignore[attr-defined]
@@ -93,6 +102,8 @@ def step_to_dict(step: PipelineStep) -> dict[str, Any]:
 def _coerce(name: str, cls: type[PipelineStep], value: Any) -> Any:
     """Reconstruct nested dataclass fields (e.g. CleanStep.trim) from dicts."""
     typ = get_type_hints(cls)[name]
+    if get_origin(typ) is tuple and isinstance(value, list):
+        return tuple(value)
     inner = getattr(typ, "__args__", ())
     types = tuple(t for t in (typ, *inner) if dataclasses.is_dataclass(t))
     if types and isinstance(value, dict):

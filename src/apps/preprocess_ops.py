@@ -8,11 +8,13 @@ Op spec format is ``<kind>:<colspec>`` where ``colspec`` is a comma-
 separated list of column names, e.g.::
 
     --op "clean:text" --op "dropna:title,abstract" --op "embed:text"
+    --op "byte-encoding:title,abstract"
 
 Per-op params are consumed in order via cursors: each op of a kind takes
 the next value from its kind's param lists; defaults apply once the list
 is exhausted. ``tokeniser`` applies to the most recent tokenise op;
 ``embedder_key`` / ``embedder_kwargs_json`` to the most recent embed op.
+``byte-encoding`` takes no per-op params and writes ``<col>_bytes``.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = ["_parse_ops"]
 
-_KINDS = {"clean", "dropna", "tokenise", "embed"}
+_KINDS = {"clean", "dropna", "tokenise", "embed", "byte-encoding"}
 _LANG_POLICIES = {"mark", "drop", "off"}
 _DEFAULT_EMBEDDER_KEY = "minilm"
 
@@ -74,6 +76,7 @@ def _parse_ops(
     Raises :class:`typer.BadParameter` on any validation error.
     """
     from data.preprocess.steps import (
+        ByteEncodingStep,
         CleanStep,
         DropNaStep,
         EmbedStep,
@@ -156,6 +159,8 @@ def _parse_ops(
                 embedder_kwargs={},
             )
             steps.append(last_embed)
+        elif kind == "byte-encoding":
+            steps.append(ByteEncodingStep(cols=cols))
         else:  # dropna
             steps.append(DropNaStep(cols=cols))
 

@@ -5,6 +5,7 @@ import dataclasses
 import pytest
 
 from src.data.preprocess.steps import (
+    ByteEncodingStep,
     CleanStep,
     DropNaStep,
     EmbedStep,
@@ -60,7 +61,14 @@ def test_drop_na_step_roundtrip() -> None:
     assert step_from_dict(step_to_dict(s)) == s
 
 
-@pytest.mark.parametrize("cls", [CleanStep, TokeniseStep, EmbedStep, DropNaStep])
+def test_byte_encoding_step_roundtrip() -> None:
+    s = ByteEncodingStep(cols=("a", "b"))
+    assert step_from_dict(step_to_dict(s)) == s
+
+
+@pytest.mark.parametrize(
+    "cls", [CleanStep, TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep]
+)
 def test_steps_are_frozen(cls) -> None:  # type: ignore[no-untyped-def]
     assert cls.__dataclass_params__.frozen  # type: ignore[attr-defined]
 

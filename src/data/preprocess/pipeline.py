@@ -27,6 +27,7 @@ from data.preprocess.embed_dtype import polars_dtype_for_shape
 from data.preprocess.embed_registry import embedder_config
 from data.preprocess.model_ref import parse_model_ref
 from data.preprocess.steps import (
+    ByteEncodingStep,
     CleanStep,
     DropNaStep,
     EmbedStep,
@@ -153,11 +154,36 @@ def _run_embed(
     ])
 
 
+def _run_byte_encoding(
+    lf: pl.LazyFrame,
+    step: ByteEncodingStep,
+    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
+) -> pl.LazyFrame:
+    del ctx
+    schema = lf.collect_schema()
+    exprs: list[pl.Expr] = []
+    for col in step.cols:
+        dtype = schema[col]
+        if dtype == pl.Binary:
+            expr = pl.col(col)
+        elif dtype == pl.String:
+            # Polars' ``str.encode`` only does hex/base64; a Binary cast is
+            # the native UTF-8 bytes reinterpretation.
+            expr = pl.col(col).cast(pl.Binary)
+        else:
+            # Canonical text bytes for every other scalar dtype. Nested
+            # types have no native String cast and surface a Polars error.
+            expr = pl.col(col).cast(pl.String).cast(pl.Binary)
+        exprs.append(expr.alias(f"{col}_bytes"))
+    return lf.with_columns(exprs)
+
+
 HANDLERS: dict[type[PipelineStep], Callable[..., pl.LazyFrame]] = {
     CleanStep: run_clean,
     DropNaStep: _run_drop_na,
     TokeniseStep: _run_tokenise,
     EmbedStep: _run_embed,
+    ByteEncodingStep: _run_byte_encoding,
 }
 
 

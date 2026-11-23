@@ -17,6 +17,7 @@ from .model_ref import (
 )
 from .models import MODEL_REGISTRY, ModelSpec, ModelStore, register_model
 from .steps import (
+    ByteEncodingStep,
     CleanStep,
     DropNaStep,
     EmbedStep,
@@ -31,6 +32,7 @@ __all__ = [
     "BANNED_NAME_CHARS",
     "DEFAULT_SCHEME",
     "SCHEMES",
+    "ByteEncodingStep",
     "CleanStep",
     "DropNaStep",
     "EMBEDDERS",
