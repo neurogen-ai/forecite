@@ -324,6 +324,7 @@ _train_cls_kwargs: dict[str, Any] = dict(
     secrets=_SECRETS,
     timeout=_TRAIN_TIMEOUT,
     scaledown_window=30,
+    max_containers=1,
 )
 
 
