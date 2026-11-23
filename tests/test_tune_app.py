@@ -309,6 +309,39 @@ def test_passthrough_omits_early_stop_when_disabled() -> None:
     assert "--early-stop" not in omitted
 
 
+def test_passthrough_forwards_early_stop_align_step() -> None:
+    """--early-stop-align-step rides along only when early stop is on."""
+    from apps.tune import _passthrough
+
+    off = _passthrough(
+        None, True, True, None, None, None, True, ["val_accuracy"], 0.05, 5, [], []
+    )
+    assert "--early-stop-align-step" not in off
+
+    on = _passthrough(
+        None,
+        True,
+        True,
+        None,
+        None,
+        None,
+        True,
+        ["val_accuracy"],
+        0.05,
+        5,
+        [],
+        [],
+        True,
+    )
+    assert "--early-stop-align-step" in on
+
+    # Disabled early stop swallows the flag even when align_step is true.
+    disabled = _passthrough(
+        None, True, True, None, None, None, False, [], 0.05, 5, [], [], True
+    )
+    assert "--early-stop-align-step" not in disabled
+
+
 def test_temp_file_deleted_when_the_train_launch_fails(
     sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -103,6 +103,11 @@ def main(
         "--early-stop-run-name",
         help="Forwarded to train: reference run name; repeatable",
     ),
+    early_stop_align_step: bool = typer.Option(
+        False,
+        "--early-stop-align-step/--no-early-stop-align-step",
+        help="Forwarded to train: compare reference values at the same epoch",
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -158,13 +163,19 @@ def main(
                 directions=extract_top_directions(
                     default_base_config(experiment).read_bytes()
                 ),
+                align_step=early_stop_align_step,
             )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-    elif early_stop_metric or early_stop_parent_id or early_stop_run_name:
+    elif (
+        early_stop_metric
+        or early_stop_align_step
+        or early_stop_parent_id
+        or early_stop_run_name
+    ):
         raise typer.BadParameter(
-            "--early-stop-metric/--early-stop-parent-id/--early-stop-run-name "
-            "require --early-stop"
+            "--early-stop-metric/--early-stop-align-step/"
+            "--early-stop-parent-id/--early-stop-run-name require --early-stop"
         )
 
     if dry_run:
@@ -258,6 +269,7 @@ def main(
                     early_stop_patience,
                     early_stop_parent_id,
                     early_stop_run_name,
+                    early_stop_align_step,
                 )
                 # `python -m main` cannot resolve this repo's main from the
                 # repo root alone; without PYTHONPATH it would import an
@@ -322,6 +334,7 @@ def _passthrough(
     early_stop_patience: int,
     early_stop_parent_id: list[str],
     early_stop_run_name: list[str],
+    align_step: bool = False,
 ) -> list[str]:
     """The AD7 whitelist: exactly these train flags, nothing else.
 
@@ -350,6 +363,8 @@ def _passthrough(
             args += ["--early-stop-parent-id", parent_id_value]
         for run_name_value in early_stop_run_name:
             args += ["--early-stop-run-name", run_name_value]
+        if align_step:
+            args.append("--early-stop-align-step")
     return args
 
 
