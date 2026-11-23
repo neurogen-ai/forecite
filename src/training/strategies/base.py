@@ -85,6 +85,9 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         self.tracker = config.tracker
         self.device = config.device
         self.stream = config.stream
+        # The injected context hides the real stream (``StreamContext.stream``
+        # on CUDA, absent on ``nullcontext``); keep it for ``stream_sync``.
+        self._cuda_stream = getattr(config.stream, "stream", None)
         self.accumulation_steps = config.accumulation_steps
         self.examples_per_epoch = config.examples_per_epoch
 
@@ -95,9 +98,16 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         self._batch_steps_i: int | None = None
         self._total_steps_i: int | None = None
 
-        self.stream_sync = (
-            torch.cuda.synchronize if torch.cuda.is_available() else lambda: None
-        )
+    def stream_sync(self) -> None:
+        """Order the caller's stream behind this strategy's H2D stream.
+
+        ``move_to_device`` copies on ``self.stream``; the forward then runs on
+        the caller's stream. Waiting only on that stream lets the next batch's
+        H2D overlap the current step's backward, whereas
+        ``torch.cuda.synchronize`` would drain the whole device.
+        """
+        if self._cuda_stream is not None:
+            torch.cuda.current_stream().wait_stream(self._cuda_stream)
 
     def configure_optimizers(self) -> tuple[Optimizer, LRScheduler]:
         """Build optimizer + scheduler from the injected specs (F4/J2)."""
