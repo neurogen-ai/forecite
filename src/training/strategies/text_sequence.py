@@ -10,6 +10,7 @@ from transformers import AutoTokenizer
 
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
+from data.tokenisers import is_local_tokenizer, resolve_tokenizer
 from training.tracking.text_metrics_worker import (
     TextMetricsJob,
     TextMetricsWorker,
@@ -82,12 +83,17 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
 
     def __init__(self, config):
         super().__init__(config)
-        t_name = "openai/gpt-oss-120b"
+        model_cfg = getattr(self.model, "cfg", None)
+        t_name = getattr(model_cfg, "tokenizer_name", "openai/gpt-oss-120b")
         pth = Path("./tmp/") / t_name
-        if pth.exists():
+        if is_local_tokenizer(t_name):
+            # Always rebuild local tokenizers; the ./tmp cache is for Hub
+            # downloads and a stale local build would otherwise win.
+            self.tokenizer = resolve_tokenizer(t_name)
+        elif pth.exists():
             self.tokenizer = AutoTokenizer.from_pretrained(pth)
         else:
-            self.tokenizer = AutoTokenizer.from_pretrained(t_name, use_fast=True)
+            self.tokenizer = resolve_tokenizer(t_name)
             self.tokenizer.save_pretrained(pth)
 
         self.rouge = rouge_scorer.RougeScorer(

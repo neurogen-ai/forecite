@@ -36,10 +36,10 @@ class RHLMTokenizer:
 
     def _ensure_loaded(self) -> Any:
         if self._tokenizer is None:
-            from transformers import AutoTokenizer
+            from data.tokenisers import resolve_tokenizer
 
             logger.info("RHLMTokenizer: loading tokenizer %r", self.model_name)
-            self._tokenizer = AutoTokenizer.from_pretrained(
+            self._tokenizer = resolve_tokenizer(
                 self.model_name,
                 cache_dir=self.cache_dir,
             )
