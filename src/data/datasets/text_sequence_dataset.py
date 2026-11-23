@@ -217,7 +217,10 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
 
     @override
     def __getitem__(self, idx: int) -> TextSequenceBatch:
-        x: Tensor = self.as_tensor(self.df_x.row(idx)[0])
+        # ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
+        # the embedding lookup and the cross-entropy target both need an
+        # integer type, so normalise every source to ``long``.
+        x: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
 
         if self.pad and x.size(0) < self.max_len:
             x = nn.functional.pad(
