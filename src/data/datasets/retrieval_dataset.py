@@ -75,6 +75,7 @@ class VectorStoreDatasetConfig(BaseModel):
     # own precomputed abstract embedding, gathered by ``TokenBatch.id``).
     id_col: str | None = None
     name: str
+    auto_remove: bool = True
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @model_validator(mode="after")
@@ -176,9 +177,7 @@ class VectorStoreDataset(Dataset):
                 "needed": needed,
                 "source": source_stamp(files),
             },
-            # No ``auto_remove`` knob on these configs: reuse the cache
-            # whenever the manifest still matches.
-            auto_remove=False,
+            auto_remove=config.auto_remove,
         )
         # Rebuild the working frame from the memory-mapped parts so the
         # tensor/FAISS code below is unchanged; row alignment holds by
@@ -378,6 +377,7 @@ class EmbeddingDatasetConfig(BaseModel):
     max_rows: int | None = None
     subsample: int | None = None
     name: str
+    auto_remove: bool = True
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
@@ -460,9 +460,7 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
                 "needed": needed,
                 "source": source_stamp(files),
             },
-            # No ``auto_remove`` knob on these configs: reuse the cache
-            # whenever the manifest still matches.
-            auto_remove=False,
+            auto_remove=config.auto_remove,
         )
         # Rebuild the working frame from the memory-mapped parts; row
         # alignment holds by construction (one column per part, same scan).
