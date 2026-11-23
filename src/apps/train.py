@@ -150,6 +150,12 @@ def main(
         "--early-stop-run-name",
         help="Reference run name; repeatable. OR-combined with parent ids",
     ),
+    early_stop_align_step: bool = typer.Option(
+        False,
+        "--early-stop-align-step/--no-early-stop-align-step",
+        help="Compare reference values at the same epoch (step) instead of "
+        "each reference run's latest value",
+    ),
 ) -> None:
     """Train an experiment using dependency-injected configuration."""
     assert not (run_name and run_suffix), (
@@ -213,13 +219,19 @@ def main(
                 parent_ids=early_stop_parent_id,
                 run_names=early_stop_run_name,
                 directions=extract_top_directions(config_override),
+                align_step=early_stop_align_step,
             )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-    elif early_stop_metric or early_stop_parent_id or early_stop_run_name:
+    elif (
+        early_stop_metric
+        or early_stop_align_step
+        or early_stop_parent_id
+        or early_stop_run_name
+    ):
         raise typer.BadParameter(
-            "--early-stop-metric/--early-stop-parent-id/--early-stop-run-name "
-            "require --early-stop"
+            "--early-stop-metric/--early-stop-align-step/"
+            "--early-stop-parent-id/--early-stop-run-name require --early-stop"
         )
 
     job = TrainJob(
