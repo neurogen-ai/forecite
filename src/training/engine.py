@@ -182,8 +182,9 @@ class Engine[T_Batch: _HasBatchSize]:
         """Run the full training schedule.
 
         The loop mirrors the historical ``apps/train.py`` flow lifted here in
-        phase 5: train -> scheduler step -> checkpoint -> eval -> metric report.
-        Returns the final epoch's reported metrics (``None`` when no epochs ran).
+        phase 5: train -> scheduler step -> eval -> metric report -> early-stop
+        check -> checkpoint.  The checkpoint is written last so an early-stopped
+        run leaves no checkpoint for the stopping epoch.
         """
         strategy = self.experiment.strategy
         last_metrics: dict[str, float] | None = None
@@ -197,17 +198,6 @@ class Engine[T_Batch: _HasBatchSize]:
             log_lrs(strategy.scheduler, epoch)
             self.train_epoch(epoch)
             strategy.scheduler_step()
-
-            if self.experiment.checkpoint_interval > 0 and epoch % self.experiment.checkpoint_interval == 0:
-                state = Checkpoint(
-                    model=self.experiment.model.state_dict(),
-                    optimizer=strategy.optimizer.state_dict(),
-                    scheduler=strategy.scheduler.state_dict(),
-                    epoch=epoch,
-                )
-                _ = self.experiment.checkpoints.save(
-                    state=state, run_id=run_id
-                )
 
             if self.experiment.eval_interval > 0 and epoch % self.experiment.eval_interval == 0:
                 self.eval_epoch(epoch)
@@ -255,6 +245,19 @@ class Engine[T_Batch: _HasBatchSize]:
                         ),
                     )
                     break
+
+            # Save only after the early-stop decision: a stopped run must not
+            # leave a checkpoint for the epoch that triggered the stop.
+            if self.experiment.checkpoint_interval > 0 and epoch % self.experiment.checkpoint_interval == 0:
+                state = Checkpoint(
+                    model=self.experiment.model.state_dict(),
+                    optimizer=strategy.optimizer.state_dict(),
+                    scheduler=strategy.scheduler.state_dict(),
+                    epoch=epoch,
+                )
+                _ = self.experiment.checkpoints.save(
+                    state=state, run_id=run_id
+                )
         # Stop any background worker now that the run is done; daemon threads
         # would otherwise outlive a completed run.
         strategy.close()
