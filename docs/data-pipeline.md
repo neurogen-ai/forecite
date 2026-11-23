@@ -119,6 +119,14 @@ Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>"
 --op-tokeniser whitespace`, `--op "embed:<cols>" --op-embedder hf:modernbert-base`,
 `--op "dropna:<cols>"`.
 
+`--op "byte-encoding:<cols>"` writes one `pl.Binary` column per source column,
+named `<col>_bytes`. String columns are cast straight to their raw UTF-8
+bytes (Polars' `str.encode` only does hex/base64, so `cast(pl.Binary)` is the
+native path); every other scalar dtype is cast through `pl.String` to its
+canonical text bytes. Binary input is passed through unchanged. Nulls are
+preserved (not filled), and an existing `<col>_bytes` target is replaced.
+Nested dtypes have no native string cast and raise a Polars error.
+
 ### Embedders (`embed.py`, `embed_huggingface.py`, `embed_modal.py`)
 
 Embedders implement the `TextEmbedder` protocol: `output_shape` plus
