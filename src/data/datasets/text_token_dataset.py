@@ -158,11 +158,7 @@ class TextTokenDataset(Dataset[TokenBatch]):
 
             if self.subsample is not None:
                 logger.info(f"{self.name}: taking {self.subsample} subsamples")
-                lf = (
-                    lf.collect(engine="streaming")
-                    .sample(n=self.subsample, seed=0)
-                    .lazy()
-                )
+                lf = lf.slice(0, self.subsample)
 
             return {stem: lf.select(column) for stem, column in parts.items()}
 

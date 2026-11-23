@@ -440,11 +440,7 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
 
             if config.subsample is not None:
                 logger.info(f"{config.name}: taking {config.subsample} subsamples")
-                lf = (
-                    lf.collect(engine="streaming")
-                    .sample(n=config.subsample, seed=0)
-                    .lazy()
-                )
+                lf = lf.slice(0, config.subsample)
             return {column: lf.select(column) for column in needed}
 
         frames = load_or_build(
