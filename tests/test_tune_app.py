@@ -251,12 +251,62 @@ def test_passthrough_forwards_runtime_when_given() -> None:
     """
     from apps.tune import _passthrough
 
-    forwarded = _passthrough(None, True, True, None, None, "modal")
+    forwarded = _passthrough(
+        None, True, True, None, None, "modal", False, [], 0.05, 5, [], []
+    )
     assert "--runtime" in forwarded
     assert forwarded[forwarded.index("--runtime") + 1] == "modal"
 
-    absent = _passthrough(None, True, True, None, None, None)
+    absent = _passthrough(
+        None, True, True, None, None, None, False, [], 0.05, 5, [], []
+    )
     assert "--runtime" not in absent
+
+
+def test_passthrough_forwards_early_stop_flags() -> None:
+    """_passthrough forwards every early-stop flag when enabled."""
+    from apps.tune import _passthrough
+
+    forwarded = _passthrough(
+        None,
+        True,
+        True,
+        None,
+        None,
+        None,
+        True,
+        ["val_accuracy:0.1:2"],
+        0.2,
+        3,
+        ["p1"],
+        ["r1"],
+    )
+    for flag in (
+        "--early-stop",
+        "--early-stop-metric",
+        "--early-stop-threshold",
+        "--early-stop-patience",
+        "--early-stop-parent-id",
+        "--early-stop-run-name",
+    ):
+        assert flag in forwarded
+    assert (
+        forwarded[forwarded.index("--early-stop-metric") + 1]
+        == "val_accuracy:0.1:2"
+    )
+    assert forwarded[forwarded.index("--early-stop-threshold") + 1] == "0.2"
+    assert forwarded[forwarded.index("--early-stop-patience") + 1] == "3"
+    assert forwarded[forwarded.index("--early-stop-parent-id") + 1] == "p1"
+    assert forwarded[forwarded.index("--early-stop-run-name") + 1] == "r1"
+
+
+def test_passthrough_omits_early_stop_when_disabled() -> None:
+    from apps.tune import _passthrough
+
+    omitted = _passthrough(
+        None, True, True, None, None, None, False, [], 0.05, 5, [], []
+    )
+    assert "--early-stop" not in omitted
 
 
 def test_temp_file_deleted_when_the_train_launch_fails(

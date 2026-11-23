@@ -72,6 +72,37 @@ def main(
         "--runtime",
         help="Forwarded to train: execution backend (local or modal)",
     ),
+    early_stop: bool = typer.Option(
+        False,
+        "--early-stop/--no-early-stop",
+        help="Forwarded to train: enable early stopping",
+    ),
+    early_stop_metric: list[str] = typer.Option(
+        [],
+        "--early-stop-metric",
+        help="Forwarded to train: name[:threshold[:patience]]; repeatable",
+    ),
+    early_stop_threshold: float = typer.Option(
+        0.05,
+        "--early-stop-threshold",
+        help="Forwarded to train: default relative threshold",
+    ),
+    early_stop_patience: int = typer.Option(
+        5,
+        "--early-stop-patience",
+        min=1,
+        help="Forwarded to train: default patience (evaluations)",
+    ),
+    early_stop_parent_id: list[str] = typer.Option(
+        [],
+        "--early-stop-parent-id",
+        help="Forwarded to train: reference parent run id; repeatable",
+    ),
+    early_stop_run_name: list[str] = typer.Option(
+        [],
+        "--early-stop-run-name",
+        help="Forwarded to train: reference run name; repeatable",
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -107,6 +138,33 @@ def main(
             f"{experiment}'s base config declares seed = None (unseeded); "
             "--samples > 1 needs a seeded config because replicates that "
             "differ only by runtime nondeterminism are statistically useless"
+        )
+
+    # Validate the early-stop metric names against the base config's
+    # directions before any run (parent or child) is spawned.
+    if early_stop:
+        from training.callbacks.early_stop import (
+            build_early_stop_config,
+            extract_top_directions,
+        )
+
+        try:
+            build_early_stop_config(
+                specs=early_stop_metric,
+                threshold=early_stop_threshold,
+                patience=early_stop_patience,
+                parent_ids=early_stop_parent_id,
+                run_names=early_stop_run_name,
+                directions=extract_top_directions(
+                    default_base_config(experiment).read_bytes()
+                ),
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif early_stop_metric or early_stop_parent_id or early_stop_run_name:
+        raise typer.BadParameter(
+            "--early-stop-metric/--early-stop-parent-id/--early-stop-run-name "
+            "require --early-stop"
         )
 
     if dry_run:
@@ -188,7 +246,18 @@ def main(
                     cmd += ["--name", run_name]
                 cmd += ["--config-file", tmp_path]
                 cmd += _passthrough(
-                    subsample, progress, gpu, tracking_uri, artifact_loc, runtime_name
+                    subsample,
+                    progress,
+                    gpu,
+                    tracking_uri,
+                    artifact_loc,
+                    runtime_name,
+                    early_stop,
+                    early_stop_metric,
+                    early_stop_threshold,
+                    early_stop_patience,
+                    early_stop_parent_id,
+                    early_stop_run_name,
                 )
                 # `python -m main` cannot resolve this repo's main from the
                 # repo root alone; without PYTHONPATH it would import an
@@ -247,6 +316,12 @@ def _passthrough(
     tracking_uri: str | None,
     artifact_loc: Path | None,
     runtime_name: str | None,
+    early_stop: bool,
+    early_stop_metric: list[str],
+    early_stop_threshold: float,
+    early_stop_patience: int,
+    early_stop_parent_id: list[str],
+    early_stop_run_name: list[str],
 ) -> list[str]:
     """The AD7 whitelist: exactly these train flags, nothing else.
 
@@ -265,6 +340,16 @@ def _passthrough(
         args += ["--artifact-loc", str(artifact_loc)]
     if runtime_name is not None:
         args += ["--runtime", runtime_name]
+    if early_stop:
+        args.append("--early-stop")
+        for spec in early_stop_metric:
+            args += ["--early-stop-metric", spec]
+        args += ["--early-stop-threshold", str(early_stop_threshold)]
+        args += ["--early-stop-patience", str(early_stop_patience)]
+        for parent_id_value in early_stop_parent_id:
+            args += ["--early-stop-parent-id", parent_id_value]
+        for run_name_value in early_stop_run_name:
+            args += ["--early-stop-run-name", run_name_value]
     return args
 
 
