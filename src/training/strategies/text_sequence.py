@@ -174,11 +174,6 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         #        dot.render("computation_graph", format="png", cleanup=True)
         #        quit()
         loss = loss / self.accumulation_steps
-
-        # TODO: add this to a strategy class owned executor
-        if not torch.isfinite(loss).all():
-            raise RuntimeError("Loss is NaN, training collapsed")
-
         loss.backward()
 
         #        for handle in handles:
@@ -193,6 +188,11 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             self.optimizer.zero_grad(set_to_none=True)
 
         loss_cpu_item = loss_cpu.item()
+        # The token-mean loss is materialised on the host for logging anyway;
+        # checking it here avoids a second device sync before ``backward``.
+        if not math.isfinite(loss_cpu_item):
+            raise RuntimeError("Loss is NaN, training collapsed")
+
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         self._log_text_metrics("train", out, batch, loss_cpu_item)
 

@@ -53,6 +53,29 @@ class StubLoss:
         return torch.tensor(self.value, requires_grad=True)
 
 
+class StubTokenizer:
+    """Returns one empty string per input row; decoding is not under test."""
+
+    def batch_decode(self, ids: torch.Tensor, skip_special_tokens: bool = True):
+        return ["" for _ in range(len(ids))]
+
+
+class _RougeScore:
+    def __init__(self, fmeasure: float) -> None:
+        self.fmeasure = fmeasure
+
+
+class StubRouge:
+    """Fixed per-name fmeasures; string scoring is not under test."""
+
+    def score(self, ref: str, pred: str):
+        return {
+            "rouge1": _RougeScore(0.5),
+            "rouge2": _RougeScore(0.4),
+            "rougeL": _RougeScore(0.6),
+        }
+
+
 def _make_batch() -> TextSequenceBatch:
     # 2 examples x 3 positions; 4 positions are real, 2 are padding.
     y = torch.tensor([[0, 1, 2], [3, 0, 1]])
@@ -80,6 +103,8 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
     strategy.model = StubModel(_make_logits(batch.y))
     strategy.loss_fn = StubLoss(loss_value)
     strategy.tracker = tracker
+    strategy.tokenizer = StubTokenizer()
+    strategy.rouge = StubRouge()
     strategy.device = torch.device("cpu")
     strategy.stream = nullcontext()
     strategy.stream_sync = lambda: None
@@ -128,3 +153,26 @@ def test_pad_only_batch_logs_no_token_metrics() -> None:
 
     assert "val_perplexity" not in tracker.metrics
     assert "val_token_accuracy" not in tracker.metrics
+
+
+def test_training_step_logs_finite_loss_without_raising() -> None:
+    strategy, tracker = _make_strategy(loss_value=1.0)
+
+    strategy.training_step(_make_batch())
+
+    assert tracker.metrics["train_loss"] == (pytest.approx(1.0), 2)
+    assert "train_perplexity" in tracker.metrics
+
+
+def test_training_step_raises_on_nan_loss() -> None:
+    strategy, _ = _make_strategy(loss_value=float("nan"))
+
+    with pytest.raises(RuntimeError, match="Loss is NaN"):
+        strategy.training_step(_make_batch())
+
+
+def test_training_step_raises_on_inf_loss() -> None:
+    strategy, _ = _make_strategy(loss_value=float("inf"))
+
+    with pytest.raises(RuntimeError, match="Loss is NaN"):
+        strategy.training_step(_make_batch())

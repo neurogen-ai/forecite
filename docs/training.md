@@ -170,9 +170,11 @@ Supporting modules: `plot_funcs.py` (curve plots), `calc_metrics.py`,
 
 ## Callbacks
 
-Only one lives here today: `callbacks/isnan_async.py` halts training if a loss
-goes NaN. NaN detection is not wired into the Engine automatically; strategies
-or experiments must call it if wanted.
+The `callbacks/` package currently holds early-stopping support only
+(`early_stop.py`). NaN detection is not a callback: each training strategy
+checks `math.isfinite(loss_cpu_item)` on the loss it already materialises for
+logging, so the check adds no extra device sync, and a non-finite loss raises
+`RuntimeError("Loss is NaN, training collapsed")`.
 
 ## Adding a component
 

@@ -1,3 +1,4 @@
+import math
 from typing import Protocol, TypeVar, cast
 
 import torch
@@ -85,6 +86,9 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
             self.optimizer.zero_grad(set_to_none=True)
 
         loss_cpu_item = loss_cpu.item()
+        if not math.isfinite(loss_cpu_item):
+            raise RuntimeError("Loss is NaN, training collapsed")
+
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         self.tracker.process_values(
             (out.logits.detach().clone(), torch.sigmoid(out.logits.detach().clone())),

@@ -109,10 +109,6 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
         loss_cpu = loss.detach().clone()
 
         loss = loss / self.accumulation_steps
-
-        if not torch.isfinite(loss).all():
-            raise RuntimeError("Loss is NaN, training collapsed")
-
         loss.backward()
 
         if (
@@ -124,6 +120,11 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
             self.optimizer.zero_grad(set_to_none=True)
 
         loss_cpu_item = loss_cpu.item()
+        # ``loss_cpu`` is the un-divided loss; it is materialised on the host
+        # for logging anyway, so check it here to avoid a pre-backward sync.
+        if not math.isfinite(loss_cpu_item):
+            raise RuntimeError("Loss is NaN, training collapsed")
+
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         if diffusion_loss is not None:
             self.tracker.log_metric(
