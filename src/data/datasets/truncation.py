@@ -3,6 +3,10 @@
 ``truncate_method`` used to be a free-form ``str``, and ``"drop"`` silently
 filtered out rows longer than ``max_len`` without a trace. This module makes
 the policy an explicit enum and logs affected row counts either way.
+
+Row lengths are measured per column dtype (``length_expr``) so that
+byte-encoded columns are compared by byte count, matching the tensor
+``__getitem__`` builds.
 """
 
 from __future__ import annotations
@@ -21,6 +25,27 @@ _ = setup_logger(logger)
 TruncateMethod = Literal["truncate", "drop", "random"]
 
 
+def length_expr(col: str, dtype: pl.DataType) -> pl.Expr:
+    """Return the row-length expression for ``col`` given its Polars ``dtype``.
+
+    Mirrors ``tensor_extractor``: the length measured here must match the
+    1-D tensor ``__getitem__`` builds. ``pl.Binary`` rows are byte strings, so
+    their length is ``bin.size()``. ``pl.List(pl.Binary)`` rows are joined
+    into one ``bytes`` object by ``_list_binary_tensor``, so their length is
+    the sum of the element sizes; ``list.len()`` would instead count elements
+    (the number of concatenated source columns), not bytes. Every other
+    column is a list and counts elements. Nulls measure as zero so a null row
+    is never counted as over-length.
+    """
+    if dtype == pl.Binary:
+        expr = pl.col(col).bin.size()
+    elif dtype == pl.List(pl.Binary):
+        expr = pl.col(col).list.eval(pl.element().bin.size()).list.sum()
+    else:
+        expr = pl.col(col).list.len()
+    return expr.fill_null(0)
+
+
 def apply_truncation_policy(
     lf: pl.LazyFrame,
     *,
@@ -31,8 +56,9 @@ def apply_truncation_policy(
 ) -> pl.LazyFrame:
     """Apply the truncation policy to ``lf`` and log affected row counts.
 
-    ``limits`` maps list-column names to their maximum length; a row is
-    affected when any listed column exceeds its limit. With
+    ``limits`` maps column names to their maximum length; a row is
+    affected when any listed column exceeds its limit. Lengths are measured
+    by ``length_expr``, so byte-encoded columns count bytes. With
     ``method="drop"`` those rows are removed from the frame; with
     ``method="truncate"`` they are kept (per-item truncation happens in the
     dataset's ``__getitem__``). Either way the count is logged.
@@ -41,9 +67,10 @@ def apply_truncation_policy(
     if not truncate:
         return lf
 
+    schema = lf.collect_schema()
     over = reduce(
         lambda acc, expr: acc | expr,
-        (pl.col(col).list.len() > limit for col, limit in limits.items()),
+        (length_expr(col, schema[col]) > limit for col, limit in limits.items()),
     )
     n_over: int | None = lf.select(over.sum()).collect(engine="streaming").item()
 

@@ -12,6 +12,7 @@ from torch.utils.data import Dataset
 from data.formaters import Formater, GraphFormater
 from data.datasets.ipc_cache import hot_path, load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
+from data.datasets.truncation import length_expr
 from data.sources import DataSource
 from utils import component
 from utils.logging import setup_logger
@@ -209,8 +210,9 @@ class GraphDataset[T_Config](Dataset[CitationGraphDatasetOutput]):
                 lf = lf.filter((pl.col(self.time_col) >= self.t_start))
 
             if self.truncate:
-                over_x = pl.col("x").list.len() > self.max_len
-                over_g = pl.col("graph_x").list.len() > self.graph_max_len
+                schema = lf.collect_schema()
+                over_x = length_expr("x", schema["x"]) > self.max_len
+                over_g = length_expr("graph_x", schema["graph_x"]) > self.graph_max_len
                 over = over_x | over_g
                 n_over: int | None = (
                     lf.select(over.sum()).collect(engine="streaming").item()
