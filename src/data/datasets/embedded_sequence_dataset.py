@@ -33,6 +33,7 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
 
 from data.datasets.ipc_cache import load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
+from data.datasets.tensor_extract import tensor_extractor
 from data.datasets.truncation import TruncateMethod, apply_truncation_policy
 from data.datasets.types import EmbeddedSequenceBatch
 from data.sources import DataSource
@@ -186,6 +187,23 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
         self.df_x = frames["x"]
         self.df_y = frames["y"]
         self.df_id: pl.DataFrame | None = frames.get("id")
+
+        # Row-value -> tensor extractors are chosen from the cached lazy
+        # schema once, so __getitem__ can wrap binary/text/sequence columns
+        # with the same call.
+        self.as_tensor = tensor_extractor(
+            self.df_x.lazy().collect_schema()[self.x_col]
+        )
+        self.as_tensor_y = tensor_extractor(
+            self.df_y.lazy().collect_schema()[self.y_col]
+        )
+        self.as_tensor_id = (
+            tensor_extractor(
+                self.df_id.lazy().collect_schema()[self.id_col]
+            )
+            if self.df_id is not None
+            else None
+        )
         logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
 
     def with_window(
@@ -212,7 +230,7 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
                 "drop_nulls pass should have removed it"
             )
 
-        x = torch.tensor(seq, dtype=torch.float32)
+        x = self.as_tensor(seq)
         if x.dim() == 1:
             # A single pooled embedding is a length-1 sequence.
             x = x.unsqueeze(0)
@@ -244,13 +262,14 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
         x_out[:real] = x[:real]
         mask[:real] = True
 
-        y_raw = torch.tensor(float(self.df_y.row(idx)[0]), dtype=torch.float32)
+        y_raw = self.as_tensor_y(self.df_y.row(idx)[0])
         y = (y_raw > self.theta).float().reshape(1)
 
         id_out = torch.tensor(float("nan"))
         if self.return_id:
             assert self.df_id is not None  # cached when return_id
-            id_out = torch.tensor(self.df_id.row(idx)[0])
+            assert self.as_tensor_id is not None  # set when df_id is cached
+            id_out = self.as_tensor_id(self.df_id.row(idx)[0])
 
         weight: Tensor | None = None
         if self.weights is not None:

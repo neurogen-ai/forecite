@@ -25,6 +25,7 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
 
 from data.datasets.ipc_cache import load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
+from data.datasets.tensor_extract import tensor_extractor
 from data.datasets.truncation import TruncateMethod, apply_truncation_policy
 from data.datasets.types import TextSequenceBatch
 from data.sources import DataSource
@@ -185,6 +186,20 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.df_x = frames["x"]
         self.df_id: pl.DataFrame | None = frames.get("id")
         self.df_date: pl.DataFrame | None = frames.get("date")
+
+        # Row-value -> tensor extractors are chosen from the cached lazy
+        # schema once, so __getitem__ can wrap binary/text/sequence columns
+        # with the same call.
+        self.as_tensor = tensor_extractor(
+            self.df_x.lazy().collect_schema()["x"]
+        )
+        self.as_tensor_id = (
+            tensor_extractor(
+                self.df_id.lazy().collect_schema()[self.id_col]
+            )
+            if self.df_id is not None
+            else None
+        )
         logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
 
     def with_window(
@@ -202,7 +217,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
 
     @override
     def __getitem__(self, idx: int) -> TextSequenceBatch:
-        x: Tensor = torch.tensor(self.df_x.row(idx)[0], dtype=torch.long)
+        x: Tensor = self.as_tensor(self.df_x.row(idx)[0])
 
         if self.pad and x.size(0) < self.max_len:
             x = nn.functional.pad(
@@ -221,7 +236,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         id_out = torch.tensor(float("nan"))
         if self.return_id:
             assert self.df_id is not None  # cached when return_id
-            id_out = torch.tensor(self.df_id.row(idx)[0])
+            assert self.as_tensor_id is not None  # set when df_id is cached
+            id_out = self.as_tensor_id(self.df_id.row(idx)[0])
 
         if self.return_date:
             assert self.time_col is not None  # validated in __init__
