@@ -9,11 +9,14 @@ Cache layout::
 
     <cache_root>/hot/<name>/<column>.ipc
     <cache_root>/hot/<name>/manifest.json
+    <cache_root>/hot/<name>/last_read.txt   (advisory sidecar)
 
 ``cache_root()`` is ``$FORECITE_CACHE_DIR`` when set, else ``./.temp`` (the
 historical location). ``manifest.json`` records the inputs that shape the
 cached frame (time window, filter, column lists, subsample, source file
 stamps) so a stale cache is detected and rebuilt rather than silently served.
+``last_read.txt`` is an advisory sidecar recording the last successful read;
+it never takes part in hit detection.
 """
 
 from __future__ import annotations
@@ -22,14 +25,22 @@ import json
 import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
+from logging import getLogger
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
+from utils.logging import setup_logger
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
+
 DEFAULT_CACHE_ROOT = Path("./.temp")
 CACHE_SUBDIR = "hot"
 MANIFEST_NAME = "manifest.json"
+LAST_READ_NAME = "last_read.txt"
 
 
 def cache_root() -> Path:
@@ -62,6 +73,86 @@ def _dump(manifest: Mapping[str, Any]) -> str:
     return json.dumps(manifest, default=str, sort_keys=True)
 
 
+def _dir_size(path: Path) -> int:
+    """Bytes on disk under ``path`` (the cache dir only, never the source)."""
+    total = 0
+    for file in path.rglob("*"):
+        if file.is_file():
+            try:
+                total += file.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _human_bytes(size: int) -> str:
+    """Compact human-readable size for log lines."""
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GiB"
+
+
+def _written_at(path: Path) -> str:
+    """ISO-8601 UTC mtime of the manifest, or ``unknown`` when unreadable."""
+    try:
+        mtime = (path / MANIFEST_NAME).stat().st_mtime
+    except OSError:
+        return "unknown"
+    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+
+
+def _read_last_read(path: Path) -> str:
+    """Previous read timestamp from the sidecar, ``never`` when absent."""
+    try:
+        return (path / LAST_READ_NAME).read_text(encoding="utf-8").strip() or "never"
+    except OSError:
+        return "never"
+
+
+def _write_last_read(path: Path) -> None:
+    """Stamp the sidecar after a successful read.
+
+    Advisory only: a failure here must not turn a successful cache read into
+    an error, and the sidecar is never consulted for hit detection.
+    """
+    try:
+        (path / LAST_READ_NAME).write_text(
+            datetime.now(timezone.utc).isoformat(), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def _rows_written(file: Path) -> int:
+    """Row count of an IPC part, scanned lazily so the frame stays on disk."""
+    return pl.scan_ipc(file).select(pl.len()).collect().item()
+
+
+def _remove_cache(path: Path, name: str, reason: str) -> None:
+    """Log and delete an existing cache dir; called by both delete sites."""
+    # Best-effort accounting: a part left truncated by an interrupted
+    # ``sink_ipc`` must still be removable, since this branch exists to
+    # absorb partial state.
+    try:
+        counts = {
+            file.stem: _rows_written(file) for file in sorted(path.glob("*.ipc"))
+        }
+        rows: int | str = next(iter(counts.values()), 0)
+        parts: str = str(counts)
+    except Exception as exc:
+        rows = "unknown"
+        parts = f"unreadable ({type(exc).__name__})"
+    logger.info(
+        f"{name}: cache deleted reason={reason} rows={rows} "
+        f"parts={parts} size={_human_bytes(_dir_size(path))} "
+        f"written_at={_written_at(path)}"
+    )
+    shutil.rmtree(path)
+
+
 def _manifest_matches(path: Path, manifest: Mapping[str, Any]) -> bool:
     manifest_path = path / MANIFEST_NAME
     if not manifest_path.exists():
@@ -77,11 +168,16 @@ def _build(
     path: Path,
     parts: Mapping[str, pl.LazyFrame],
     manifest: Mapping[str, Any],
-) -> None:
+) -> dict[str, int]:
+    """Write every part with ``sink_ipc``; return the rows written per part."""
     path.mkdir(parents=True, exist_ok=True)
+    rows: dict[str, int] = {}
     for stem, lf in parts.items():
-        lf.sink_ipc(path / f"{stem}.ipc")
+        file = path / f"{stem}.ipc"
+        lf.sink_ipc(file)
+        rows[stem] = _rows_written(file)
     (path / MANIFEST_NAME).write_text(_dump(manifest), encoding="utf-8")
+    return rows
 
 
 def load_or_build(
@@ -101,7 +197,7 @@ def load_or_build(
     """
     path = hot_path(name)
     if path.exists() and auto_remove:
-        shutil.rmtree(path)
+        _remove_cache(path, name, reason="auto_remove")
     complete = path.exists() and all(
         (path / f"{column}.ipc").exists() for column in columns
     )
@@ -109,15 +205,34 @@ def load_or_build(
         complete = False
     if not complete:
         if path.exists():
-            shutil.rmtree(path)
+            _remove_cache(path, name, reason="stale or incomplete")
         parts = build()
         missing = set(columns) - set(parts)
         if missing:
             raise ValueError(
                 f"{name}: ipc cache build missing column(s) {sorted(missing)}"
             )
-        _build(path, parts, manifest)
-    return {
+        rows_written = _build(path, parts, manifest)
+        # Every part is a column of the same frame, so they share a row count;
+        # report that count once and the per-part breakdown alongside it.
+        logger.info(
+            f"{name}: cache created rows={next(iter(rows_written.values()), 0)} "
+            f"parts={rows_written} size={_human_bytes(_dir_size(path))} "
+            f"written_at={_written_at(path)}"
+        )
+
+    frames = {
         column: pl.read_ipc(path / f"{column}.ipc", memory_map=True)
         for column in columns
     }
+    if complete:
+        # Read the previous stamp before it is overwritten below.
+        previous_read = _read_last_read(path)
+        rows_read = {column: len(frame) for column, frame in frames.items()}
+        logger.info(
+            f"{name}: cache hit rows={next(iter(rows_read.values()), 0)} "
+            f"parts={rows_read} size={_human_bytes(_dir_size(path))} "
+            f"written_at={_written_at(path)} last_read={previous_read}"
+        )
+    _write_last_read(path)
+    return frames
