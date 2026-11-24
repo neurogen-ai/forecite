@@ -234,9 +234,10 @@ stopping epoch leaves no checkpoint for that epoch.
 `early_stop.parent_ids` and `early_stop.run_names` are logged only when those
 sets are non-empty. At launch the pipeline also sets the
 `early_stop.reference_scope` tag. When the run stops, the pipeline sets the
-`stopped_early` tag and, for a threshold stop, `early_stop.metric`,
-`early_stop.stop_epoch`, and `early_stop.reason`; the stop epoch is also logged
-as the `early_stop.stop_epoch` metric.
+`stopped_early` tag. For a threshold stop it also sets `early_stop.metric` and
+`early_stop.stop_epoch`; `early_stop.reason` is set to `threshold` or
+`reference_unavailable` depending on why the run stopped. The stop epoch is
+also logged as the `early_stop.stop_epoch` metric.
 
 ### Direction resolution
 
