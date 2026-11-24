@@ -168,13 +168,89 @@ Subclasses declare which stores they consume via `store_names` and override
 Supporting modules: `plot_funcs.py` (curve plots), `calc_metrics.py`,
 `log_lrs.py` / `log_params.py` (MLflow logging helpers).
 
-## Callbacks
+## Early stopping
 
-The `callbacks/` package currently holds early-stopping support only
-(`early_stop.py`). NaN detection is not a callback: each training strategy
-checks `math.isfinite(loss_cpu_item)` on the loss it already materialises for
-logging, so the check adds no extra device sync, and a non-finite loss raises
-`RuntimeError("Loss is NaN, training collapsed")`.
+The engine owns the stopper (`callbacks/early_stop.py`); the `train` CLI
+configures it and `tune` forwards the same flags to every launch. Stopping is
+declared on the command line, not in the experiment config.
+
+`--early-stop <spec>` is repeatable and both enables early stopping and names
+the watched metric. The spec grammar is `name[:t=threshold[,p=patience]]`;
+`t=`/`threshold=` and `p=`/`patience=` are aliases and may appear in either
+order. A spec may omit both fields and inherit the global
+`--early-stop-threshold` (default 0.05) and `--early-stop-patience` (default 5,
+minimum 1). The old positional `name:threshold:patience` form is not accepted.
+At least one `--early-stop` is required to turn the stopper on;
+`--early-stop-mode`, `--early-stop-parent-id`, `--early-stop-run-name`, and
+`--no-early-stop-auto-parent` are rejected without it.
+
+Thresholds are relative. A maximised (`max`) metric fails an epoch when
+`value < best * (1 - threshold)`; a minimised (`min`) metric fails when
+`value > best * (1 + threshold)`; a non-finite value counts as a failure. A
+metric stops the run after `patience` consecutive failed evaluations; a passing
+evaluation resets its counter, and a metric absent from an epoch's report
+neither increments nor resets it.
+
+### Reference baselines
+
+Baselines are built from other MLflow runs in the same experiment.
+`--early-stop-parent-id` and `--early-stop-run-name` are OR-combined: MLflow's
+run-search grammar is AND-only, so the stopper issues one query per predicate
+and merges the results by run id. `--early-stop-auto-parent` (default on)
+appends the current run's `mlflow.parentRunId` to the parent-id set when the run
+has one. With no parent ids and no run names, the stopper compares against
+every other run in the experiment and warns once at launch; that scope is a
+fallback, not a recommendation.
+
+`--early-stop-mode` picks how the baseline is sampled:
+
+- `best` (default): the best value across every logged step of every reference
+  run, read from `get_metric_history`, including steps past the current epoch.
+  A run whose history read succeeds but holds no points for a metric falls back
+  to its latest `data.metrics` snapshot; a run whose history read fails is
+  skipped for that metric only.
+- `align`: the best value among reference points at the same step E as the
+  current epoch. A reference with no point at E contributes nothing and, when
+  no reference has a point at E, the rule is inert for that epoch (no counter
+  change, no stop). Aligned mode warns when a reference run's comparability
+  params (`examples_per_epoch`, `EPOCHS`, `_EPOCHS`, `epochs`) differ from the
+  current run's, because step-aligned comparison assumes matching values.
+
+Baselines are cached at launch and refreshed once per epoch; a failed refresh
+keeps the last good cache (best mode) or discards the per-epoch baselines
+(align mode). When no cache was ever retrieved the engine treats the reference
+data as unavailable and ends the run.
+
+The stop decision runs before checkpointing (epoch order: train -> scheduler
+step -> eval -> metric report -> early-stop check -> checkpoint), so the
+stopping epoch leaves no checkpoint for that epoch.
+
+### What the run records
+
+`_log_early_stop_params` logs the resolved policy as MLflow params:
+`early_stop.<metric>.threshold`, `.patience`, and `.direction`, plus
+`early_stop.parent_ids`, `early_stop.run_names`, `early_stop.mode`,
+`early_stop.auto_parent`, and `early_stop.reference_scope` (`filtered` when a
+reference predicate exists, else `all_runs`). When the run stops, the pipeline
+sets the `stopped_early` tag and, for a threshold stop, `early_stop.metric`,
+`early_stop.stop_epoch`, and `early_stop.reason`; the stop epoch is also logged
+as the `early_stop.stop_epoch` metric.
+
+### Direction resolution
+
+Each watched metric must resolve to `min` or `max` before the run is spawned.
+An exact-name entry in the instance config's module-level `_TOP_DIRECTIONS`
+mapping wins; otherwise the default direction map in `tracking/best_metrics.py`
+matches name substrings (`_MAE`/`_WAPE`/`loss`/`entropy`/`perplexity` are min;
+accuracy/F1/ROC_AUC/recall/precision/`_3sd_capture` are max). An unresolved
+metric fails `--early-stop` validation with a parameter error, before any
+remote job is dispatched.
+
+### NaN detection is not a callback
+
+Each training strategy checks `math.isfinite(loss_cpu_item)` on the loss it
+already materialises for logging, so the check adds no extra device sync, and a
+non-finite loss raises `RuntimeError("Loss is NaN, training collapsed")`.
 
 ## Adding a component
 

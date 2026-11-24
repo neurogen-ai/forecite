@@ -120,8 +120,13 @@ Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
 `--parent-id`). Launches are sequential and local-first; `--subsample`,
 `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are forwarded to
-train (`--runtime`, `--dtype`, and `--compile` are deliberately not). Temp
-config files are deleted after each launch.
+train (`--runtime`, `--dtype`, and `--compile` are deliberately not). The
+early-stopping flags (`--early-stop`, `--early-stop-threshold`,
+`--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
+`--early-stop-parent-id`, `--early-stop-run-name`) are validated against the
+base config and forwarded to every launch; see
+the [train early-stopping section](apps.md#early-stopping). Temp config files
+are deleted after each launch.
 
 `--dry-run` prints the resolved run count and every run name and touches
 nothing. With `--samples N`, each combination gets a sub-parent run and N
@@ -195,6 +200,20 @@ warning — the training loop has no autocast or `GradScaler` — so prefer bf16
 Eval always builds its context in fp32; a bf16 checkpoint loads with a silent
 upcast, so pass `--dtype bf16` again when resuming to keep the original
 numerics.
+
+### Early stopping
+
+`--early-stop <spec>` (repeatable) turns early stopping on and watches the
+named metric; the spec grammar is `name[:t=threshold[,p=patience]]`, and
+specs that omit `t=`/`p=` inherit `--early-stop-threshold` (default 0.05) and
+`--early-stop-patience` (default 5). `--early-stop-mode best|align` (default
+`best`) selects whether the baseline is the best value at any step or at the
+same step. References come from `--early-stop-parent-id` and
+`--early-stop-run-name` (both repeatable, OR-combined);
+`--early-stop-auto-parent` (default on) adds the current run's MLflow parent
+id, and with no filters at all the stopper scans the whole experiment and warns
+at launch. See [Training internals](training.md#early-stopping) for the full
+semantics.
 
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side (plan P6), maps the job onto the Modal volumes, and spawns a

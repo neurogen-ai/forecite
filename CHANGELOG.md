@@ -2,13 +2,26 @@
 
 Completed releases for forecite, newest first. Structured like
 [ROADMAP.md](ROADMAP.md): majors are top-level collapsible sections, patches
-are nested inside. Only shipped versions appear here — forward plans live in
+are nested inside. Shipped versions appear here; the current unreleased branch is
+listed first. Forward plans live in
 [`plans/releases/README.md`](plans/releases/README.md).
 
 Dates: the v0.x–v2.2 era is not dated anywhere in the repo (date unknown).
 Later entries carry the implementation dates recorded in their release
 plans; the git tags `v2.3.0, v2.4.1, v2.4.2, v2.4.3, v2.4.4` corroborate
 v2.3+ only.
+
+<details>
+<summary><b>Unreleased — Early-stopping ergonomics</b></summary>
+
+- `--early-stop` is now the enabling flag and takes a repeatable metric spec `name[:t=threshold[,p=patience]]`; `--early-stop-metric` and the positional `name:threshold:patience` syntax are removed
+- `--early-stop-mode best|align` (default `best`); `best` uses the best value at any step, `align` uses the same step
+- Per-metric `t=`/`p=` overrides with `--early-stop-threshold` and `--early-stop-patience` as global defaults
+- `--early-stop-auto-parent` (default on) includes the current run's MLflow parent id; with no parent/run-name filters the stopper scans the whole experiment and warns at launch
+- The stopper reads metric history in best mode, falls back to the run's latest metrics when history is empty, skips a reference on a history read failure, and logs `early_stop.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
+- `tune` forwards the new flags; docs updated
+
+</details>
 
 <details>
 <summary><b>v2.x — Hybrid local/Modal cloud system</b></summary>
