@@ -114,7 +114,9 @@ def _log_early_stop_params(config: EarlyStopConfig) -> None:
         params["early_stop.parent_ids"] = ",".join(config.parent_ids)
     if config.run_names:
         params["early_stop.run_names"] = ",".join(config.run_names)
-    params["early_stop.align_step"] = str(config.align_step)
+    params["early_stop.mode"] = str(config.mode)
+    params["early_stop.auto_parent"] = str(config.auto_parent)
+    params["early_stop.reference_scope"] = config.reference_scope
     log_params_guarded(params)
 
 

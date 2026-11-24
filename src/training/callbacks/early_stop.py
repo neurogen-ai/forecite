@@ -15,9 +15,9 @@ When no cache was ever retrieved the engine treats the reference data as
 unavailable and ends the run.
 
 By default a baseline is each reference run's latest logged value for the
-metric.  In step-aligned mode (``align_step``) the baseline for epoch E is
-the best value among the reference runs *at the same step E*, read from
-``get_metric_history``.  A reference run with no point at step E contributes
+metric.  In step-aligned mode (``EarlyStopMode.align``) the baseline for
+epoch E is the best value among the reference runs *at the same step E*, read
+from ``get_metric_history``.  A reference run with no point at step E contributes
 nothing to that epoch, and when no reference has a point at step E the rule
 is inert for the epoch (no counter change, no stop): a successful search
 never ends a run merely because no reference reached E.  Aligned mode also
@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from enum import StrEnum
 from logging import getLogger
 from typing import Protocol
 
@@ -58,6 +59,13 @@ _THRESHOLD_KEYS = frozenset({"t", "threshold"})
 _PATIENCE_KEYS = frozenset({"p", "patience"})
 
 
+class EarlyStopMode(StrEnum):
+    """How reference baselines are sampled each epoch."""
+
+    best = "best"
+    align = "align"
+
+
 @dataclass(frozen=True, kw_only=True)
 class EarlyStopRule:
     """One watched metric and its stopping policy."""
@@ -76,11 +84,17 @@ class EarlyStopConfig:
     parent_ids: tuple[str, ...] = ()
     run_names: tuple[str, ...] = ()
     max_reference_runs: int = DEFAULT_MAX_REFERENCE_RUNS
-    align_step: bool = False
+    mode: EarlyStopMode = EarlyStopMode.best
+    auto_parent: bool = True
 
     @property
     def enabled(self) -> bool:
         return bool(self.rules)
+
+    @property
+    def reference_scope(self) -> str:
+        """``filtered`` when a reference predicate exists, else ``all_runs``."""
+        return "filtered" if self.parent_ids or self.run_names else "all_runs"
 
 
 class _SearchClient(Protocol):
@@ -314,7 +328,7 @@ class EarlyStopper:
                     epoch,
                 )
                 return False
-            if self.config.align_step:
+            if self.config.mode is EarlyStopMode.align:
                 # Per-epoch values cannot be reused for a new epoch.
                 self._baselines = {}
                 logger.warning(
@@ -330,7 +344,7 @@ class EarlyStopper:
                 )
             return True
 
-        if self.config.align_step:
+        if self.config.mode is EarlyStopMode.align:
             baselines = self._aligned_baselines(runs, epoch)
         else:
             baselines = self._latest_baselines(runs, epoch)
@@ -345,7 +359,7 @@ class EarlyStopper:
             len(runs),
             baselines,
         )
-        if self.config.align_step:
+        if self.config.mode is EarlyStopMode.align:
             self._warn_param_mismatches(runs)
         return True
 
@@ -530,7 +544,8 @@ def build_early_stop_config(
     parent_ids: list[str],
     run_names: list[str],
     directions: dict[str, str],
-    align_step: bool = False,
+    mode: EarlyStopMode = EarlyStopMode.best,
+    auto_parent: bool = True,
 ) -> EarlyStopConfig:
     """Validate every spec and assemble the config; at least one is required."""
     if not specs:
@@ -556,5 +571,6 @@ def build_early_stop_config(
         rules=tuple(parsed),
         parent_ids=tuple(parent_ids),
         run_names=tuple(run_names),
-        align_step=align_step,
+        mode=mode,
+        auto_parent=auto_parent,
     )

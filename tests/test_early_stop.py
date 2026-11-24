@@ -9,6 +9,7 @@ import pytest
 
 from training.callbacks.early_stop import (
     EarlyStopConfig,
+    EarlyStopMode,
     EarlyStopRule,
     EarlyStopper,
     build_early_stop_config,
@@ -121,7 +122,7 @@ def _stopper(
     client: _FakeClient,
     parent_ids: tuple[str, ...] = (),
     run_names: tuple[str, ...] = (),
-    align_step: bool = False,
+    mode: EarlyStopMode = EarlyStopMode.best,
     current_params: dict[str, str] | None = None,
 ) -> EarlyStopper:
     return EarlyStopper(
@@ -129,7 +130,7 @@ def _stopper(
             rules=tuple(rules),
             parent_ids=parent_ids,
             run_names=run_names,
-            align_step=align_step,
+            mode=mode,
         ),
         client=client,
         experiment_id="exp-1",
@@ -359,7 +360,7 @@ def test_metric_absent_from_all_reference_runs_is_skipped() -> None:
     assert stopper.should_stop({"val_accuracy": 0.0}, 1) is False
 
 
-# --- step-aligned mode (align_step) ---------------------------------------
+# --- step-aligned mode (EarlyStopMode.align) -------------------------------
 
 
 def test_aligned_mode_picks_best_reference_value_at_the_matching_step() -> None:
@@ -383,7 +384,7 @@ def test_aligned_mode_picks_best_reference_value_at_the_matching_step() -> None:
         _rule("val_accuracy", direction="max"),
         _rule("val_MAE", direction="min"),
         client=client,
-        align_step=True,
+        mode=EarlyStopMode.align,
     )
 
     assert stopper.refresh(2) is True
@@ -399,7 +400,7 @@ def test_aligned_mode_ignores_references_without_a_point_at_the_step() -> None:
             ("b", "val_accuracy"): [_point(0.8, 2)],
         },
     )
-    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+    stopper = _stopper(_rule("val_accuracy"), client=client, mode=EarlyStopMode.align)
 
     assert stopper.refresh(2) is True
     # "a" has no step-2 point, so only "b" contributes.
@@ -414,7 +415,7 @@ def test_aligned_mode_with_no_reference_point_at_the_step_is_inert() -> None:
     stopper = _stopper(
         _rule("val_accuracy", threshold=0.1, patience=2),
         client=client,
-        align_step=True,
+        mode=EarlyStopMode.align,
     )
 
     assert stopper.refresh(2) is True
@@ -436,7 +437,7 @@ def test_aligned_prime_has_no_step_baselines() -> None:
         [_run("a", val_accuracy=0.9)],
         history={("a", "val_accuracy"): [_point(0.9, 1)]},
     )
-    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+    stopper = _stopper(_rule("val_accuracy"), client=client, mode=EarlyStopMode.align)
 
     assert stopper.prime() is True
     assert stopper.baselines == {}
@@ -448,7 +449,7 @@ def test_aligned_history_read_failure_skips_that_reference() -> None:
         history={("b", "val_accuracy"): [_point(0.8, 1)]},
         failing_history={("a", "val_accuracy")},
     )
-    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+    stopper = _stopper(_rule("val_accuracy"), client=client, mode=EarlyStopMode.align)
 
     assert stopper.refresh(1) is True
     assert stopper.baselines == {"val_accuracy": 0.8}
@@ -459,7 +460,7 @@ def test_aligned_failed_refresh_clears_cached_per_epoch_baselines() -> None:
         [_run("a", val_accuracy=0.9)],
         history={("a", "val_accuracy"): [_point(0.9, 1)]},
     )
-    stopper = _stopper(_rule("val_accuracy"), client=client, align_step=True)
+    stopper = _stopper(_rule("val_accuracy"), client=client, mode=EarlyStopMode.align)
 
     # No snapshot yet: a failed search reports "no cache".
     client.raises = True
@@ -494,7 +495,7 @@ def test_aligned_mode_warns_once_per_mismatched_param(
     stopper = _stopper(
         _rule("val_accuracy"),
         client=client,
-        align_step=True,
+        mode=EarlyStopMode.align,
         current_params={"examples_per_epoch": "100", "EPOCHS": "8"},
     )
 
@@ -767,7 +768,7 @@ def test_build_early_stop_config_carries_filters() -> None:
     )
 
 
-def test_build_early_stop_config_carries_align_step() -> None:
+def test_build_early_stop_config_carries_mode_and_auto_parent() -> None:
     config = build_early_stop_config(
         specs=["val_accuracy"],
         threshold=0.05,
@@ -775,9 +776,9 @@ def test_build_early_stop_config_carries_align_step() -> None:
         parent_ids=[],
         run_names=[],
         directions={},
-        align_step=True,
+        mode=EarlyStopMode.align,
     )
-    assert config.align_step is True
+    assert config.mode is EarlyStopMode.align
 
     default = build_early_stop_config(
         specs=["val_accuracy"],
@@ -787,10 +788,47 @@ def test_build_early_stop_config_carries_align_step() -> None:
         run_names=[],
         directions={},
     )
-    assert default.align_step is False
+    assert default.mode is EarlyStopMode.best
+    assert default.auto_parent is True
 
 
-def test_log_early_stop_params_includes_align_step(
+def test_build_early_stop_config_accepts_auto_parent_false() -> None:
+    config = build_early_stop_config(
+        specs=["val_accuracy"],
+        threshold=0.05,
+        patience=5,
+        parent_ids=[],
+        run_names=[],
+        directions={},
+        auto_parent=False,
+    )
+    assert config.auto_parent is False
+
+
+def test_reference_scope_is_all_runs_without_filters() -> None:
+    config = EarlyStopConfig(
+        rules=(_rule("val_accuracy"),),
+    )
+    assert config.reference_scope == "all_runs"
+
+
+def test_reference_scope_is_filtered_with_parent_ids() -> None:
+    config = EarlyStopConfig(
+        rules=(_rule("val_accuracy"),),
+        parent_ids=("p1",),
+    )
+    assert config.reference_scope == "filtered"
+
+
+def test_reference_scope_is_filtered_with_run_names() -> None:
+    config = EarlyStopConfig(
+        rules=(_rule("val_accuracy"),),
+        run_names=("sweep",),
+    )
+    assert config.reference_scope == "filtered"
+
+
+def test_log_early_stop_params_includes_mode_and_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from training.pipeline import train as train_pipeline
@@ -810,11 +848,16 @@ def test_log_early_stop_params_includes_align_step(
                     direction="max",
                 ),
             ),
-            align_step=True,
+            parent_ids=("p1",),
+            mode=EarlyStopMode.align,
+            auto_parent=False,
         )
     )
 
-    assert captured["early_stop.align_step"] == "True"
+    assert captured["early_stop.mode"] == "align"
+    assert captured["early_stop.auto_parent"] == "False"
+    assert captured["early_stop.reference_scope"] == "filtered"
+    assert "early_stop.align_step" not in captured
 
 
 def test_extract_top_directions_plain_assignment() -> None:
