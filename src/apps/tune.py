@@ -72,15 +72,11 @@ def main(
         "--runtime",
         help="Forwarded to train: execution backend (local or modal)",
     ),
-    early_stop: bool = typer.Option(
-        False,
-        "--early-stop/--no-early-stop",
-        help="Forwarded to train: enable early stopping",
-    ),
-    early_stop_metric: list[str] = typer.Option(
+    early_stop: list[str] = typer.Option(
         [],
-        "--early-stop-metric",
-        help="Forwarded to train: name[:t=THRESHOLD[,p=PATIENCE]]; repeatable",
+        "--early-stop",
+        help="Forwarded to train: enable early stopping and watch this "
+        "metric spec; repeatable",
     ),
     early_stop_threshold: float = typer.Option(
         0.05,
@@ -93,6 +89,16 @@ def main(
         min=1,
         help="Forwarded to train: default patience (evaluations)",
     ),
+    early_stop_mode: str = typer.Option(
+        "best",
+        "--early-stop-mode",
+        help="Forwarded to train: reference baseline mode (best or align)",
+    ),
+    early_stop_auto_parent: bool = typer.Option(
+        True,
+        "--early-stop-auto-parent/--no-early-stop-auto-parent",
+        help="Forwarded to train: include the current run's parent id",
+    ),
     early_stop_parent_id: list[str] = typer.Option(
         [],
         "--early-stop-parent-id",
@@ -102,11 +108,6 @@ def main(
         [],
         "--early-stop-run-name",
         help="Forwarded to train: reference run name; repeatable",
-    ),
-    early_stop_align_step: bool = typer.Option(
-        False,
-        "--early-stop-align-step/--no-early-stop-align-step",
-        help="Forwarded to train: compare reference values at the same epoch",
     ),
     dry_run: bool = typer.Option(
         False,
@@ -149,13 +150,21 @@ def main(
     # directions before any run (parent or child) is spawned.
     if early_stop:
         from training.callbacks.early_stop import (
+            EarlyStopMode,
             build_early_stop_config,
             extract_top_directions,
         )
 
         try:
+            mode = EarlyStopMode(early_stop_mode)
+        except ValueError as exc:
+            raise typer.BadParameter(
+                f"Invalid --early-stop-mode {early_stop_mode!r}; "
+                f"expected one of {[m.value for m in EarlyStopMode]}"
+            ) from exc
+        try:
             build_early_stop_config(
-                specs=early_stop_metric,
+                specs=early_stop,
                 threshold=early_stop_threshold,
                 patience=early_stop_patience,
                 parent_ids=early_stop_parent_id,
@@ -163,19 +172,20 @@ def main(
                 directions=extract_top_directions(
                     default_base_config(experiment).read_bytes()
                 ),
-                align_step=early_stop_align_step,
+                mode=mode,
+                auto_parent=early_stop_auto_parent,
             )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
     elif (
-        early_stop_metric
-        or early_stop_align_step
+        early_stop_mode != "best"
         or early_stop_parent_id
         or early_stop_run_name
+        or not early_stop_auto_parent
     ):
         raise typer.BadParameter(
-            "--early-stop-metric/--early-stop-align-step/"
-            "--early-stop-parent-id/--early-stop-run-name require --early-stop"
+            "--early-stop-mode/--early-stop-parent-id/--early-stop-run-name/"
+            "--no-early-stop-auto-parent require --early-stop"
         )
 
     if dry_run:
@@ -264,12 +274,12 @@ def main(
                     artifact_loc,
                     runtime_name,
                     early_stop,
-                    early_stop_metric,
                     early_stop_threshold,
                     early_stop_patience,
                     early_stop_parent_id,
                     early_stop_run_name,
-                    early_stop_align_step,
+                    early_stop_mode,
+                    early_stop_auto_parent,
                 )
                 # `python -m main` cannot resolve this repo's main from the
                 # repo root alone; without PYTHONPATH it would import an
@@ -328,13 +338,13 @@ def _passthrough(
     tracking_uri: str | None,
     artifact_loc: Path | None,
     runtime_name: str | None,
-    early_stop: bool,
-    early_stop_metric: list[str],
+    early_stop: list[str],
     early_stop_threshold: float,
     early_stop_patience: int,
     early_stop_parent_id: list[str],
     early_stop_run_name: list[str],
-    align_step: bool = False,
+    early_stop_mode: str = "best",
+    early_stop_auto_parent: bool = True,
 ) -> list[str]:
     """The AD7 whitelist: exactly these train flags, nothing else.
 
@@ -354,17 +364,18 @@ def _passthrough(
     if runtime_name is not None:
         args += ["--runtime", runtime_name]
     if early_stop:
-        args.append("--early-stop")
-        for spec in early_stop_metric:
-            args += ["--early-stop-metric", spec]
+        for spec in early_stop:
+            args += ["--early-stop", spec]
         args += ["--early-stop-threshold", str(early_stop_threshold)]
         args += ["--early-stop-patience", str(early_stop_patience)]
         for parent_id_value in early_stop_parent_id:
             args += ["--early-stop-parent-id", parent_id_value]
         for run_name_value in early_stop_run_name:
             args += ["--early-stop-run-name", run_name_value]
-        if align_step:
-            args.append("--early-stop-align-step")
+        if early_stop_mode != "best":
+            args += ["--early-stop-mode", early_stop_mode]
+        if not early_stop_auto_parent:
+            args.append("--no-early-stop-auto-parent")
     return args
 
 

@@ -252,13 +252,13 @@ def test_passthrough_forwards_runtime_when_given() -> None:
     from apps.tune import _passthrough
 
     forwarded = _passthrough(
-        None, True, True, None, None, "modal", False, [], 0.05, 5, [], []
+        None, True, True, None, None, "modal", False, 0.05, 5, [], []
     )
     assert "--runtime" in forwarded
     assert forwarded[forwarded.index("--runtime") + 1] == "modal"
 
     absent = _passthrough(
-        None, True, True, None, None, None, False, [], 0.05, 5, [], []
+        None, True, True, None, None, None, False, 0.05, 5, [], []
     )
     assert "--runtime" not in absent
 
@@ -274,72 +274,96 @@ def test_passthrough_forwards_early_stop_flags() -> None:
         None,
         None,
         None,
-        True,
-        ["val_accuracy:0.1:2"],
+        ["val_accuracy:t=0.1,p=2", "val_loss"],
         0.2,
         3,
         ["p1"],
         ["r1"],
     )
+    # One --early-stop per spec, not a single repeatable metric option.
+    early_stop_specs = [
+        forwarded[i + 1]
+        for i, token in enumerate(forwarded)
+        if token == "--early-stop"
+    ]
+    assert early_stop_specs == ["val_accuracy:t=0.1,p=2", "val_loss"]
     for flag in (
-        "--early-stop",
-        "--early-stop-metric",
         "--early-stop-threshold",
         "--early-stop-patience",
         "--early-stop-parent-id",
         "--early-stop-run-name",
     ):
         assert flag in forwarded
-    assert (
-        forwarded[forwarded.index("--early-stop-metric") + 1]
-        == "val_accuracy:0.1:2"
-    )
     assert forwarded[forwarded.index("--early-stop-threshold") + 1] == "0.2"
     assert forwarded[forwarded.index("--early-stop-patience") + 1] == "3"
     assert forwarded[forwarded.index("--early-stop-parent-id") + 1] == "p1"
     assert forwarded[forwarded.index("--early-stop-run-name") + 1] == "r1"
+    # Defaults are not forwarded; train already defaults to best/auto-parent.
+    assert "--early-stop-mode" not in forwarded
+    assert "--no-early-stop-auto-parent" not in forwarded
 
 
 def test_passthrough_omits_early_stop_when_disabled() -> None:
     from apps.tune import _passthrough
 
     omitted = _passthrough(
-        None, True, True, None, None, None, False, [], 0.05, 5, [], []
+        None, True, True, None, None, None, False, 0.05, 5, [], []
     )
     assert "--early-stop" not in omitted
+    assert "--early-stop-threshold" not in omitted
+    assert "--early-stop-patience" not in omitted
+    assert "--early-stop-parent-id" not in omitted
+    assert "--early-stop-run-name" not in omitted
+    assert "--early-stop-mode" not in omitted
+    assert "--no-early-stop-auto-parent" not in omitted
 
 
-def test_passthrough_forwards_early_stop_align_step() -> None:
-    """--early-stop-align-step rides along only when early stop is on."""
+def test_passthrough_forwards_early_stop_mode_and_auto_parent() -> None:
+    """Mode/auto-parent ride along only when they differ from train defaults."""
     from apps.tune import _passthrough
 
-    off = _passthrough(
-        None, True, True, None, None, None, True, ["val_accuracy"], 0.05, 5, [], []
+    defaulted = _passthrough(
+        None, True, True, None, None, None, ["val_accuracy"], 0.05, 5, [], []
     )
-    assert "--early-stop-align-step" not in off
+    assert "--early-stop-mode" not in defaulted
+    assert "--no-early-stop-auto-parent" not in defaulted
 
-    on = _passthrough(
+    align = _passthrough(
         None,
         True,
         True,
         None,
         None,
         None,
-        True,
         ["val_accuracy"],
         0.05,
         5,
         [],
         [],
-        True,
+        "align",
+        False,
     )
-    assert "--early-stop-align-step" in on
+    assert align[align.index("--early-stop-mode") + 1] == "align"
+    assert "--no-early-stop-auto-parent" in align
 
-    # Disabled early stop swallows the flag even when align_step is true.
+    # Disabled early stop swallows both even when set to non-defaults.
     disabled = _passthrough(
-        None, True, True, None, None, None, False, [], 0.05, 5, [], [], True
+        None,
+        True,
+        True,
+        None,
+        None,
+        None,
+        False,
+        0.05,
+        5,
+        [],
+        [],
+        "align",
+        False,
     )
-    assert "--early-stop-align-step" not in disabled
+    assert "--early-stop-mode" not in disabled
+    assert "--no-early-stop-auto-parent" not in disabled
 
 
 def test_temp_file_deleted_when_the_train_launch_fails(
