@@ -36,6 +36,9 @@ def setup_logger(logger: logging.Logger):
 
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
+    # Own both handlers above; stop propagation so a root handler installed by
+    # a dependency (e.g. absl's logging.basicConfig()) cannot re-emit records.
+    logger.propagate = False
 
     setattr(logger, "_has_been_configured", True)
 
