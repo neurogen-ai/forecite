@@ -14,16 +14,22 @@ failed refresh keeps the last good cache and never stops training by itself.
 When no cache was ever retrieved the engine treats the reference data as
 unavailable and ends the run.
 
-By default a baseline is each reference run's latest logged value for the
-metric.  In step-aligned mode (``EarlyStopMode.align``) the baseline for
-epoch E is the best value among the reference runs *at the same step E*, read
-from ``get_metric_history``.  A reference run with no point at step E contributes
-nothing to that epoch, and when no reference has a point at step E the rule
-is inert for the epoch (no counter change, no stop): a successful search
-never ends a run merely because no reference reached E.  Aligned mode also
-warns when a reference run's comparability params (``examples_per_epoch``,
+In ``best`` mode (the default) the baseline is the best value across *every*
+logged step of every reference run, read from ``get_metric_history``; a run
+with no metric history falls back to its latest ``data.metrics`` snapshot.  A
+failed history read skips that run for that metric only.  In ``align`` mode
+(``EarlyStopMode.align``) the baseline for epoch E is the best value among the
+reference runs *at the same step E*.  A reference run with no point at step E
+contributes nothing to that epoch, and when no reference has a point at step E
+the rule is inert for the epoch (no counter change, no stop): a successful
+search never ends a run merely because no reference reached E.  Aligned mode
+also warns when a reference run's comparability params (``examples_per_epoch``,
 ``EPOCHS``, ``_EPOCHS``, ``epochs``) differ from the current run's, because
 step-aligned comparison assumes matching values.
+
+When the config carries neither parent ids nor run names the stopper compares
+against every other run in the experiment and warns once at launch: that scope
+is a fallback, not a recommendation.
 
 Thresholds are relative for every metric: a maximised metric fails when
 ``value < best * (1 - threshold)``, a minimised metric when
@@ -34,6 +40,7 @@ threshold to be meaningful.
 from __future__ import annotations
 
 import ast
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from logging import getLogger
@@ -116,6 +123,15 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _finite_float(value: object) -> float | None:
+    """Coerce ``value`` to a finite float, or ``None`` when it is not one."""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 class EarlyStopper:
     """Per-epoch reference-metric watcher owned by the training engine."""
 
@@ -136,6 +152,7 @@ class EarlyStopper:
         # comparability warning against reference runs.
         self._current_params = dict(current_params or {})
         self._warned_param_mismatches: set[tuple[str, str]] = set()
+        self._warned_all_runs = False
         self._baselines: dict[str, float] = {}
         self._has_snapshot = False
         self._reference_run_ids: tuple[str, ...] = ()
@@ -178,6 +195,13 @@ class EarlyStopper:
 
     def prime(self) -> bool:
         """Best-effort baseline warm-up at launch; never fatal by itself."""
+        if self.config.reference_scope == "all_runs" and not self._warned_all_runs:
+            self._warned_all_runs = True
+            logger.warning(
+                "Early stopping has no parent id or run name filters; it "
+                "will compare against every other run in the experiment. "
+                "This can cause false stops."
+            )
         return self._refresh(epoch=None)
 
     def refresh(self, epoch: int) -> bool:
@@ -212,23 +236,50 @@ class EarlyStopper:
             return None
         return list(merged.values())
 
-    def _latest_baselines(
+    def _best_baselines(
         self, runs: list, epoch: int | None
     ) -> dict[str, float]:
-        """Best value per metric from each run's latest ``data.metrics``."""
+        """Best value per metric across every logged step of the references.
+
+        ``epoch`` only feeds the warning text: best mode deliberately scans
+        the whole history, including steps beyond the current epoch.  A run
+        whose history read fails is skipped for that metric; a run whose
+        history read succeeds but holds no points falls back to its
+        ``data.metrics`` snapshot.
+        """
         baselines: dict[str, float] = {}
         for rule in self.config.rules:
-            values = [
-                float(run.data.metrics[rule.metric])
-                for run in runs
-                if rule.metric in getattr(run.data, "metrics", {})
-                and run.data.metrics[rule.metric]
-                == run.data.metrics[rule.metric]
-            ]
+            values: list[float] = []
+            for run in runs:
+                try:
+                    history = self._client.get_metric_history(
+                        run.info.run_id, rule.metric
+                    )
+                except Exception as exc:  # noqa: BLE001 - a read must never kill a run
+                    logger.warning(
+                        "Early-stop metric history read failed for run %r "
+                        "metric %r: %s",
+                        run.info.run_id,
+                        rule.metric,
+                        exc,
+                    )
+                    continue
+                points = [
+                    value
+                    for point in history
+                    if (value := _finite_float(point.value)) is not None
+                ]
+                if not points:
+                    snapshot = _finite_float(
+                        getattr(run.data, "metrics", {}).get(rule.metric)
+                    )
+                    if snapshot is not None:
+                        points = [snapshot]
+                values.extend(points)
             if not values:
                 logger.warning(
                     "Early-stop metric %r is absent from all %d reference "
-                    "run(s) at epoch %s",
+                    "run(s) at every step (epoch %s)",
                     rule.metric,
                     len(runs),
                     epoch,
@@ -347,7 +398,7 @@ class EarlyStopper:
         if self.config.mode is EarlyStopMode.align:
             baselines = self._aligned_baselines(runs, epoch)
         else:
-            baselines = self._latest_baselines(runs, epoch)
+            baselines = self._best_baselines(runs, epoch)
 
         self._baselines = baselines
         self._has_snapshot = True

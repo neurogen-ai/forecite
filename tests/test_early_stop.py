@@ -517,16 +517,149 @@ def test_aligned_mode_warns_once_per_mismatched_param(
     assert "EPOCHS" not in message
 
 
-def test_latest_mode_uses_run_data_metrics_not_history() -> None:
+# --- best mode (EarlyStopMode.best) ----------------------------------------
+
+
+def test_best_mode_scans_all_history_steps_including_future_ones() -> None:
     client = _FakeClient(
         [_run("a", val_accuracy=0.6)],
-        history={("a", "val_accuracy"): [_point(0.99, 1)]},
+        history={
+            ("a", "val_accuracy"): [
+                _point(0.7, 1),
+                _point(0.95, 2),
+                _point(0.8, 3),
+            ]
+        },
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.refresh(2) is True
+    # Step 3 lies beyond the current epoch but still counts.
+    assert stopper.baselines == {"val_accuracy": 0.95}
+
+
+def test_best_mode_picks_min_for_minimised_metric_across_steps() -> None:
+    client = _FakeClient(
+        [_run("a", val_MAE=0.6)],
+        history={
+            ("a", "val_MAE"): [
+                _point(0.5, 1),
+                _point(0.2, 2),
+                _point(0.4, 3),
+            ]
+        },
+    )
+    stopper = _stopper(_rule("val_MAE", direction="min"), client=client)
+
+    assert stopper.refresh(2) is True
+    assert stopper.baselines == {"val_MAE": 0.2}
+
+
+def test_best_mode_prime_populates_baselines_from_history() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.6)],
+        history={("a", "val_accuracy"): [_point(0.9, 1)]},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.prime() is True
+    assert stopper.baselines == {"val_accuracy": 0.9}
+
+
+def test_best_mode_falls_back_to_snapshot_when_history_is_empty() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.6)],
+        history={("a", "val_accuracy"): []},
     )
     stopper = _stopper(_rule("val_accuracy"), client=client)
 
     assert stopper.refresh(1) is True
     assert stopper.baselines == {"val_accuracy": 0.6}
-    assert client.history_calls == []
+    assert client.history_calls == [("a", "val_accuracy")]
+
+
+def test_best_mode_history_read_failure_skips_that_reference() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.95), _run("b", val_accuracy=0.8)],
+        history={("b", "val_accuracy"): [_point(0.8, 1)]},
+        failing_history={("a", "val_accuracy")},
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.refresh(1) is True
+    # "a" is skipped on the failed read; its 0.95 snapshot is not used.
+    assert stopper.baselines == {"val_accuracy": 0.8}
+
+
+def test_best_mode_ignores_nan_and_infinite_points() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.6)],
+        history={
+            ("a", "val_accuracy"): [
+                _point(float("nan"), 1),
+                _point(float("inf"), 2),
+                _point(0.7, 3),
+            ]
+        },
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 0.7}
+
+
+def test_all_runs_warning_fires_once_at_prime(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([_run("a", val_accuracy=0.9)])
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.prime() is True
+        assert stopper.prime() is True
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "compare against every other run" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
+def test_all_runs_warning_fires_when_the_prime_refresh_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(raises=True)
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.prime() is False
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "compare against every other run" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
+def test_all_runs_warning_suppressed_with_a_filter(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([_run("a", val_accuracy=0.9)])
+    stopper = _stopper(
+        _rule("val_accuracy"), client=client, parent_ids=("p1",)
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.prime() is True
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "compare against every other run" in record.getMessage()
+    ]
+    assert warnings == []
 
 
 def test_parse_metric_spec_defaults() -> None:
