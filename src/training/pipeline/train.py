@@ -26,7 +26,7 @@ from training.pipeline._common import (
 )
 from training.tracking import collect_scalars, log_params_guarded, resolve_keys
 
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, is_dataclass, replace
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -101,6 +101,18 @@ def _resolve_start_epoch(job: TrainJob) -> int:
     if job.load_epoch is not None:
         return job.load_epoch + 1
     return 1
+
+
+def _effective_early_stop_config(
+    config: EarlyStopConfig, run_tags: dict[str, str]
+) -> EarlyStopConfig:
+    """Append the run's MLflow parent id when auto_parent is on."""
+    if not config.auto_parent:
+        return config
+    parent_id = run_tags.get("mlflow.parentRunId")
+    if not parent_id or parent_id in config.parent_ids:
+        return config
+    return replace(config, parent_ids=config.parent_ids + (parent_id,))
 
 
 def _log_early_stop_params(config: EarlyStopConfig) -> None:
@@ -420,14 +432,20 @@ def run_train_pipeline(
             if job.early_stop is not None and job.early_stop.rules:
                 _client = MlflowClient()
                 _run = _client.get_run(job.run_id)
+                effective = _effective_early_stop_config(
+                    job.early_stop, dict(_run.data.tags)
+                )
                 early_stopper = EarlyStopper(
-                    config=job.early_stop,
+                    config=effective,
                     client=_client,
                     experiment_id=_run.info.experiment_id,
                     current_run_id=job.run_id,
                     current_params=dict(_run.data.params),
                 )
-                _log_early_stop_params(job.early_stop)
+                _log_early_stop_params(effective)
+                mlflow.set_tag(
+                    "early_stop.reference_scope", effective.reference_scope
+                )
 
             engine = Engine(
             experiment=exp,
