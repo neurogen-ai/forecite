@@ -265,37 +265,28 @@ class Engine[T_Batch: _HasBatchSize]:
         return last_metrics
 
     def _log_best(self, metrics: dict[str, float], epoch: int) -> None:
-        """Update best-so-far and log the ``top-*`` series (v2.6b, AD1/AD2).
+        """Update best-so-far and write ``top.*`` tags on change (v2.6b).
 
-        ``top-<metric>`` logs every epoch at the same step as the epoch
-        metrics so the curves align; ``top-<metric>-step`` logs only on
-        change, at the step of the new best.
+        Whenever a metric sets a new best this epoch, its ``top.<metric>``
+        and ``top.<metric>-epoch`` tags are written immediately, so a run
+        that is interrupted still carries the best it reached. The
+        end-of-fit flush in :meth:`_log_best_tags` covers a carried
+        ``initial_best`` that never improves.
         """
         changed = update_best(
             self._best, metrics, epoch, override=self._top_directions
         )
-        if not self._best:
-            return
-        mlflow.log_metrics(
-            {
-                f"top-{name}": value
-                for name, (value, _) in self._best.items()
-            },
-            step=epoch,
-            synchronous=False,
-        )
-        step_updates = {
-            f"top-{name}-step": float(epoch)
-            for name in changed
-        }
-        if step_updates:
-            mlflow.log_metrics(step_updates, step=epoch, synchronous=False)
+        for name in changed:
+            _value, _epoch = self._best[name]
+            mlflow.set_tag(f"top.{name}", _value)
+            mlflow.set_tag(f"top.{name}-epoch", _epoch)
 
     def _log_best_tags(self) -> None:
-        """Log end-of-fit run tags from in-memory best state (v2.6b).
+        """Flush end-of-fit run tags from in-memory best state (v2.6b).
 
         Written from memory, not the store, so the final tag values are
-        exact even with ``synchronous=False`` logging lag (F3).
+        exact even with ``synchronous=False`` logging lag (F3). This is the
+        only write for a carried ``initial_best`` that never improves.
         """
         for name, (value, epoch) in self._best.items():
             mlflow.set_tag(f"top.{name}", value)

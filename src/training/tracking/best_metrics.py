@@ -1,11 +1,11 @@
 """Cross-epoch best-metric tracking (v2.6b test implementation).
 
-Implements plans/proposals/v2.6-best-metric-logging.md: per-epoch
-``top-<metric>`` series, ``top-<metric>-step`` companion series, end-of-fit
-``top.<metric>`` tags, and resume seeding from a prior run's metric history.
+Implements plans/proposals/v2.6-best-metric-logging.md: ``top.<metric>`` and
+``top.<metric>-epoch`` run tags, written as a best changes and flushed at
+end of fit, plus resume seeding from a prior run's metric history.
 
-The prefix is ``top-``, not ``best-``: the binary classification tracker
-already emits names like ``val_best_accuracy`` where ``best`` means
+The prefix is ``top.`` for tags, not ``best``: the binary classification
+tracker already emits names like ``val_best_accuracy`` where ``best`` means
 best-over-thresholds within one epoch (MUST-FIX 1).
 
 Direction resolution is an explicit map (AD3), never a guess: a metric whose
@@ -75,9 +75,9 @@ def update_best(
 ) -> set[str]:
     """Fold one epoch's reported metrics into ``state`` in place.
 
-    Returns the names whose best changed this epoch (the
-    ``top-<metric>-step`` series logs only on change). NaN values are
-    skipped; metrics with no resolved direction are never tracked (AD3).
+    Returns the names whose best changed this epoch (the engine writes the
+    ``top.<metric>`` tags for those names only). NaN values are skipped;
+    metrics with no resolved direction are never tracked (AD3).
     """
     changed: set[str] = set()
     for name, value in metrics.items():
@@ -120,10 +120,11 @@ def seed_best_from_history(
 ) -> BestState:
     """Initialise best-so-far state from a prior run's logged history (AD4).
 
-    Prefers the prior run's own ``top-<metric>`` series (so resume chains
-    compound), falling back to the raw epoch-level metric history for runs
-    from before this feature. Batch-level metrics (``*-batch``) are excluded
-    per AD2; metrics with no resolved direction are never tracked.
+    Prefers a prior run's own legacy ``top-<metric>`` series when present (so
+    resume chains from runs logged before the tags-only change compound),
+    falling back to the raw epoch-level metric history. Batch-level metrics
+    (``*-batch``) are excluded per AD2; metrics with no resolved direction
+    are never tracked.
     """
     state: BestState = {}
     data = client.get_run(run_id).data.metrics

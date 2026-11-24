@@ -4,7 +4,7 @@ Covers plans/proposals/v2.6-best-metric-logging.md: AD3's explicit
 direction map (with the F1 coverage guarantee that every metric name the
 trackers emit resolves to a direction or is explicitly excluded), the
 per-epoch best update, resume seeding from a prior run's history (AD4),
-and the engine's ``top-*`` series and end-of-fit tags (AD1/AD2).
+and the engine's incremental ``top.*`` run tags (AD1/AD2).
 """
 
 from __future__ import annotations
@@ -209,7 +209,7 @@ def test_seed_excludes_batch_and_unresolvable_metrics():
     assert seed_best_from_history(client, "prior") == {}
 
 
-# --- AD1/AD2: the engine logs top-* per epoch and tags at end of fit ------
+# --- AD1/AD2: the engine writes incremental top.* tags -------------------
 
 
 @dataclass
@@ -263,9 +263,9 @@ def _make_experiment(
     )
 
 
-def test_engine_logs_top_series_and_end_of_fit_tags(monkeypatch):
+def test_engine_writes_best_tags_incrementally(monkeypatch):
     logged: list[tuple[dict[str, float], int]] = []
-    tags: dict[str, Any] = {}
+    tag_writes: list[tuple[str, Any]] = []
     monkeypatch.setattr(engine_module, "log_lrs", lambda *a, **k: None)
     monkeypatch.setattr(
         engine_module.mlflow,
@@ -275,7 +275,9 @@ def test_engine_logs_top_series_and_end_of_fit_tags(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        engine_module.mlflow, "set_tag", lambda k, v: tags.__setitem__(k, v)
+        engine_module.mlflow,
+        "set_tag",
+        lambda k, v: tag_writes.append((k, v)),
     )
 
     reports = {
@@ -288,50 +290,31 @@ def test_engine_logs_top_series_and_end_of_fit_tags(monkeypatch):
     )
     result = engine.fit(start_epoch=1, run_id="r")
 
-    top_logs = [
-        (m, s)
-        for m, s in logged
-        if any(k.startswith("top-") and not k.endswith("-step") for k in m)
+    # the best-metric series is gone: only raw epoch metrics reach log_metrics
+    assert logged == [
+        (reports[1], 1),
+        (reports[2], 2),
+        (reports[3], 3),
     ]
-    # top-* series logged at the same step as the epoch metrics (AD1)
-    assert [s for _, s in top_logs] == [1, 2, 3]
-    assert top_logs[0][0] == {
-        "top-train_loss": 2.0,
-        "top-val_MAE": 0.8,
-    }
-    # epoch 2: loss improves, MAE does not
-    assert top_logs[1][0] == {
-        "top-train_loss": 1.0,
-        "top-val_MAE": 0.8,
-    }
-    # epoch 3: MAE improves, loss does not
-    assert top_logs[2][0] == {
-        "top-train_loss": 1.0,
-        "top-val_MAE": 0.7,
-    }
-    # -step series logged only on change, value = epoch of the new best
-    step_logs = [
-        (m, s) for m, s in logged if any(k.endswith("-step") for k in m)
-    ]
-    assert step_logs == [
-        ({"top-train_loss-step": 1.0, "top-val_MAE-step": 1.0}, 1),
-        ({"top-train_loss-step": 2.0}, 2),
-        ({"top-val_MAE-step": 3.0}, 3),
-    ]
-    # end-of-fit tags from in-memory state; excluded metric absent
-    assert tags == {
+    assert not any(k.startswith("top-") for m, _ in logged for k in m)
+
+    # tags are written on change (3 epochs, 2 tags each) and flushed once
+    # at end of fit (2 tracked metrics, 2 tags each)
+    assert len(tag_writes) == 12
+    # later writes win; the end-of-fit flush leaves the final state
+    assert dict(tag_writes) == {
         "top.train_loss": 1.0,
         "top.train_loss-epoch": 2,
         "top.val_MAE": 0.7,
         "top.val_MAE-epoch": 3,
     }
-    assert not any("sigma" in key for key in tags)
+    assert not any("sigma" in key for key, _ in tag_writes)
     # fit still returns the final epoch's reported dict
     assert result == reports[3]
 
 
-def test_engine_initial_best_seeds_top_series(monkeypatch):
-    """AD4: a resumed run's top-* starts from the prior run's best."""
+def test_engine_initial_best_writes_carried_tags(monkeypatch):
+    """AD4: a carried best that never improves is flushed as tags at end."""
     logged: list[tuple[dict[str, float], int]] = []
     tags: dict[str, Any] = {}
     monkeypatch.setattr(engine_module, "log_lrs", lambda *a, **k: None)
@@ -355,10 +338,6 @@ def test_engine_initial_best_seeds_top_series(monkeypatch):
     )
     engine.fit(start_epoch=1, run_id="r")
 
-    # epoch metrics log first, then the carried best (0.6 beats 0.65);
-    # no improvement means no -step log this epoch
-    assert logged == [
-        ({"val_MAE": 0.65}, 1),
-        ({"top-val_MAE": 0.6}, 1),
-    ]
+    # only the raw epoch metrics are logged; no best-metric series
+    assert logged == [({"val_MAE": 0.65}, 1)]
     assert tags == {"top.val_MAE": 0.6, "top.val_MAE-epoch": 2}
