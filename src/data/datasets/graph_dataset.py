@@ -113,7 +113,9 @@ class GraphDataset[T_Config](Dataset[CitationGraphDatasetOutput]):
         self.sort_cols = config.sort_cols
         self.top_k = config.top_k
 
-        files = list(Path(self.data_path).glob("*.par*"))
+        # Sorted so the concatenated row order (and the subsample slice) is
+        # reproducible; filesystem glob order is not guaranteed.
+        files = sorted(Path(self.data_path).glob("*.par*"))
 
         # The whole scan/explode/join pipeline lives inside ``build`` so a
         # cache hit skips the graph join entirely. One ``.ipc`` file per

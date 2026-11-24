@@ -97,7 +97,9 @@ class TextTokenDataset(Dataset[TokenBatch]):
         self.weights = config.weights
         self.theta = config.theta
 
-        files = list(Path(self.data_path).glob("*.par*"))
+        # Sorted so the concatenated row order (and the subsample slice) is
+        # reproducible; filesystem glob order is not guaranteed.
+        files = sorted(Path(self.data_path).glob("*.par*"))
 
         # Stem -> source column for each cached ``.ipc`` file. The target is
         # always "y"/"x" (``concat_list`` output names); the id and date

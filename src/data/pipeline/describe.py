@@ -92,7 +92,8 @@ def run_describe_pipeline(job: DescribeJob) -> None:
     source_path = job.source.resolve()
     logger.info(f"Describing dataset at {source_path}")
 
-    lf = pl.scan_parquet(list(source_path.glob("*.par*")))
+    # Sorted for a stable scan order across runs (glob order is not guaranteed).
+    lf = pl.scan_parquet(sorted(source_path.glob("*.par*")))
 
     schema = lf.collect_schema()
     column_table = pl.DataFrame(

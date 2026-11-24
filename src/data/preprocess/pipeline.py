@@ -201,11 +201,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     destination_path = job.destination.resolve()
     os.makedirs(destination_path, exist_ok=True)
     logger.info(f"Preprocessing {source_path} -> {destination_path}")
-    files = list(source_path.glob("*.par*"))
+    # Sorted for a stable scan order across runs (glob order is not guaranteed).
+    files = sorted(source_path.glob("*.par*"))
     lf_whole: pl.LazyFrame = pl.scan_parquet(
         files, extra_columns="ignore"
     )
-    files_finished = list(destination_path.glob("*.par*"))
+    files_finished = sorted(destination_path.glob("*.par*"))
     if len(files_finished) > 0:
         lf_finished: pl.LazyFrame = pl.scan_parquet(
                 files_finished, extra_columns="ignore"

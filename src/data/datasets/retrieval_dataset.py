@@ -127,7 +127,9 @@ class VectorStoreDataset(Dataset):
         super().__init__()
         self.config = config
         data_path = Path(source.resolve())
-        files = list(data_path.glob("*.par*"))
+        # Sorted so the concatenated row order (and the subsample slice) is
+        # reproducible; filesystem glob order is not guaranteed.
+        files = sorted(data_path.glob("*.par*"))
         if not files:
             raise FileNotFoundError(f"No parquet files under {data_path}")
 
@@ -415,7 +417,9 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
         self.id_col = config.id_col
 
         data_path = Path(source.resolve())
-        files = list(data_path.glob("*.par*"))
+        # Sorted so the concatenated row order (and the subsample slice) is
+        # reproducible; filesystem glob order is not guaranteed.
+        files = sorted(data_path.glob("*.par*"))
         if not files:
             raise FileNotFoundError(f"No parquet files under {data_path}")
 

@@ -99,7 +99,8 @@ def run_engineer_pipeline(job: EngineerJob) -> DataSource:
 
     logger.info(f"Engineering {origin_path} to {output_path}")
 
-    lf_whole = pl.scan_parquet(list(origin_path.glob("*.par*")))
+    # Sorted for a stable scan order across runs (glob order is not guaranteed).
+    lf_whole = pl.scan_parquet(sorted(origin_path.glob("*.par*")))
 
     if job.dry_run:
         lf_whole = lf_whole.slice(0, 50)
