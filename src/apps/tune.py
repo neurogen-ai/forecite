@@ -80,7 +80,7 @@ def main(
     early_stop_metric: list[str] = typer.Option(
         [],
         "--early-stop-metric",
-        help="Forwarded to train: name[:threshold[:patience]]; repeatable",
+        help="Forwarded to train: name[:t=THRESHOLD[,p=PATIENCE]]; repeatable",
     ),
     early_stop_threshold: float = typer.Option(
         0.05,

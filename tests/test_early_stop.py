@@ -540,6 +540,21 @@ def test_parse_metric_spec_defaults() -> None:
     )
 
 
+def test_parse_metric_spec_trims_surrounding_whitespace() -> None:
+    rule = parse_metric_spec(
+        " val_accuracy : t = 0.1 , p = 2 ",
+        threshold=0.05,
+        patience=5,
+        directions={},
+    )
+    assert rule == EarlyStopRule(
+        metric="val_accuracy",
+        threshold=0.1,
+        patience=2,
+        direction="max",
+    )
+
+
 def test_parse_metric_spec_explicit_threshold_and_patience() -> None:
     rule = parse_metric_spec(
         "val_loss:t=0.2,p=3", threshold=0.05, patience=5, directions={}
@@ -620,6 +635,13 @@ def test_parse_metric_spec_bad_threshold_raises() -> None:
     with pytest.raises(ValueError, match="Invalid threshold"):
         parse_metric_spec(
             "val_accuracy:t=abc", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_negative_threshold_raises() -> None:
+    with pytest.raises(ValueError, match="must be >= 0"):
+        parse_metric_spec(
+            "val_accuracy:t=-0.1", threshold=0.05, patience=5, directions={}
         )
 
 

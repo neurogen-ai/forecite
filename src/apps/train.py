@@ -127,7 +127,7 @@ def main(
     early_stop_metric: list[str] = typer.Option(
         [],
         "--early-stop-metric",
-        help="Watched metric as name[:threshold[:patience]]; repeatable",
+        help="Watched metric as name[:t=THRESHOLD[,p=PATIENCE]]; repeatable",
     ),
     early_stop_threshold: float = typer.Option(
         0.05,
