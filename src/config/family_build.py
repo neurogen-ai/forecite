@@ -80,6 +80,7 @@ class FamilySpec:
     embedding_col: str
     db_max_rows: int
     delta_years: float
+    subsample: int | None = None
 
     # Training wiring constants.
     batch_size_train: int
@@ -111,7 +112,11 @@ def prepare_parts(
 ) -> FamilyParts:
     """Source resolution, the shared dataset kwargs, train/val configs,
     and the vector store."""
-    subsample = runtime.subsample
+    subsample = (
+        runtime.subsample
+        if runtime.subsample is not None
+        else spec.subsample
+    )
 
     source = build_default_source_backend(env).get_source(spec.source_name)
 
@@ -139,14 +144,14 @@ def prepare_parts(
 
     train_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
-        name="train-retrieval",
+        name="train",
         t_start=spec.train_window[0],
         t_end=spec.train_window[1],
         subsample=subsample,
     )
     val_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
-        name="val-retrieval",
+        name="val",
         t_start=spec.val_window[0],
         t_end=spec.val_window[1],
         subsample=subsample,

@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader
 from config.env import Env
 from config.experiment import Experiment
 from config.experiment_configs.embedded_transformer_class import (
+    SUBSAMPLE,
     _ACCUMULATION_STEPS,
     _BATCH_SIZE,
     _CHECKPOINT_INTERVAL,
@@ -97,7 +98,7 @@ def build(
     """Build the embedding-free Transformer classifier experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
@@ -125,14 +126,14 @@ def build(
 
     train_config = EmbeddedSequenceDatasetConfig(
         **base_dataset_kwargs,
-        name="train-embedded-sequences",
+        name="train",
         t_start=_TRAIN_T_START,
         t_end=_TRAIN_T_END,
         subsample=subsample,
     )
     val_config = EmbeddedSequenceDatasetConfig(
         **base_dataset_kwargs,
-        name="val-embedded-sequences",
+        name="val",
         t_start=_VAL_T_START,
         t_end=_VAL_T_END,
         subsample=subsample,

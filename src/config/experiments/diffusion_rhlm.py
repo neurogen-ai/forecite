@@ -37,13 +37,13 @@ def build(
     """Build the diffusion RHLM experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
     train_config = TextSequenceDatasetConfig(
         **base_dataset_kwargs,
-        name="train-retrieval",
+        name="train",
         t_start=TRAIN_T_START,
         t_end=TRAIN_T_END,
         subsample=subsample,
@@ -51,7 +51,7 @@ def build(
     )
     val_config = TextSequenceDatasetConfig(
         **base_dataset_kwargs,
-        name="val-retrieval",
+        name="val",
         t_start=VAL_T_START,
         t_end=VAL_T_END,
         subsample=subsample,

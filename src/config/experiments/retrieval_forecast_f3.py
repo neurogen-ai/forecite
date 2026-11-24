@@ -49,6 +49,7 @@ from config.experiment_configs.retrieval_forecast_f3 import (
     MODEL_CONFIG as _model_config,
     OPTIMIZER_SPEC as _optimizer_spec,
     SCHEDULER_SPEC as _scheduler_spec,
+    SUBSAMPLE,
     _ACC_STEPS,
     _BATCH_SIZE_TRAIN,
     _BATCH_SIZE_VAL,
@@ -116,7 +117,7 @@ def build(
     """Build the deep-FFN-over-embedding ("F3") baseline experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 

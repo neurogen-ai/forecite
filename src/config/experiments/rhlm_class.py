@@ -32,6 +32,7 @@ from config.experiment_configs.rhlm_class import (
     OPTIMIZER_SPEC,
     SCHEDULER_SPEC,
     SOURCE_NAME,
+    SUBSAMPLE,
     THETA,
     TRAIN_EXAMPLES_FILTER_EXPR,
     TRAIN_T_END,
@@ -69,7 +70,7 @@ def build(
     """Build the RHLM classification experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
@@ -77,7 +78,7 @@ def build(
         **base_dataset_kwargs,
         y=Y_COL,
         theta=THETA,
-        name="train-retrieval",
+        name="train",
         t_start=TRAIN_T_START,
         t_end=TRAIN_T_END,
         subsample=subsample,
@@ -87,7 +88,7 @@ def build(
         **base_dataset_kwargs,
         y=Y_COL,
         theta=THETA,
-        name="val-retrieval",
+        name="val",
         t_start=VAL_T_START,
         t_end=VAL_T_END,
         subsample=subsample,

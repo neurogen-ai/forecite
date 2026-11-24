@@ -11,7 +11,7 @@
       "epochs": 10,
       "eval_interval": 1,
       "experiment_name": "RetrievalForecast-cited-gr-1-theta-5",
-      "seed": null
+      "seed": 1234
     },
     "model_config": {
       "candidate_strategy": "nearest",
@@ -843,6 +843,7 @@
     "store": {
       "class": "VectorStoreDataset",
       "config": {
+        "auto_remove": true,
         "delta_years": 1.0,
         "embedding_col": "abstract_embedding",
         "filter": "[(col(\"cited_by_count\")) >= (dyn int: 1)]",
@@ -902,7 +903,7 @@
           "field_name",
           "cited_by_count"
         ],
-        "name": "train-retrieval",
+        "name": "train",
         "pad": true,
         "pad_token_id": 0,
         "return_date": true,
@@ -950,7 +951,7 @@
           "field_name",
           "cited_by_count"
         ],
-        "name": "val-retrieval",
+        "name": "val",
         "pad": true,
         "pad_token_id": 0,
         "return_date": true,
@@ -2444,7 +2445,7 @@
           "field_name",
           "cited_by_count"
         ],
-        "name": "train-retrieval",
+        "name": "train",
         "pad": true,
         "pad_token_id": 0,
         "return_date": true,
@@ -2492,7 +2493,7 @@
           "field_name",
           "cited_by_count"
         ],
-        "name": "val-retrieval",
+        "name": "val",
         "pad": true,
         "pad_token_id": 0,
         "return_date": true,

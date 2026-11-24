@@ -69,6 +69,7 @@ from config.experiment_configs.retrieval_forecast_f import (
     MODEL_CONFIG as _model_config,
     OPTIMIZER_SPEC as _optimizer_spec,
     SCHEDULER_SPEC as _scheduler_spec,
+    SUBSAMPLE,
     _ACC_STEPS,
     _BATCH_SIZE_TRAIN,
     _BATCH_SIZE_VAL,
@@ -148,7 +149,7 @@ def build(
     """Build the no-retrieval ("F") ablation experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
@@ -176,14 +177,14 @@ def build(
 
     train_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
-        name="train-retrieval",
+        name="train",
         t_start=_TRAIN_T_START,
         t_end=_TRAIN_T_END,
         subsample=subsample,
     )
     val_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
-        name="val-retrieval",
+        name="val",
         t_start=_VAL_T_START,
         t_end=_VAL_T_END,
         subsample=subsample,
@@ -209,7 +210,7 @@ def build(
     val_dataset = RetrievalDataset(config=val_config, source=source)
 
     # Per-epoch stratified portion sampling, driven by the config-level
-    # _TRAIN_PORTION constant (independent of the runtime --subsample flag,
+    # _TRAIN_PORTION constant (independent of the config SUBSAMPLE value,
     # which stays a one-shot dataset slice). Each epoch draws _TRAIN_PORTION
     # of every class present without replacement. Validation keeps the full
     # (dataset-level subsampled) set so eval stays comparable across epochs.

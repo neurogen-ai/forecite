@@ -29,6 +29,7 @@ from config.experiment_configs.graph_embed_class import (
     MODEL_CONFIG as _model_config,
     OPTIMIZER_SPEC as _optimizer_spec,
     SCHEDULER_SPEC as _scheduler_spec,
+    SUBSAMPLE,
     _BATCH_SIZE,
     _CHECKPOINT_INTERVAL,
     _DATASET_MAX_LEN,
@@ -83,7 +84,7 @@ def build(
     """Build the full experiment object graph from the injected runtime and env."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample
+    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
@@ -114,7 +115,7 @@ def build(
 
     train_config = CitationGraphDatasetConfig(
         **base_dataset_kwargs,
-        name="train-dataset",
+        name="train",
         max_len=_DATASET_MAX_LEN,
         t_start=_TRAIN_T_START,
         t_end=_TRAIN_T_END,
@@ -124,7 +125,7 @@ def build(
     )
     val_config = CitationGraphDatasetConfig(
         **base_dataset_kwargs,
-        name="test-dataset",
+        name="val",
         max_len=_DATASET_MAX_LEN,
         t_start=_VAL_T_START,
         t_end=_VAL_T_END,
