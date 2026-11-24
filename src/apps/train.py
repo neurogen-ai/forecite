@@ -119,42 +119,42 @@ def main(
         help="Instance config file to run against instead of the base "
         "config (exec-and-pinned for this run; logged as config_override.py)",
     ),
-    early_stop: bool = typer.Option(
-        False,
-        "--early-stop/--no-early-stop",
-        help="Enable early stopping against reference-run metrics",
-    ),
-    early_stop_metric: list[str] = typer.Option(
+    early_stop: list[str] = typer.Option(
         [],
-        "--early-stop-metric",
-        help="Watched metric as name[:t=THRESHOLD[,p=PATIENCE]]; repeatable",
+        "--early-stop",
+        help="Enable early stopping and watch this metric as "
+        "name[:t=threshold[,p=patience]]; repeatable",
     ),
     early_stop_threshold: float = typer.Option(
         0.05,
         "--early-stop-threshold",
-        help="Default relative threshold for metrics without one",
+        help="Default relative threshold for specs without t=",
     ),
     early_stop_patience: int = typer.Option(
         5,
         "--early-stop-patience",
         min=1,
-        help="Default patience (evaluations) for metrics without one",
+        help="Default patience for specs without p=",
+    ),
+    early_stop_mode: str = typer.Option(
+        "best",
+        "--early-stop-mode",
+        help="Reference baseline mode: best (default) or align",
+    ),
+    early_stop_auto_parent: bool = typer.Option(
+        True,
+        "--early-stop-auto-parent/--no-early-stop-auto-parent",
+        help="Include the current run's MLflow parent id in the reference set",
     ),
     early_stop_parent_id: list[str] = typer.Option(
         [],
         "--early-stop-parent-id",
-        help="Reference parent run id; repeatable. OR-combined with run names",
+        help="Reference parent run id; repeatable; OR-combined with run names",
     ),
     early_stop_run_name: list[str] = typer.Option(
         [],
         "--early-stop-run-name",
-        help="Reference run name; repeatable. OR-combined with parent ids",
-    ),
-    early_stop_align_step: bool = typer.Option(
-        False,
-        "--early-stop-align-step/--no-early-stop-align-step",
-        help="Compare reference values at the same epoch (step) instead of "
-        "each reference run's latest value",
+        help="Reference run name; repeatable; OR-combined with parent ids",
     ),
 ) -> None:
     """Train an experiment using dependency-injected configuration."""
@@ -207,31 +207,40 @@ def main(
     early_stop_config = None
     if early_stop:
         from training.callbacks.early_stop import (
+            EarlyStopMode,
             build_early_stop_config,
             extract_top_directions,
         )
 
         try:
+            mode = EarlyStopMode(early_stop_mode)
+        except ValueError as exc:
+            raise typer.BadParameter(
+                f"Invalid --early-stop-mode {early_stop_mode!r}; "
+                f"expected one of {[m.value for m in EarlyStopMode]}"
+            ) from exc
+        try:
             early_stop_config = build_early_stop_config(
-                specs=early_stop_metric,
+                specs=early_stop,
                 threshold=early_stop_threshold,
                 patience=early_stop_patience,
                 parent_ids=early_stop_parent_id,
                 run_names=early_stop_run_name,
                 directions=extract_top_directions(config_override),
-                align_step=early_stop_align_step,
+                mode=mode,
+                auto_parent=early_stop_auto_parent,
             )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
     elif (
-        early_stop_metric
-        or early_stop_align_step
+        early_stop_mode != "best"
         or early_stop_parent_id
         or early_stop_run_name
+        or not early_stop_auto_parent
     ):
         raise typer.BadParameter(
-            "--early-stop-metric/--early-stop-align-step/"
-            "--early-stop-parent-id/--early-stop-run-name require --early-stop"
+            "--early-stop-mode/--early-stop-parent-id/--early-stop-run-name/"
+            "--no-early-stop-auto-parent require --early-stop"
         )
 
     job = TrainJob(
