@@ -52,6 +52,11 @@ DEFAULT_MAX_REFERENCE_RUNS = 200
 # makes step-aligned comparison meaningless.
 _COMPARABILITY_PARAM_KEYS = ("examples_per_epoch", "EPOCHS", "_EPOCHS", "epochs")
 
+# ``--early-stop`` spec grammar: ``name[:t=THRESHOLD[,p=PATIENCE]]``.
+_SPEC_FORM = "name[:t=THRESHOLD[,p=PATIENCE]]"
+_THRESHOLD_KEYS = frozenset({"t", "threshold"})
+_PATIENCE_KEYS = frozenset({"p", "patience"})
+
 
 @dataclass(frozen=True, kw_only=True)
 class EarlyStopRule:
@@ -421,38 +426,72 @@ def parse_metric_spec(
     patience: int,
     directions: dict[str, str],
 ) -> EarlyStopRule:
-    """Parse ``name[:threshold[:patience]]`` into a validated rule.
+    """Parse ``name[:t=THRESHOLD[,p=PATIENCE]]`` into a validated rule.
 
-    Raises ``ValueError`` for a malformed spec or a metric with no known
-    direction (an unknown metric must crash before a remote job is spawned).
+    ``t``/``threshold`` and ``p``/``patience`` are aliases and may appear in
+    either order; omitted fields fall back to the ``threshold`` and
+    ``patience`` defaults.  Raises ``ValueError`` for a malformed spec or a
+    metric with no known direction (an unknown metric must crash before a
+    remote job is spawned).
     """
-    parts = spec.split(":")
-    if len(parts) > 3:
-        raise ValueError(
-            f"Invalid early-stop metric {spec!r}: expected "
-            "name[:threshold[:patience]]"
-        )
-    name = parts[0].strip()
+    name, separator, params = spec.partition(":")
+    name = name.strip()
     if not name:
-        raise ValueError("Early-stop metric requires a name")
+        raise ValueError(
+            f"Early-stop metric requires a name in spec {spec!r}: "
+            f"expected {_SPEC_FORM}"
+        )
 
-    parsed_threshold = threshold
-    if len(parts) > 1 and parts[1].strip():
-        try:
-            parsed_threshold = float(parts[1])
-        except ValueError as exc:
+    explicit_threshold: float | None = None
+    explicit_patience: int | None = None
+    if separator:
+        if not params.strip():
             raise ValueError(
-                f"Invalid threshold in early-stop metric {spec!r}"
-            ) from exc
+                f"Invalid early-stop metric {spec!r}: expected {_SPEC_FORM}"
+            )
+        for field in params.split(","):
+            key, equals, value = field.partition("=")
+            key = key.strip()
+            value = value.strip()
+            if not equals or not key or not value:
+                raise ValueError(
+                    f"Invalid parameter {field.strip()!r} in early-stop "
+                    f"metric {spec!r}: expected {_SPEC_FORM}"
+                )
+            if key in _THRESHOLD_KEYS:
+                if explicit_threshold is not None:
+                    raise ValueError(
+                        f"Duplicate threshold in early-stop metric {spec!r}"
+                    )
+                try:
+                    explicit_threshold = float(value)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid threshold in early-stop metric {spec!r}"
+                    ) from exc
+            elif key in _PATIENCE_KEYS:
+                if explicit_patience is not None:
+                    raise ValueError(
+                        f"Duplicate patience in early-stop metric {spec!r}"
+                    )
+                try:
+                    explicit_patience = int(value)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid patience in early-stop metric {spec!r}"
+                    ) from exc
+            else:
+                raise ValueError(
+                    f"Unknown parameter {key!r} in early-stop metric "
+                    f"{spec!r}: expected {_SPEC_FORM}"
+                )
 
-    parsed_patience = patience
-    if len(parts) > 2 and parts[2].strip():
-        try:
-            parsed_patience = int(parts[2])
-        except ValueError as exc:
-            raise ValueError(
-                f"Invalid patience in early-stop metric {spec!r}"
-            ) from exc
+    parsed_threshold = (
+        threshold if explicit_threshold is None else explicit_threshold
+    )
+    parsed_patience = (
+        patience if explicit_patience is None else explicit_patience
+    )
 
     if parsed_threshold < 0:
         raise ValueError(

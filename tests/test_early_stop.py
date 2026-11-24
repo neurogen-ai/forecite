@@ -542,7 +542,7 @@ def test_parse_metric_spec_defaults() -> None:
 
 def test_parse_metric_spec_explicit_threshold_and_patience() -> None:
     rule = parse_metric_spec(
-        "val_loss:0.2:3", threshold=0.05, patience=5, directions={}
+        "val_loss:t=0.2,p=3", threshold=0.05, patience=5, directions={}
     )
     assert rule == EarlyStopRule(
         metric="val_loss",
@@ -550,6 +550,43 @@ def test_parse_metric_spec_explicit_threshold_and_patience() -> None:
         patience=3,
         direction="min",
     )
+
+
+def test_parse_metric_spec_long_parameter_aliases() -> None:
+    rule = parse_metric_spec(
+        "val_loss:threshold=0.2,patience=3",
+        threshold=0.05,
+        patience=5,
+        directions={},
+    )
+    assert rule == EarlyStopRule(
+        metric="val_loss",
+        threshold=0.2,
+        patience=3,
+        direction="min",
+    )
+
+
+def test_parse_metric_spec_parameter_order_is_independent() -> None:
+    rule = parse_metric_spec(
+        "val_loss:p=3,t=0.2", threshold=0.05, patience=5, directions={}
+    )
+    assert rule.threshold == 0.2
+    assert rule.patience == 3
+
+
+def test_parse_metric_spec_partial_parameters_keep_defaults() -> None:
+    threshold_only = parse_metric_spec(
+        "val_loss:t=0.2", threshold=0.05, patience=5, directions={}
+    )
+    assert threshold_only.threshold == 0.2
+    assert threshold_only.patience == 5
+
+    patience_only = parse_metric_spec(
+        "val_loss:p=3", threshold=0.05, patience=5, directions={}
+    )
+    assert patience_only.threshold == 0.05
+    assert patience_only.patience == 3
 
 
 def test_parse_metric_spec_honours_direction_override() -> None:
@@ -582,24 +619,83 @@ def test_parse_metric_spec_unknown_metric_raises() -> None:
 def test_parse_metric_spec_bad_threshold_raises() -> None:
     with pytest.raises(ValueError, match="Invalid threshold"):
         parse_metric_spec(
-            "val_accuracy:abc", threshold=0.05, patience=5, directions={}
+            "val_accuracy:t=abc", threshold=0.05, patience=5, directions={}
         )
 
 
 def test_parse_metric_spec_bad_patience_raises() -> None:
     with pytest.raises(ValueError, match="must be >= 1"):
         parse_metric_spec(
-            "val_accuracy:0.1:0", threshold=0.05, patience=5, directions={}
+            "val_accuracy:p=0", threshold=0.05, patience=5, directions={}
         )
 
 
-def test_parse_metric_spec_too_many_parts_raises() -> None:
-    with pytest.raises(ValueError, match="Invalid early-stop metric"):
+def test_parse_metric_spec_non_integer_patience_raises() -> None:
+    with pytest.raises(ValueError, match="Invalid patience"):
         parse_metric_spec(
-            "val_accuracy:0.1:2:extra",
+            "val_accuracy:p=abc", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_duplicate_threshold() -> None:
+    with pytest.raises(ValueError, match="Duplicate threshold"):
+        parse_metric_spec(
+            "val_accuracy:t=0.1,threshold=0.2",
             threshold=0.05,
             patience=5,
             directions={},
+        )
+
+
+def test_parse_metric_spec_rejects_duplicate_patience() -> None:
+    with pytest.raises(ValueError, match="Duplicate patience"):
+        parse_metric_spec(
+            "val_accuracy:p=2,patience=3",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
+def test_parse_metric_spec_rejects_unknown_parameter() -> None:
+    with pytest.raises(ValueError, match="Unknown parameter 'd'"):
+        parse_metric_spec(
+            "val_accuracy:d=2", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_empty_value() -> None:
+    with pytest.raises(ValueError, match="Invalid parameter"):
+        parse_metric_spec(
+            "val_accuracy:t=", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_missing_equals() -> None:
+    with pytest.raises(ValueError, match="Invalid parameter"):
+        parse_metric_spec(
+            "val_accuracy:t", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_empty_name() -> None:
+    with pytest.raises(ValueError, match="requires a name"):
+        parse_metric_spec(
+            ":t=0.1", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_empty_parameters() -> None:
+    with pytest.raises(ValueError, match="Invalid early-stop metric"):
+        parse_metric_spec(
+            "val_accuracy:", threshold=0.05, patience=5, directions={}
+        )
+
+
+def test_parse_metric_spec_rejects_positional_syntax() -> None:
+    with pytest.raises(ValueError, match="Invalid parameter"):
+        parse_metric_spec(
+            "val_accuracy:0.1:2", threshold=0.05, patience=5, directions={}
         )
 
 
@@ -618,7 +714,7 @@ def test_build_early_stop_config_requires_a_metric() -> None:
 def test_build_early_stop_config_rejects_duplicate_metrics() -> None:
     with pytest.raises(ValueError, match="Duplicate"):
         build_early_stop_config(
-            specs=["val_accuracy", "val_accuracy:0.2"],
+            specs=["val_accuracy", "val_accuracy:t=0.2"],
             threshold=0.05,
             patience=5,
             parent_ids=[],
@@ -629,7 +725,7 @@ def test_build_early_stop_config_rejects_duplicate_metrics() -> None:
 
 def test_build_early_stop_config_carries_filters() -> None:
     config = build_early_stop_config(
-        specs=["val_accuracy:0.1:2"],
+        specs=["val_accuracy:t=0.1,p=2"],
         threshold=0.05,
         patience=5,
         parent_ids=["p1"],
