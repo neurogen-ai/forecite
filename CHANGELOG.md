@@ -1,6 +1,6 @@
 # Changelog
 
-Completed releases for forecite, newest first. Structured like
+Releases and the current unreleased branch, newest first. Structured like
 [ROADMAP.md](ROADMAP.md): majors are top-level collapsible sections, patches
 are nested inside. Shipped versions appear here; the current unreleased branch is
 listed first. Forward plans live in

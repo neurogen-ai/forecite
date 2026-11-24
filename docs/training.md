@@ -186,7 +186,7 @@ At least one `--early-stop` is required to turn the stopper on;
 
 Thresholds are relative. A maximised (`max`) metric fails an epoch when
 `value < best * (1 - threshold)`; a minimised (`min`) metric fails when
-`value > best * (1 + threshold)`; a non-finite value counts as a failure. A
+`value > best * (1 + threshold)`; a NaN value counts as a failure. A
 metric stops the run after `patience` consecutive failed evaluations; a passing
 evaluation resets its counter, and a metric absent from an epoch's report
 neither increments nor resets it.
@@ -229,10 +229,12 @@ stopping epoch leaves no checkpoint for that epoch.
 
 `_log_early_stop_params` logs the resolved policy as MLflow params:
 `early_stop.<metric>.threshold`, `.patience`, and `.direction`, plus
-`early_stop.parent_ids`, `early_stop.run_names`, `early_stop.mode`,
-`early_stop.auto_parent`, and `early_stop.reference_scope` (`filtered` when a
-reference predicate exists, else `all_runs`). When the run stops, the pipeline
-sets the `stopped_early` tag and, for a threshold stop, `early_stop.metric`,
+`early_stop.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
+(`filtered` when a reference predicate exists, else `all_runs`);
+`early_stop.parent_ids` and `early_stop.run_names` are logged only when those
+sets are non-empty. At launch the pipeline also sets the
+`early_stop.reference_scope` tag. When the run stops, the pipeline sets the
+`stopped_early` tag and, for a threshold stop, `early_stop.metric`,
 `early_stop.stop_epoch`, and `early_stop.reason`; the stop epoch is also logged
 as the `early_stop.stop_epoch` metric.
 
@@ -241,8 +243,8 @@ as the `early_stop.stop_epoch` metric.
 Each watched metric must resolve to `min` or `max` before the run is spawned.
 An exact-name entry in the instance config's module-level `_TOP_DIRECTIONS`
 mapping wins; otherwise the default direction map in `tracking/best_metrics.py`
-matches name substrings (`_MAE`/`_WAPE`/`loss`/`entropy`/`perplexity` are min;
-accuracy/F1/ROC_AUC/recall/precision/`_3sd_capture` are max). An unresolved
+matches name substrings (for example, `_MAE`/`_WAPE`/`loss`/`entropy`/`perplexity`
+are min; accuracy/F1/ROC_AUC/recall/precision/`_3sd_capture` are max). An unresolved
 metric fails `--early-stop` validation with a parameter error, before any
 remote job is dispatched.
 
