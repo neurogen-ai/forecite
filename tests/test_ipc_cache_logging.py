@@ -221,3 +221,47 @@ def test_last_read_sidecar_is_advisory(
         (hot_path("demo") / "manifest.json").read_text(encoding="utf-8")
     )
     assert "last_read" not in manifest
+    # The cache stores the manifest it was handed verbatim: no keys are
+    # injected at the logging layer (an experiment scope now rides the JSON
+    # that ``config_manifest`` produces, not here).
+    assert manifest == MANIFEST
+
+
+def test_config_derived_manifest_drives_the_same_logging(
+    cache_dir: Path, capture: pytest.LogCaptureFixture
+) -> None:
+    """A config-derived manifest (config fields, ``filter`` repr and the
+    ``experiment`` scope key) logs a create then a hit like the hand-written
+    shape."""
+    from data.datasets.ipc_cache import config_manifest
+    from data.datasets.text_token_dataset import TextTokenDatasetConfig
+
+    manifest = config_manifest(
+        TextTokenDatasetConfig(
+            loc="source",
+            x=["a"],
+            y=["b"],
+            filter=pl.col("a") > 1,
+            max_len=8,
+            pad_token_id=0,
+            name="demo",
+        ),
+        extra={"name": "demo", "source": []},
+    )
+
+    def load() -> dict[str, pl.DataFrame]:
+        return load_or_build(
+            name="demo",
+            columns=["x"],
+            build=_frames,
+            manifest=manifest,
+            auto_remove=False,
+        )
+
+    assert len(load()["x"]) == 3
+    assert "rows=3" in _only(capture, "cache created")
+
+    capture.clear()
+    load()
+    assert "rows=3" in _only(capture, "cache hit")
+    assert "cache created" not in "\n".join(_messages(capture))

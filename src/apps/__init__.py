@@ -1,3 +1,4 @@
+from .cache import app as cache
 from .describe import app as describe
 from .engineer import app as engineer
 from .eval import app as eval
@@ -12,4 +13,5 @@ __all__ = [
     "describe",
     "engineer",
     "eval",
+    "cache",
 ]

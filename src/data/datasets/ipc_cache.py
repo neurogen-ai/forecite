@@ -14,7 +14,9 @@ Cache layout::
 ``cache_root()`` is ``$FORECITE_CACHE_DIR`` when set, else ``./.temp`` (the
 historical location). ``manifest.json`` records the inputs that shape the
 cached frame (time window, filter, column lists, subsample, source file
-stamps) so a stale cache is detected and rebuilt rather than silently served.
+stamps, requesting experiment) so a stale cache is detected and rebuilt
+rather than silently served. Each dataset builds it with ``config_manifest``
+from its own config, so a new config field invalidates by default.
 ``last_read.txt`` is an advisory sidecar recording the last successful read;
 it never takes part in hit detection.
 """
@@ -24,7 +26,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from datetime import datetime, timezone
 from logging import getLogger
 from pathlib import Path
@@ -41,6 +43,17 @@ DEFAULT_CACHE_ROOT = Path("./.temp")
 CACHE_SUBDIR = "hot"
 MANIFEST_NAME = "manifest.json"
 LAST_READ_NAME = "last_read.txt"
+
+# Set by the train/eval pipelines so every manifest records which experiment
+# requested the cache; read once per manifest build in ``config_manifest``.
+EXPERIMENT_ENV_VAR = "FORECITE_EXPERIMENT"
+
+# Config fields that cannot shape the cached frame: dropping them keeps a
+# cache hit across changes that only affect batching/loss (``theta``,
+# ``pad``, ``pad_token_id``) or the caller's own retention policy
+# (``auto_remove``). Everything else is included by default, so a new
+# cache-shaping field invalidates existing caches automatically.
+POST_CACHE_FIELDS = frozenset({"auto_remove", "theta", "pad", "pad_token_id"})
 
 
 def cache_root() -> Path:
@@ -67,6 +80,33 @@ def source_stamp(files: Sequence[Path]) -> list[list[Any]]:
         except OSError:
             stamp.append([str(file), None, None])
     return stamp
+
+
+def config_manifest(
+    config: Any,
+    *,
+    exclude: Set[str] = POST_CACHE_FIELDS,
+    extra: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Manifest for :func:`load_or_build` derived from a dataset config.
+
+    Every config field is included by default, so a newly added field that
+    shapes the cached frame invalidates existing caches without a manual
+    manifest edit. ``exclude`` drops the fields that cannot change the frame
+    (``POST_CACHE_FIELDS`` plus any per-dataset additions) and ``extra``
+    carries the dataset-owned entries (``name``, ``source``, ...). ``filter``
+    is stored as its ``repr``: a Polars expression is not JSON-serialisable
+    and its repr is stable for the same predicate, which is what the
+    historical hand-listed manifests recorded.
+    """
+    data: dict[str, Any] = config.model_dump()
+    for key in exclude:
+        data.pop(key, None)
+    if "filter" in data:
+        data["filter"] = repr(data["filter"])
+    data["experiment"] = os.environ.get(EXPERIMENT_ENV_VAR)
+    data.update(extra or {})
+    return data
 
 
 def _dump(manifest: Mapping[str, Any]) -> str:
@@ -129,6 +169,50 @@ def _write_last_read(path: Path) -> None:
 def _rows_written(file: Path) -> int:
     """Row count of an IPC part, scanned lazily so the frame stays on disk."""
     return pl.scan_ipc(file).select(pl.len()).collect().item()
+
+
+def list_cache_dirs() -> list[Path]:
+    """Every ``<cache_root>/hot/<name>`` dir holding a ``manifest.json``."""
+    hot = cache_root() / CACHE_SUBDIR
+    if not hot.is_dir():
+        return []
+    return sorted(
+        path
+        for path in hot.iterdir()
+        if path.is_dir() and (path / MANIFEST_NAME).is_file()
+    )
+
+
+def describe_cache(path: Path) -> dict[str, Any]:
+    """Read-only summary of one cache dir for the ``cache`` CLI.
+
+    ``rows`` is the cached frame's row count: every ``.ipc`` part holds one
+    column of the same frame, so the parts agree on a healthy cache and the
+    largest count is the frame's. ``experiment`` is ``None`` for a manifest
+    written before the experiment key existed.
+    """
+    try:
+        manifest: dict[str, Any] = json.loads(
+            (path / MANIFEST_NAME).read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError):
+        manifest = {}
+    try:
+        counts = [_rows_written(file) for file in sorted(path.glob("*.ipc"))]
+        rows = max(counts, default=0)
+    except Exception:
+        # A truncated part must not stop the CLI from listing or removing the
+        # cache dir; rows is advisory here.
+        rows = 0
+    return {
+        "name": path.name,
+        "path": path,
+        "experiment": manifest.get("experiment"),
+        "rows": rows,
+        "size": _dir_size(path),
+        "written_at": _written_at(path),
+        "last_read": _read_last_read(path),
+    }
 
 
 def _remove_cache(path: Path, name: str, reason: str) -> None:

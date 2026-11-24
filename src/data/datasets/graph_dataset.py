@@ -10,7 +10,13 @@ from torch import Tensor
 from torch.utils.data import Dataset
 
 from data.formaters import Formater, GraphFormater
-from data.datasets.ipc_cache import hot_path, load_or_build, source_stamp
+from data.datasets.ipc_cache import (
+    POST_CACHE_FIELDS,
+    config_manifest,
+    hot_path,
+    load_or_build,
+    source_stamp,
+)
 from data.datasets.presence import assert_dataset_present
 from data.datasets.truncation import length_expr
 from data.sources import DataSource
@@ -247,28 +253,11 @@ class GraphDataset[T_Config](Dataset[CitationGraphDatasetOutput]):
             name=self.name,
             columns=list(parts),
             build=build,
-            manifest={
-                "name": self.name,
-                "t_start": config.t_start,
-                "t_end": config.t_end,
-                "filter": repr(config.filter),
-                "subsample": config.subsample,
-                "x": list(config.x),
-                "y": list(config.y),
-                "id_col": config.id_col,
-                "time_col": config.time_col,
-                "meta_cols": list(config.meta_cols),
-                "max_len": config.max_len,
-                "graph_max_len": config.graph_max_len,
-                "top_k": config.top_k,
-                "add_x": list(config.add_x),
-                "category_cols": list(config.category_cols),
-                "sort_cols": list(config.sort_cols),
-                "truncate": config.truncate,
-                "truncate_method": config.truncate_method,
-                "return_id": config.return_id,
-                "source": source_stamp(files),
-            },
+            manifest=config_manifest(
+                config,
+                exclude=POST_CACHE_FIELDS | {"shuffle", "sample", "return_mask"},
+                extra={"name": self.name, "source": source_stamp(files)},
+            ),
             auto_remove=config.auto_remove,
         )
         self.df_x = frames["x"]

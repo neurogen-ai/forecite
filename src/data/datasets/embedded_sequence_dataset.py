@@ -31,7 +31,7 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
     default_collate,
 )
 
-from data.datasets.ipc_cache import load_or_build, source_stamp
+from data.datasets.ipc_cache import config_manifest, load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
 from data.datasets.tensor_extract import tensor_extractor
 from data.datasets.truncation import TruncateMethod, apply_truncation_policy
@@ -167,23 +167,10 @@ class EmbeddedSequenceDataset(Dataset[EmbeddedSequenceBatch]):
             name=self.name,
             columns=list(parts),
             build=build,
-            manifest={
-                "name": self.name,
-                "t_start": config.t_start,
-                "t_end": config.t_end,
-                "filter": repr(config.filter),
-                "subsample": config.subsample,
-                "x": list(config.x),
-                "y": list(config.y),
-                "id_col": config.id_col,
-                "time_col": config.time_col,
-                "meta_cols": list(config.meta_cols),
-                "max_len": config.max_len,
-                "truncate": config.truncate,
-                "truncate_method": config.truncate_method,
-                "return_id": config.return_id,
-                "source": source_stamp(files),
-            },
+            manifest=config_manifest(
+                config,
+                extra={"name": self.name, "source": source_stamp(files)},
+            ),
             auto_remove=config.auto_remove,
         )
         self.df_x = frames["x"]

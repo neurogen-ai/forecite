@@ -1,0 +1,210 @@
+"""Disk-cache management for the shared dataset IPC cache.
+
+Fully nouned: every action is a subcommand (``cache list``, ``cache build``,
+``cache remove``), and a bare ``cache`` prints help. The hot cache is shared
+across experiments, so each manifest records the requesting experiment and
+``remove`` selects by cache dir name or by manifest experiment.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from logging import getLogger
+
+import typer
+
+from utils.logging import setup_logger
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
+
+# Noun-only app: no callback, so every action is a subcommand. Bare `cache`
+# shows help rather than a "missing command" error.
+app = typer.Typer(
+    pretty_exceptions_enable=False,
+    no_args_is_help=True,
+)
+
+
+def _experiment_stem(ctx: typer.Context) -> str:
+    """The root callback's resolved experiment module name."""
+    obj = ctx.find_root().obj
+    stem = obj.get("experiment_name") if isinstance(obj, dict) else None
+    if not stem:
+        raise typer.BadParameter(
+            "No experiment resolved; run through the root command with "
+            "--experiment/-e or set 'experiment' in config/config.toml"
+        )
+    return stem
+
+
+def _row(entry: dict[str, object]) -> tuple[str, str, str, str, str, str]:
+    """Render one ``describe_cache`` entry as table cells."""
+    return (
+        str(entry["name"]),
+        str(entry["experiment"] or "-"),
+        str(entry["rows"]),
+        str(entry["size"]),
+        str(entry["written_at"]),
+        str(entry["last_read"]),
+    )
+
+
+@app.command("list")
+def list_caches(
+    experiment: str | None = typer.Option(
+        None,
+        "--experiment",
+        help="Only list caches whose manifest experiment matches",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Emit machine-readable JSON"
+    ),
+) -> None:
+    """List the hot dataset caches."""
+    from data.datasets.ipc_cache import (
+        cache_root,
+        describe_cache,
+        list_cache_dirs,
+    )
+
+    root = cache_root().resolve()
+    entries = [describe_cache(path) for path in list_cache_dirs()]
+    if experiment is not None:
+        entries = [
+            entry for entry in entries if entry["experiment"] == experiment
+        ]
+
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "cache_root": str(root),
+                    "caches": [
+                        {
+                            "name": entry["name"],
+                            "path": str(entry["path"]),
+                            "experiment": entry["experiment"],
+                            "rows": entry["rows"],
+                            "size": entry["size"],
+                            "written_at": entry["written_at"],
+                            "last_read": entry["last_read"],
+                        }
+                        for entry in entries
+                    ],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return
+
+    typer.echo(f"cache root: {root}")
+    if not entries:
+        typer.echo("no caches")
+        return
+
+    headers = ("NAME", "EXPERIMENT", "ROWS", "SIZE", "WRITTEN", "LAST READ")
+    cells = [_row(entry) for entry in entries]
+    widths = [
+        max(len(header), *(len(cell[index]) for cell in cells))
+        for index, header in enumerate(headers)
+    ]
+    typer.echo(
+        "  ".join(
+            header.ljust(width)
+            for header, width in zip(headers, widths, strict=True)
+        )
+    )
+    for cell in cells:
+        typer.echo(
+            "  ".join(
+                value.ljust(width)
+                for value, width in zip(cell, widths, strict=True)
+            )
+        )
+
+
+@app.command("build")
+def build_cache(ctx: typer.Context) -> None:
+    """Warm the hot caches for the configured experiment."""
+    from config.env import load_env
+    from config.loader import load_experiment
+    from data.datasets.ipc_cache import EXPERIMENT_ENV_VAR, cache_root
+    from training.pipeline._common import build_run_context
+
+    stem = _experiment_stem(ctx)
+    # Scope every manifest written during construction to this experiment.
+    os.environ[EXPERIMENT_ENV_VAR] = stem
+    env = load_env()
+    runtime = build_run_context(gpu=False)
+    # The build side effect is the point: experiment construction warms every
+    # dataset cache and the ipc_cache INFO logs report what was written.
+    load_experiment(stem, runtime, env=env)
+    typer.echo(f"cache root: {cache_root().resolve()}")
+
+
+@app.command("remove")
+def remove_caches(
+    all_caches: bool = typer.Option(
+        False, "--all", help="Remove every cache"
+    ),
+    names: list[str] = typer.Option(
+        [], "--name", help="Cache dir name to remove; repeatable"
+    ),
+    experiments: list[str] = typer.Option(
+        [], "--experiment", help="Manifest experiment to remove; repeatable"
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Skip the confirmation prompt"
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what would be removed"
+    ),
+) -> None:
+    """Remove hot dataset caches selected by name or experiment."""
+    from data.datasets.ipc_cache import describe_cache, list_cache_dirs
+
+    if not (all_caches or names or experiments):
+        raise typer.BadParameter(
+            "Provide a selector: --all, --name, or --experiment"
+        )
+
+    wanted_names = set(names)
+    wanted_experiments = set(experiments)
+    entries = [describe_cache(path) for path in list_cache_dirs()]
+    selected = [
+        entry
+        for entry in entries
+        if all_caches
+        or entry["name"] in wanted_names
+        or entry["experiment"] in wanted_experiments
+    ]
+    if not selected:
+        typer.echo("no caches matched")
+        return
+
+    for entry in selected:
+        typer.echo(
+            f"  {entry['name']} (experiment={entry['experiment'] or '-'}) "
+            f"rows={entry['rows']} size={entry['size']}"
+        )
+    if dry_run:
+        typer.echo(f"dry run: would remove {len(selected)} cache(s)")
+        return
+
+    typer.echo(
+        "warning: deleting a cache that a running job has memory-mapped can "
+        "crash that job"
+    )
+    if not yes:
+        typer.confirm(f"Remove {len(selected)} cache(s)?", abort=True)
+    for entry in selected:
+        shutil.rmtree(entry["path"])
+    typer.echo(f"removed {len(selected)} cache(s)")
+
+
+if __name__ == "__main__":
+    app()

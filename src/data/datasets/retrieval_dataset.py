@@ -21,7 +21,12 @@ from torch import Tensor
 from torch.utils.data import Dataset  # type: ignore[reportUnknownVariableType]
 from torch.utils.data import default_collate  # type: ignore[reportUnknownVariableType]
 
-from data.datasets.ipc_cache import load_or_build, source_stamp
+from data.datasets.ipc_cache import (
+    POST_CACHE_FIELDS,
+    config_manifest,
+    load_or_build,
+    source_stamp,
+)
 from data.datasets.types import EmbeddingBatch, TokenBatch
 
 from data.datasets.text_token_dataset import (
@@ -167,18 +172,16 @@ class VectorStoreDataset(Dataset):
             name=config.name,
             columns=needed,
             build=build,
-            manifest={
-                "name": config.name,
-                "embedding_col": config.embedding_col,
-                "filter": repr(config.filter),
-                "time_col": config.time_col,
-                "t_start": config.t_start,
-                "t_end": config.t_end,
-                "id_col": config.id_col,
-                "text_cols": config.text_cols,
-                "needed": needed,
-                "source": source_stamp(files),
-            },
+            manifest=config_manifest(
+                config,
+                exclude=POST_CACHE_FIELDS
+                | {"max_rows", "normalize", "delta_years"},
+                extra={
+                    "name": config.name,
+                    "needed": needed,
+                    "source": source_stamp(files),
+                },
+            ),
             auto_remove=config.auto_remove,
         )
         # Rebuild the working frame from the memory-mapped parts so the
@@ -451,19 +454,15 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
             name=config.name,
             columns=needed,
             build=build,
-            manifest={
-                "name": config.name,
-                "embedding_col": config.embedding_col,
-                "y": config.y,
-                "id_col": config.id_col,
-                "filter": repr(config.filter),
-                "subsample": config.subsample,
-                "time_col": config.time_col,
-                "t_start": config.t_start,
-                "t_end": config.t_end,
-                "needed": needed,
-                "source": source_stamp(files),
-            },
+            manifest=config_manifest(
+                config,
+                exclude=POST_CACHE_FIELDS | {"max_rows"},
+                extra={
+                    "name": config.name,
+                    "needed": needed,
+                    "source": source_stamp(files),
+                },
+            ),
             auto_remove=config.auto_remove,
         )
         # Rebuild the working frame from the memory-mapped parts; row
