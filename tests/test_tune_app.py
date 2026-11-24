@@ -207,8 +207,6 @@ def test_whitelist_passthrough_flags_are_forwarded(
         fake,
         launches,
         extra_args=[
-            "--subsample",
-            "5",
             "--no-gpu",
             "--no-progress",
             "--tracking-uri",
@@ -220,7 +218,6 @@ def test_whitelist_passthrough_flags_are_forwarded(
     for launch in launches:
         cmd = launch["cmd"]
         for flag, value in [
-            ("--subsample", "5"),
             ("--no-gpu", None),
             ("--no-progress", None),
             ("--tracking-uri", "http://x"),
@@ -252,13 +249,13 @@ def test_passthrough_forwards_runtime_when_given() -> None:
     from apps.tune import _passthrough
 
     forwarded = _passthrough(
-        None, True, True, None, None, "modal", [], 0.05, 5, [], []
+        True, True, None, None, "modal", [], 0.05, 5, [], []
     )
     assert "--runtime" in forwarded
     assert forwarded[forwarded.index("--runtime") + 1] == "modal"
 
     absent = _passthrough(
-        None, True, True, None, None, None, [], 0.05, 5, [], []
+        True, True, None, None, None, [], 0.05, 5, [], []
     )
     assert "--runtime" not in absent
 
@@ -268,7 +265,6 @@ def test_passthrough_forwards_early_stop_flags() -> None:
     from apps.tune import _passthrough
 
     forwarded = _passthrough(
-        None,
         True,
         True,
         None,
@@ -307,7 +303,7 @@ def test_passthrough_omits_early_stop_when_disabled() -> None:
     from apps.tune import _passthrough
 
     omitted = _passthrough(
-        None, True, True, None, None, None, [], 0.05, 5, [], []
+        True, True, None, None, None, [], 0.05, 5, [], []
     )
     assert "--early-stop" not in omitted
     assert "--early-stop-threshold" not in omitted
@@ -323,13 +319,12 @@ def test_passthrough_forwards_early_stop_mode_and_auto_parent() -> None:
     from apps.tune import _passthrough
 
     defaulted = _passthrough(
-        None, True, True, None, None, None, ["val_accuracy"], 0.05, 5, [], []
+        True, True, None, None, None, ["val_accuracy"], 0.05, 5, [], []
     )
     assert "--early-stop-mode" not in defaulted
     assert "--no-early-stop-auto-parent" not in defaulted
 
     align = _passthrough(
-        None,
         True,
         True,
         None,
@@ -348,7 +343,6 @@ def test_passthrough_forwards_early_stop_mode_and_auto_parent() -> None:
 
     # Disabled early stop swallows both even when set to non-defaults.
     disabled = _passthrough(
-        None,
         True,
         True,
         None,

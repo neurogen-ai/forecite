@@ -45,8 +45,8 @@ Defined in `config/experiment.py`:
 Runtime concerns stay out of the module where possible. `build()` receives:
 
 - `RunContext` - `device`, `dtype`, `compile_mode`, `fullgraph`,
-  `subsample` (from `--subsample`; thread it into dataset configs so dry runs
-  actually shrink)
+  `subsample` (an internal dry-run override; experiment modules fall back to
+  the config file's `SUBSAMPLE` when it is unset)
 - `Env` - tracking URI, artifact location, and source config
 
 Dataset location is machine-level and arrives through `env.source`. Call

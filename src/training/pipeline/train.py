@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from logging import getLogger
 
 import mlflow
@@ -11,6 +12,7 @@ from mlflow.tracking import MlflowClient
 
 from config.env import Env
 from config.loader import load_experiment_from_path
+from data.datasets.ipc_cache import EXPERIMENT_ENV_VAR
 from runtime.base import RunResult
 from runtime.mlflow_auth import check_tracking_access
 from runtime.run_lifecycle import set_run_name
@@ -56,7 +58,6 @@ class TrainJob:
     load_id: str = ""
     load_epoch: int | None = None
     model_only: bool = False   # skip optimizer/scheduler restore on resume
-    subsample: int | None = None
     gpu: bool = True
     progress: bool = True
     env: Env
@@ -358,12 +359,15 @@ def run_train_pipeline(
             "and replace() it onto the job before dispatching"
         )
 
+    # Record the requesting experiment in every manifest written while this
+    # run builds its datasets (the cache is shared across experiments).
+    os.environ[EXPERIMENT_ENV_VAR] = job.experiment_name
+
     with experiment_file(job.experiment_source) as path:
         runtime = build_run_context(
             gpu=job.gpu,
             compile_mode=job.compile_mode,
             fullgraph=job.fullgraph,
-            subsample=job.subsample,
             dtype=job.dtype,
         )
         exp, top_directions = _load_experiment_with_override(
@@ -398,8 +402,6 @@ def run_train_pipeline(
                 final_name = job.run_name
             else:
                 final_name = f"{model_name}-{job.run_suffix}"
-                if job.subsample:
-                    final_name += "-DRY"
             set_run_name(job.run_id, final_name)
 
             if isinstance(exp.checkpoints, ExperimentFileStore):

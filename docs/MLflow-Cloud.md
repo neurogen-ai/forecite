@@ -367,7 +367,7 @@ secrets = ["mlflow-creds"]
 Run a local training smoke test:
 
 ```bash
-citef train -s smoke --no-gpu --subsample 512
+citef train -s smoke --no-gpu
 ```
 
 Check the MLflow UI. You should see a new run under the experiment, and the
@@ -378,7 +378,7 @@ checkpoint should appear in your R2 bucket.
 Run a Modal training smoke test (after plan 2.0 is implemented):
 
 ```bash
-citef --experiment graph_embed_class train -s smoke --subsample 512 --runtime modal
+citef --experiment graph_embed_class train -s smoke --runtime modal
 ```
 
 The spawned job should log metrics to the same MLflow server, and checkpoints

@@ -5,7 +5,7 @@ resampling fresh each epoch (a DataLoader calls ``__iter__`` once per
 epoch). Keeps rare classes represented proportionally instead of letting
 a plain random subsample drop them entirely.
 
-Distinct from the runtime ``--subsample`` flag, which slices the dataset
+Distinct from the config ``SUBSAMPLE`` value, which slices the dataset
 once at build time; this sampler leaves the dataset intact and varies the
 per-epoch draw.
 """

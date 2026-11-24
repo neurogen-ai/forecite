@@ -123,7 +123,7 @@ created automatically from the console-script entry point.
 git clone https://github.com/Felix-Noble/forecite.git
 cd forecite
 uv sync --extra cuda126   # CUDA 12.6 wheels; use --extra cuda130 for CUDA 13.0
-uv run forecite train -s smoke --gpu --subsample 512
+uv run forecite train -s smoke --gpu
 ```
 
 **CPU-only:**
@@ -131,7 +131,7 @@ uv run forecite train -s smoke --gpu --subsample 512
 git clone https://github.com/Felix-Noble/forecite.git
 cd forecite
 uv sync --extra cpu
-uv run forecite train -s smoke --no-gpu --subsample 512
+uv run forecite train -s smoke --no-gpu
 ```
 
 **pip equivalents** (pip ignores `[tool.uv.sources]`, so point it at the
@@ -175,12 +175,12 @@ mlflow server
 
 * Start a training run on CPU using the experiment selected in `config.toml`:
 ```bash
-forecite train -s smoke --no-gpu --subsample 512
+forecite train -s smoke --no-gpu
 ```
 
 * Or select an experiment explicitly on the CLI:
 ```bash
-forecite --experiment graph_embed_class train -s smoke --no-gpu --subsample 512
+forecite --experiment graph_embed_class train -s smoke --no-gpu
 ```
 
 * Evaluate a checkpoint over sliding one-year windows (exports land on the
@@ -211,7 +211,7 @@ pip install '.[modal]'   # or: uv sync --extra cuda126 --extra modal
 modal deploy src/runtime/modal_runtime.py
 
 forecite preprocess --runtime modal --source-backend modal   # stage data onto the Modal volume
-forecite --experiment graph_embed_class train -s smoke --subsample 512 --runtime modal
+forecite --experiment graph_embed_class train -s smoke --runtime modal
 forecite eval -id <modal-run-id> -e <epoch> -s 1990-01-01 -i 1 --dry-run --runtime modal
 ```
 The modal runtime only supports the modal *source* backend, so preprocess

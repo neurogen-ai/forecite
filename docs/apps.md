@@ -118,8 +118,8 @@ variable name to the values to sweep, in declaration order), validates it
 strictly, and renders one temp instance config per cartesian-grid combination.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
-`--parent-id`). Launches are sequential and local-first; `--subsample`,
-`--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are forwarded to
+`--parent-id`). Launches are sequential and local-first; `--gpu`,
+`--progress`, `--tracking-uri`, and `--artifact-loc` are forwarded to
 train (`--runtime`, `--dtype`, and `--compile` are deliberately not). The
 early-stopping flags (`--early-stop`, `--early-stop-threshold`,
 `--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
@@ -176,9 +176,9 @@ torch-compiles the model (`--compile mode`, `--fullgraph`), restores state from
 optimizer/scheduler), and runs `engine.fit()` inside the pre-created run.
 
 Run naming: `--name` sets it explicitly, or `--suffix` produces
-`<ModelClass>-<suffix>`; exactly one of the two is required. `-DRY` is appended
-when `--subsample` is set. The final name is applied once the model class is
-known inside the pipeline. The experiment module file and model source file are
+`<ModelClass>-<suffix>`; exactly one of the two is required. The final name is
+applied once the model class is known inside the pipeline. Dataset subsample is
+a per-experiment config value (``SUBSAMPLE``), not a CLI flag. The experiment module file and model source file are
 logged as artifacts, along with dataset sizes and model class. Checkpoints go
 through the experiment's configured processor (local, MLflow store, or S3).
 

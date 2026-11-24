@@ -42,11 +42,6 @@ def main(
         min=1,
         help="Seed-offset replicates per combination; > 1 needs a seeded base config",
     ),
-    subsample: int | None = typer.Option(
-        None,
-        "--subsample",
-        help="Forwarded to train: sub sample of dataset for testing",
-    ),
     progress: bool = typer.Option(
         True,
         "--progress/--no-progress",
@@ -267,7 +262,6 @@ def main(
                     cmd += ["--name", run_name]
                 cmd += ["--config-file", tmp_path]
                 cmd += _passthrough(
-                    subsample,
                     progress,
                     gpu,
                     tracking_uri,
@@ -332,7 +326,6 @@ def _base_seed(base_config: Path) -> int | None:
 
 
 def _passthrough(
-    subsample: int | None,
     progress: bool,
     gpu: bool,
     tracking_uri: str | None,
@@ -353,8 +346,6 @@ def _passthrough(
     proposal AD7).
     """
     args: list[str] = []
-    if subsample is not None:
-        args += ["--subsample", str(subsample)]
     args.append("--progress" if progress else "--no-progress")
     args.append("--gpu" if gpu else "--no-gpu")
     if tracking_uri is not None:

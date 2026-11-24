@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from torch.utils.data import DataLoader
 from config.env import Env
 from config.loader import _EXPERIMENTS_DIR, load_experiment_from_path
 from config.override import config_override
+from data.datasets.ipc_cache import EXPERIMENT_ENV_VAR
 from data.datasets.types import WindowedDataset
 from runtime.base import RunResult
 from runtime.mlflow_auth import check_tracking_access
@@ -197,6 +199,14 @@ def run_eval_pipeline(
             "EvalJob.eval_run_id is empty: create the eval MLflow run "
             "client-side and replace() it onto the job before dispatching"
         )
+
+    # Record the requesting experiment module in every manifest written while
+    # this run builds its datasets (the cache is shared across experiments).
+    # EvalJob.experiment_name is the MLflow experiment override, not the
+    # module stem, so use module_name to match train and cache build.
+    if job.module_name:
+        os.environ[EXPERIMENT_ENV_VAR] = job.module_name
+
     t_delta = _validate(job)
 
     # "<training-experiment>-EVAL" when the training module is known;

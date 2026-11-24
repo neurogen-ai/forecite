@@ -157,7 +157,7 @@ edits):
 
 ```bash
 forecite --experiment retrieval_forecast train \
-    -n strix-smoke --gpu --subsample 1024
+    -n strix-smoke --gpu
 ```
 
 Notes specific to this machine:

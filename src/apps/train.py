@@ -79,10 +79,6 @@ def main(
         "--start-epoch",
         help="Epoch to start training from",
     ),
-    subsample: int | None = typer.Option(
-        None,
-        help="Sub sample of dataset for testing",
-    ),
     progress: bool = typer.Option(
         True,
         "--progress/--no-progress",
@@ -256,7 +252,6 @@ def main(
         load_id=load_id,
         load_epoch=load_epoch,
         model_only=model_only,
-        subsample=subsample,
         gpu=gpu,
         progress=progress,
         env=env,
