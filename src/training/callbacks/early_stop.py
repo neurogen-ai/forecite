@@ -601,7 +601,7 @@ def build_early_stop_config(
     """Validate every spec and assemble the config; at least one is required."""
     if not specs:
         raise ValueError(
-            "--early-stop requires at least one --early-stop-metric"
+            "--early-stop requires at least one --early-stop"
         )
     parsed: list[EarlyStopRule] = []
     seen: set[str] = set()
