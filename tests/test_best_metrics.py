@@ -298,8 +298,8 @@ def test_engine_writes_best_tags_incrementally(monkeypatch):
     ]
     assert not any(k.startswith("top-") for m, _ in logged for k in m)
 
-    # tags are written on change (3 epochs, 2 tags each) and flushed once
-    # at end of fit (2 tracked metrics, 2 tags each)
+    # 4 metric-change events x 2 tags = 8 incremental writes, plus the
+    # 2-tracked-metric end-of-fit flush of 4
     assert len(tag_writes) == 12
     # later writes win; the end-of-fit flush leaves the final state
     assert dict(tag_writes) == {

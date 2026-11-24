@@ -452,7 +452,8 @@ def run_train_pipeline(
             runtime=runtime,
             progress=progress,
             # Resume seeding (v2.6b, AD4): initialise best-so-far from the
-            # prior run's logged history so top-* does not restart mid-run.
+            # prior run's logged history so the best tags do not restart
+            # mid-run.
             initial_best=(
                 seed_best_from_history(
                     MlflowClient(), job.load_id, override=top_directions
