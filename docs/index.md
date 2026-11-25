@@ -18,17 +18,19 @@ serverless GPUs.
    object graph for a run: model, datasets, samplers, DataLoader, loss,
    strategy, tracker, and checkpoint processor, all validated by Pydantic.
 2. The CLI (`src/main.py`) resolves the experiment and dispatches to a Typer subcommand:
-   - `preprocess` - clean, tokenise, embed the raw data
-   - `describe` - dataset statistics
+   - `preprocess` - clean, tokenise, embed, byte-encode the raw data
+   - `describe` - dataset statistics and a random row sample
    - `engineer` - feature engineering pipeline
    - `eval` - config-driven evaluation, temporal scrubbing, JSON export for graphs
-   - `train` - build everything from the experiment module and hand off to the generic Engine
+   - `train` - build everything from the experiment module and hand off to the generic Engine, with optional early stopping
+   - `tune` - grid sweeps over experiment config values
+   - `cache` - list, build, and remove dataset IPC caches
 3. The Engine (`src/training/engine.py`) runs the epoch/batch loop, calling into
    trackers, checkpointing backends, and callbacks.
 
 ## Layout
 
-- `src/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer)
+- `src/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache)
 - `src/builders/` - factory helpers for progress bars and run components
 - `src/config/` - Pydantic schemas, experiment modules, env/runtime config, loader
 - `src/data/`

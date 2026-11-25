@@ -118,9 +118,9 @@ variable name to the values to sweep, in declaration order), validates it
 strictly, and renders one temp instance config per cartesian-grid combination.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
-`--parent-id`). Launches are sequential and local-first; `--gpu`,
-`--progress`, `--tracking-uri`, and `--artifact-loc` are forwarded to
-train (`--runtime`, `--dtype`, and `--compile` are deliberately not). The
+`--parent-id`). Launches are sequential. `--runtime`, `--gpu`, `--progress`,
+`--tracking-uri`, and `--artifact-loc` are forwarded to train; `--dtype` and
+`--compile` are deliberately not. The
 early-stopping flags (`--early-stop`, `--early-stop-threshold`,
 `--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
 `--early-stop-parent-id`, `--early-stop-run-name`) are validated against the
