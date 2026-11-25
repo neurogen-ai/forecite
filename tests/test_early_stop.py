@@ -1966,6 +1966,27 @@ def test_parse_metric_spec_rejects_selector_on_all_mode() -> None:
         )
 
 
+
+def test_parse_metric_spec_rejects_a_second_colon_in_the_mode() -> None:
+    with pytest.raises(ValueError, match="at most one ':'"):
+        parse_metric_spec(
+            "val_MAE:m=align_to_best:val_loss:extra",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
+def test_parse_metric_spec_rejects_an_empty_selector() -> None:
+    with pytest.raises(ValueError, match="empty selector metric"):
+        parse_metric_spec(
+            "val_MAE:m=align_to_best:",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
 def test_parse_metric_spec_inherits_default_mode_pair() -> None:
     rule = parse_metric_spec(
         "val_MAE",
