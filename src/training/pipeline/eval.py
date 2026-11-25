@@ -43,6 +43,20 @@ _T_DELTA_MAP = {
     "y": lambda interval: _DateTimeVals(year=interval, month=0, day=0),
 }
 
+# Dataset slice for ``eval --dry-run``. Subsample is config-owned, so the dry
+# run pins this through the config-override seam rather than ``RunContext``.
+_DRY_RUN_SUBSAMPLE = 512
+
+
+def _dry_run_config(source: bytes) -> bytes:
+    """Append a small ``SUBSAMPLE`` override for ``eval --dry-run``.
+
+    The experiment's config module is exec-and-pinned from these bytes, so a
+    trailing assignment wins over the module's own ``SUBSAMPLE`` with no
+    import-machinery change.
+    """
+    return source + f"\nSUBSAMPLE = {_DRY_RUN_SUBSAMPLE}\n".encode()
+
 
 @dataclass(frozen=True, kw_only=True)
 class EvalJob:
@@ -233,20 +247,29 @@ def run_eval_pipeline(
     if not processor.experiment_file_exists(run_id=job.run_id):
         raise ValueError(f"No experiment file found for run {job.run_id}")
 
-    runtime = build_run_context(
-        gpu=job.gpu,
-        subsample=512 if job.dry_run else None,
-    )
+    runtime = build_run_context(gpu=job.gpu)
 
     experiment_file_path = processor.download_experiment_file(
         run_id=job.run_id, dest=checkpoint_dir
     )
     # Install the trigger-carried instance config so the downloaded experiment
     # file's hardcoded config.experiment_configs.<stem> import resolves
-    # in-container (the image no longer bakes the gitignored configs).
+    # in-container (the image no longer bakes the gitignored configs). The dry
+    # run appends a SUBSAMPLE override to those same bytes; subsample is
+    # config-owned, not a runtime concern.
+    override_source = (
+        _dry_run_config(job.config_override)
+        if job.dry_run and job.config_override is not None
+        else job.config_override
+    )
+    if job.dry_run and override_source is None:
+        logger.warning(
+            "eval --dry-run requested but no instance config is available; "
+            "evaluating the experiment's configured dataset slice"
+        )
     override = (
-        config_override(job.module_name, job.config_override)
-        if job.config_override is not None
+        config_override(job.module_name, override_source)
+        if override_source is not None
         else nullcontext()
     )
     with override:
