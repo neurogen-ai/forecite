@@ -12,7 +12,7 @@ forecite = "main:app"
 name = 'forecite'
 description = 'Forecast outcomes from text corpora over time, with NLP'
 
-version = '2.5.0'
+version = '2.6.0'
 requires-python = '>=3.13,<3.14'
 
 readme = "README.md"
@@ -46,13 +46,7 @@ pythonpath = ["src"]
 norecursedirs = ["worktrees", ".*", "build", "dist"]
 
 [tool.uv]
-conflicts = [
-    [
-        { extra = "cpu" },
-        { extra = "cuda126" },
-        { extra = "cuda130" },
-    ],
-]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda126" }, { extra = "cuda130" }]]
 
 [tool.uv.sources]
 torch = [
