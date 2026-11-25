@@ -1,16 +1,16 @@
 """Background worker for text-reconstruction metrics.
 
-The text-sequence strategies emit per-token logits ``(B, T, V)``. Reducing
-them to scalars (token accuracy, perplexity, ROUGE, BLEU) is pure-CPU work
-that used to run inline in the training step, stalling the GPU pipeline while
-the host decoded strings and scored them. This module owns the consumer side
-of that work: a bounded queue of :class:`TextMetricsJob` payloads drained by
-one daemon thread, so the producer only pays for the argmax and the D2H copy.
+Not currently wired into the training path. ``TextSequenceStrategy`` now
+computes perplexity and token accuracy inline and hands validation
+predictions to :class:`TextAutoencoderTracker`, which buffers and scores the
+corpus at the epoch boundary. The worker is kept as a reference for a future
+async/process-backed scorer, but no production code constructs or submits to
+it today.
 
-The producer (``TextSequenceStrategy._log_text_metrics``) materialises each
-batch's ``preds``/``y``/``mask`` on the host -- non-blocking on CUDA, guarded
-by an event the worker waits on -- and submits a job. The worker computes the
-same scalars as the old inline path and appends them to the tracker. Jobs are
+When wired, the worker owns the consumer side of text scoring: a bounded queue
+of :class:`TextMetricsJob` payloads drained by one daemon thread, so the
+producer only pays for the argmax and the D2H copy. The worker computes the
+same scalars as the inline path and appends them to the tracker. Jobs are
 drained up to ``chunk_size`` at a time so a single ``batch_decode`` covers the
 chunk.
 

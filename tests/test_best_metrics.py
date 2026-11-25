@@ -44,8 +44,9 @@ TRACKER_EMITTED_NAMES: dict[str, list[tuple[str, str | None]]] = {
         ("train_MAE", "min"),
         ("train_WAPE", "min"),
     ],
-    # TextAutoencoderTracker's calc_metrics is a no-op (stores are too large);
-    # TextSequenceStrategy logs these scalars into it online.
+    # TextAutoencoderTracker keeps no logit stores. The strategy logs train
+    # scalars online; the tracker buffers val predictions and scores corpus
+    # ROUGE/BLEU at the epoch boundary.
     "TextAutoencoderTracker": [
         ("train_perplexity", "min"),
         ("train_token_accuracy", "max"),
