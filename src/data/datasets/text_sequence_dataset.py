@@ -49,7 +49,7 @@ class TextSequenceDatasetConfig(BaseModel):
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
     name: str
-    auto_remove: bool = True
+    auto_remove: bool = False
     time_col: str | None = "publication_date"
     t_start: date | None = None
     t_end: date | None = None

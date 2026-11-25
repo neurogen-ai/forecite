@@ -843,7 +843,7 @@
     "store": {
       "class": "VectorStoreDataset",
       "config": {
-        "auto_remove": true,
+        "auto_remove": false,
         "delta_years": 1.0,
         "embedding_col": "abstract_embedding",
         "filter": "[(col(\"cited_by_count\")) >= (dyn int: 1)]",
@@ -894,7 +894,7 @@
       "batch_size": 16,
       "collate_fn": "function",
       "dataset_config": {
-        "auto_remove": true,
+        "auto_remove": false,
         "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Medicine\")])]",
         "id_col": "id",
         "loc": "all-lowercase-2-embedded",
@@ -942,7 +942,7 @@
       "batch_size": 8,
       "collate_fn": "function",
       "dataset_config": {
-        "auto_remove": true,
+        "auto_remove": false,
         "filter": "[([(col(\"cited_by_count\")) >= (dyn int: 1)]) & ([(col(\"field_name\")) == (\"Medicine\")])]",
         "id_col": "id",
         "loc": "all-lowercase-2-embedded",

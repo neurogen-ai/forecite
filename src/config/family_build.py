@@ -134,7 +134,6 @@ def prepare_parts(
         "pad": True,
         "truncate": True,
         "truncate_method": "drop",
-        "auto_remove": True,
         "time_col": "publication_date",
         "id_col": "id",
         "return_id": True,

@@ -80,7 +80,7 @@ class VectorStoreDatasetConfig(BaseModel):
     # own precomputed abstract embedding, gathered by ``TokenBatch.id``).
     id_col: str | None = None
     name: str
-    auto_remove: bool = True
+    auto_remove: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     @model_validator(mode="after")
@@ -382,7 +382,7 @@ class EmbeddingDatasetConfig(BaseModel):
     max_rows: int | None = None
     subsample: int | None = None
     name: str
-    auto_remove: bool = True
+    auto_remove: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 

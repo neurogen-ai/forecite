@@ -47,7 +47,7 @@ class TextTokenDatasetConfig(BaseModel):
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
     name: str
-    auto_remove: bool = True
+    auto_remove: bool = False
     time_col: str | None = "publication_date"
     t_start: date | None = None
     t_end: date | None = None
@@ -152,9 +152,7 @@ class TextTokenDataset(Dataset[TokenBatch]):
             lf = apply_truncation_policy(
                 lf,
                 name=self.name,
-                limits={
-                    "x": self.max_len
-                },
+                limits={"x": self.max_len},
                 truncate=self.truncate,
                 method=config.truncate_method,
             )
@@ -183,16 +181,10 @@ class TextTokenDataset(Dataset[TokenBatch]):
         # Row-value -> tensor extractors are chosen from the cached lazy
         # schema once, so __getitem__ can wrap binary/text/sequence columns
         # with the same call.
-        self.as_tensor = tensor_extractor(
-            self.df_x.lazy().collect_schema()["x"]
-        )
-        self.as_tensor_y = tensor_extractor(
-            self.df_y.lazy().collect_schema()["y"]
-        )
+        self.as_tensor = tensor_extractor(self.df_x.lazy().collect_schema()["x"])
+        self.as_tensor_y = tensor_extractor(self.df_y.lazy().collect_schema()["y"])
         self.as_tensor_id = (
-            tensor_extractor(
-                self.df_id.lazy().collect_schema()[self.id_col]
-            )
+            tensor_extractor(self.df_id.lazy().collect_schema()[self.id_col])
             if self.df_id is not None
             else None
         )
@@ -205,9 +197,7 @@ class TextTokenDataset(Dataset[TokenBatch]):
         t_end: date | None = None,
     ) -> Self:
         """Return a new dataset over the same source with updated time bounds."""
-        new_config = self.config.model_copy(
-            update={"t_start": t_start, "t_end": t_end}
-        )
+        new_config = self.config.model_copy(update={"t_start": t_start, "t_end": t_end})
         return type(self)(config=new_config, source=self.source)
 
     def __len__(self) -> int:
@@ -261,9 +251,7 @@ class TextTokenDataset(Dataset[TokenBatch]):
         # weights configured, a scalar ``(B,)``-collated tensor otherwise.
         weight: Tensor | None = None
         if self.weights is not None:
-            weight = torch.tensor(
-                self.weights[y.long()].item(), dtype=torch.float32
-            )
+            weight = torch.tensor(self.weights[y.long()].item(), dtype=torch.float32)
 
         return TokenBatch(
             id=id_out,

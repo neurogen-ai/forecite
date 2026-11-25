@@ -130,7 +130,6 @@ def build(
         "pad": False,
         "truncate": False,
         "truncate_method": "drop",
-        "auto_remove": True,
         "time_col": "publication_date",
         "id_col": "id",
         "return_id": True,

@@ -46,7 +46,7 @@ class CitationGraphDatasetConfig(BaseModel):
     truncate: bool
     truncate_method: Literal["truncate", "drop"]
     name: str
-    auto_remove: bool
+    auto_remove: bool = False
     time_col: str
     t_start: date | None
     t_end: date | None

@@ -103,7 +103,6 @@ def build(
         "truncate": True,
         "truncate_method": "drop",
         "pad": True,
-        "auto_remove": True,
         "time_col": "publication_date",
         "category_cols": ["topic_name", "subfield_name", "field_name", "type"],
         "sort_cols": ["publication_date"],
