@@ -149,7 +149,6 @@ def build(
     """Build the no-retrieval ("F") ablation experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
@@ -179,14 +178,14 @@ def build(
         name="train",
         t_start=_TRAIN_T_START,
         t_end=_TRAIN_T_END,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
     )
     val_config = TextTokenDatasetConfig(
         **base_dataset_kwargs,
         name="val",
         t_start=_VAL_T_START,
         t_end=_VAL_T_END,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
     )
     # Own-embedding lookup table: the examples' own precomputed embeddings,
     # loaded with their ids (row-aligned by construction). No corpus filter

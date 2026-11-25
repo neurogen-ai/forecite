@@ -94,7 +94,6 @@ class RunContextStub:
     dtype: object = torch.bfloat16
     compile_mode: str = ""
     fullgraph: bool = False
-    subsample: int | None = None
 
 
 class _Dataset:
@@ -216,7 +215,6 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "dtype",
         "compile_mode",
         "fullgraph",
-        "subsample",
         # tracker component root: class name plus scalars
         "class",
         "export",
@@ -279,7 +277,7 @@ def test_suffix_disambiguation_values_match_origins():
 
 def test_strategy_and_runtime_roots_emit_resolved_scalars():
     exp = _make_exp(ModelWithConfig())
-    runtime = RunContextStub(compile_mode="max-autotune", subsample=None)
+    runtime = RunContextStub(compile_mode="max-autotune")
     resolved = resolve_keys(collect_scalars(*compose_train_params(exp, runtime)))
     assert resolved["lr"] == "0.0003"
     assert resolved["weight_decay"] == "0.01"

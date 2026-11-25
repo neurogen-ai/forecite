@@ -20,7 +20,7 @@ class Experiment[T_Batch]:
     """Fully material experiment configuration.
 
     Everything needed to reproduce a training/evaluation run lives here.
-    Runtime concerns (device, dtype, compile flags, subsample) are injected by
+    Runtime concerns (device, dtype, compile flags) are injected by
     the caller and do not appear in this dataclass.
     """
 

@@ -84,7 +84,6 @@ def build(
     """Build the full experiment object graph from the injected runtime and env."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
 
@@ -120,7 +119,7 @@ def build(
         t_end=_TRAIN_T_END,
         return_id=False,
         weights=_WEIGHTS,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
     )
     val_config = CitationGraphDatasetConfig(
         **base_dataset_kwargs,
@@ -130,7 +129,7 @@ def build(
         t_end=_VAL_T_END,
         return_id=True,
         weights=None,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
     )
 
     train_formater = GraphFormater(

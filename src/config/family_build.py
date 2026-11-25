@@ -112,11 +112,7 @@ def prepare_parts(
 ) -> FamilyParts:
     """Source resolution, the shared dataset kwargs, train/val configs,
     and the vector store."""
-    subsample = (
-        runtime.subsample
-        if runtime.subsample is not None
-        else spec.subsample
-    )
+    subsample = spec.subsample
 
     source = build_default_source_backend(env).get_source(spec.source_name)
 
