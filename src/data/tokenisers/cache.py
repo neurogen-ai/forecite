@@ -61,7 +61,8 @@ def load_tokenizer(ref: str, **kwargs: Any) -> PreTrainedTokenizerBase:
 
     Builtin and ``local:`` tokenisers are never written to the cache; Hub
     tokenisers are saved under :func:`tokeniser_cache_dir` and re-used on the
-    next call.
+    next call. Passing constructor ``kwargs`` bypasses the disk cache so the
+    kwargs always take effect; the Hub cache still avoids a re-download.
     """
     # Imported lazily: ``data.tokenisers`` re-exports this module, so a
     # module-level import here would be circular.
@@ -74,11 +75,17 @@ def load_tokenizer(ref: str, **kwargs: Any) -> PreTrainedTokenizerBase:
     if parsed.scheme != HF_SCHEME:
         return resolve_tokenizer(ref, **kwargs)
 
+    # Constructor kwargs change how the tokeniser is built, so a cached
+    # artefact built without them cannot be reused. Bypass the disk cache and
+    # let the Hugging Face hub cache handle the download instead.
+    if kwargs:
+        return AutoTokenizer.from_pretrained(parsed.name, **kwargs)
+
     path = tokeniser_cache_path(ref)
     if path.exists():
         return AutoTokenizer.from_pretrained(path)
 
-    tokenizer = AutoTokenizer.from_pretrained(parsed.name, **kwargs)
+    tokenizer = AutoTokenizer.from_pretrained(parsed.name)
     path.parent.mkdir(parents=True, exist_ok=True)
     tokenizer.save_pretrained(path)
     return tokenizer

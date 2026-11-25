@@ -89,6 +89,21 @@ def test_hf_load_passes_kwargs_on_download() -> None:
     download.assert_called_once_with("demo/tokenizer", cache_dir="/cache")
 
 
+def test_hf_load_with_kwargs_bypasses_disk_cache() -> None:
+    real = build_single_byte_level_tokenizer()
+    cache_path = tokeniser_cache_path("hf:demo/tokenizer")
+
+    with patch(
+        "data.tokenisers.cache.AutoTokenizer.from_pretrained",
+        return_value=real,
+    ) as download:
+        result = load_tokenizer("hf:demo/tokenizer", use_fast=False)
+
+    assert result is real
+    download.assert_called_once_with("demo/tokenizer", use_fast=False)
+    assert not cache_path.exists()
+
+
 def test_local_loads_artefact_without_caching(tmp_path) -> None:
     artefact = tmp_path / "artefact"
     build_single_byte_level_tokenizer().save_pretrained(artefact)
