@@ -113,6 +113,25 @@ def test_cli_assign_id_off_by_default(tmp_path) -> None:
     assert with_id["id"].to_list() == list(range(with_id.height))
 
 
+def test_cli_unknown_builtin_tokeniser_is_bad_parameter(tmp_path) -> None:
+    """A builtin-tokeniser typo must fail at parse time, before the run."""
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "tokenise:text,tokeniser=builtin:single_byte_levl",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    assert "Unknown builtin tokeniser" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path) -> None:
     origin, base_dir = _make_fixture(tmp_path)
     result = runner.invoke(

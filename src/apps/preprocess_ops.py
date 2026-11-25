@@ -122,6 +122,23 @@ def _canonical_embedder_key(value: str) -> str:
         raise _bad(str(exc)) from None
 
 
+def _canonical_tokeniser_key(value: str) -> str:
+    """Validate a tokeniser reference and return its canonical form.
+
+    Fails fast with a :class:`typer.BadParameter` (not a raw ValueError) so a
+    malformed or unknown ``tokeniser=`` value is reported at CLI parse time
+    instead of after the run's progress bar appears. Bare names normalise
+    exactly as :func:`data.tokenisers.resolve_tokenizer` does, and
+    ``builtin:`` names are checked against the builder table.
+    """
+    from data.tokenisers import canonical_tokeniser_ref
+
+    try:
+        return canonical_tokeniser_ref(value)
+    except ValueError as exc:
+        raise _bad(str(exc)) from None
+
+
 def _unknown_key(kind: str, key: str, spec: str) -> typer.BadParameter:
     valid = _KIND_KEYS[kind]
     close = difflib.get_close_matches(key, valid, n=1)
@@ -296,7 +313,9 @@ def _parse_ops(
             steps.append(
                 TokeniseStep(
                     cols=tuple(cols),
-                    tokeniser=options.get("tokeniser", _DEFAULT_TOKENISER),
+                    tokeniser=_canonical_tokeniser_key(
+                        options.get("tokeniser", _DEFAULT_TOKENISER)
+                    ),
                     suffix=options.get("suffix"),
                     tokeniser_kwargs=dict(merged_tokeniser_kwargs),
                 )

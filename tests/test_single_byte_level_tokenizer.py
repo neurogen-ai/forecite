@@ -20,6 +20,7 @@ from data.tokenisers import (
     VOCAB_SIZE,
     build_single_byte_level_tokenizer,
     bytes_to_unicode,
+    canonical_tokeniser_ref,
     is_builtin_tokenizer,
     resolve_tokenizer,
 )
@@ -62,6 +63,30 @@ def test_is_builtin_tokenizer_dispatch() -> None:
     assert not is_builtin_tokenizer("openai/gpt-oss-120b")
     assert not is_builtin_tokenizer("hf:single_byte_level")
     assert not is_builtin_tokenizer("local:single_byte_level")
+
+
+@pytest.mark.parametrize(
+    ("reference", "canonical"),
+    [
+        (TOKENIZER_NAME, "builtin:single_byte_level"),
+        ("single-byte-level", "builtin:single-byte-level"),
+        ("builtin:single_byte_level", "builtin:single_byte_level"),
+        ("hf:some/tokenizer", "hf:some/tokenizer"),
+        ("some/tokenizer", "hf:some/tokenizer"),
+        ("local:demo", "local:demo"),
+    ],
+)
+def test_canonical_tokeniser_ref(reference: str, canonical: str) -> None:
+    assert canonical_tokeniser_ref(reference) == canonical
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["builtin:definitely-not-a-tokeniser", "bogus:thing", "builtin:"],
+)
+def test_canonical_tokeniser_ref_rejects_bad_reference(reference: str) -> None:
+    with pytest.raises(ValueError):
+        canonical_tokeniser_ref(reference)
 
 
 def test_encoding_is_the_utf8_bytes(tokenizer: PreTrainedTokenizerFast) -> None:

@@ -38,7 +38,10 @@ Keys per kind: `col` (all kinds, repeatable, identical to a bare column),
 `suffix` (`tokenise`/`embed`/`byte-encoding`), `tokeniser` (`tokenise`) and
 `embedder` (`embed`). Unknown keys are rejected with a close-match
 suggestion. Token splitting is quote/bracket aware, so a JSON value with
-commas survives as one token.
+commas survives as one token. `tokeniser=` and `embedder=` references are
+validated at parse time (scheme syntax, and the builtin name against the
+builder table), so a typo such as `builtin:single_byte_levl` fails before the
+run starts instead of mid-pipeline.
 
 Derived columns are named `<col><suffix>`. The defaults are `_tokens` for
 tokenise, `_embedding` for embed and `_bytes` for byte-encoding; pass

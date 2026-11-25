@@ -99,6 +99,23 @@ def resolve_tokenizer(name: str, **kwargs: Any) -> PreTrainedTokenizerBase:
     return AutoTokenizer.from_pretrained(ref.name, **kwargs)
 
 
+def canonical_tokeniser_ref(reference: str) -> str:
+    """Validate a tokeniser reference and return its canonical form.
+
+    Raises :class:`ValueError` for a malformed reference (empty, unknown
+    scheme, missing name, banned characters) and for an unknown ``builtin:``
+    name. A bare name that matches a builtin alias canonicalises to
+    ``builtin:<name>``; any other bare name canonicalises to ``hf:<name>``,
+    matching :func:`resolve_tokenizer`. The validation is local (no tokeniser
+    is built or downloaded), so CLI code can fail fast on a typo.
+    """
+    ref = parse_tokeniser_ref(reference)
+    if ref.scheme == BUILTIN_SCHEME or _is_bare_builtin(ref, reference):
+        _builtin_builder(ref.name)  # raises ValueError for unknown names
+        return TokeniserRef(BUILTIN_SCHEME, ref.name).reference
+    return ref.reference
+
+
 __all__ = [
     "BOS_TOKEN",
     "BOS_TOKEN_ID",
@@ -111,6 +128,7 @@ __all__ = [
     "VOCAB_SIZE",
     "build_single_byte_level_tokenizer",
     "bytes_to_unicode",
+    "canonical_tokeniser_ref",
     "is_builtin_tokenizer",
     "load_tokenizer",
     "resolve_tokenizer",

@@ -117,6 +117,9 @@ no statistical floor.
 
 Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>,tokeniser=whitespace"`,
 `--op "embed:<cols>,embedder=hf:modernbert-base"`, `--op "dropna:<cols>"`.
+The `tokeniser=` and `embedder=` references are validated when the CLI parses
+the ops, so a malformed scheme or an unknown `builtin:` tokeniser name fails
+before the pipeline starts (no progress bar).
 
 `--op "tokenise:<cols>"` writes one `pl.List(pl.Int64)` column per source
 column, named `<col>_tokens` by default; `--op "embed:<cols>"` writes

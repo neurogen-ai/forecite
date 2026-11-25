@@ -58,7 +58,7 @@ def test_defaults_when_params_exhausted_or_absent() -> None:
     assert s1.drop_quality is True
     # tokenise/embed defaults when no tokeniser/embedder given.
     tsteps = _parse_ops(["tokenise:t", "embed:e"])
-    assert tsteps[0].tokeniser == "whitespace"
+    assert tsteps[0].tokeniser == "hf:whitespace"
     assert tsteps[1].embedder_key == "hf:minilm"
     assert tsteps[1].embedder_kwargs == {}
     # No suffix override means the type default applies at handler time.
@@ -78,8 +78,8 @@ def test_inline_tokeniser_and_embedder() -> None:
             "embed:z",
         ]
     )
-    assert steps[0].tokeniser == "spacy"
-    assert steps[1].tokeniser == "whitespace"
+    assert steps[0].tokeniser == "hf:spacy"
+    assert steps[1].tokeniser == "hf:whitespace"
     assert steps[2].embedder_key == "hf:bge"
     assert steps[3].embedder_key == "hf:minilm"
 
@@ -101,6 +101,25 @@ def test_bare_column_equals_col_key() -> None:
     bare = _parse_ops(["tokenise:title,abstract,suffix=_tok"])
     keyed = _parse_ops(["tokenise:col=title,col=abstract,suffix=_tok"])
     assert bare == keyed
+
+
+def test_tokeniser_reference_is_canonicalised() -> None:
+    assert _parse_ops(["tokenise:text,tokeniser=spacy"])[0].tokeniser == "hf:spacy"
+    assert (
+        _parse_ops(["tokenise:text,tokeniser=local:demo"])[0].tokeniser
+        == "local:demo"
+    )
+    assert (
+        _parse_ops(["tokenise:text,tokeniser=builtin:single-byte-level"])[
+            0
+        ].tokeniser
+        == "builtin:single-byte-level"
+    )
+    # The deprecated bare alias is normalised to the explicit builtin scheme.
+    assert (
+        _parse_ops(["tokenise:text,tokeniser=single_byte_level"])[0].tokeniser
+        == "builtin:single_byte_level"
+    )
 
 
 def test_embedder_reference_is_canonicalised() -> None:
@@ -272,3 +291,24 @@ def test_invalid_lang_policy() -> None:
 def test_malformed_embedder_reference_fails_at_parse(bad: str) -> None:
     with pytest.raises(typer.BadParameter):
         _parse_ops([f"embed:text,embedder={bad}"])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "bogus:x",
+        "builtin:",
+        "local:a:b",
+        "builtin:single_byte_levl",
+        "builtin:definitely-not-a-tokeniser",
+        "   ",
+    ],
+)
+def test_malformed_tokeniser_reference_fails_at_parse(bad: str) -> None:
+    with pytest.raises(typer.BadParameter):
+        _parse_ops([f"tokenise:text,tokeniser={bad}"])
+
+
+def test_unknown_builtin_tokeniser_names_known_builtins() -> None:
+    with pytest.raises(typer.BadParameter, match="Known builtins"):
+        _parse_ops(["tokenise:text,tokeniser=builtin:single_byte_levl"])
