@@ -1,16 +1,14 @@
 import math
 import sys
-from pathlib import Path
 from typing import Protocol, TypeVar, cast
 
 import torch
 from rouge_score import rouge_scorer
 from torch import Tensor
-from transformers import AutoTokenizer
 
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
-from data.tokenisers import is_builtin_tokenizer, resolve_tokenizer
+from data.tokenisers import load_tokenizer
 
 from .base import BaseStrategy, StrategyConfig
 
@@ -76,16 +74,7 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         super().__init__(config)
         model_cfg = getattr(self.model, "cfg", None)
         t_name = getattr(model_cfg, "tokenizer_name", "openai/gpt-oss-120b")
-        pth = Path("./tmp/") / t_name
-        if is_builtin_tokenizer(t_name):
-            # Always rebuild local tokenizers; the ./tmp cache is for Hub
-            # downloads and a stale local build would otherwise win.
-            self.tokenizer = resolve_tokenizer(t_name)
-        elif pth.exists():
-            self.tokenizer = AutoTokenizer.from_pretrained(pth)
-        else:
-            self.tokenizer = resolve_tokenizer(t_name)
-            self.tokenizer.save_pretrained(pth)
+        self.tokenizer = load_tokenizer(t_name)
 
         self.rouge = rouge_scorer.RougeScorer(
             ["rouge1", "rouge2", "rougeL"],

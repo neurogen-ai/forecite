@@ -10,8 +10,15 @@ import polars as pl
 import pytest
 
 from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
-from data.preprocess.steps import CleanStep, DropNaStep, EmbedStep, LengthTrim
+from data.preprocess.steps import (
+    CleanStep,
+    DropNaStep,
+    EmbedStep,
+    LengthTrim,
+    TokeniseStep,
+)
 from data.sources.local import LocalDataSource
+from data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
 
 
 class _StubEmbedder:
@@ -129,6 +136,25 @@ def test_run_preprocess_pipeline_non_hf_scheme_skips_wrapping(fixture_dirs) -> N
     # The full scheme-prefixed reference must survive into metadata.json.
     metadata = json.loads((result.resolve() / "metadata.json").read_text())
     assert metadata["embedder"] == "local:rhlm-small"
+
+
+def test_run_preprocess_pipeline_tokenise_builtin(fixture_dirs, monkeypatch, tmp_path) -> None:
+    """A tokenise step uses the builtin tokeniser and inserts BOS/EOS."""
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
+    origin, destination = fixture_dirs
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(TokeniseStep(tokeniser="builtin:single_byte_level", cols=("text",)),),
+        rows_per_part=10,
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    by_text = {row["text"]: row["text_tokens"] for row in df.iter_rows(named=True)}
+
+    assert by_text["hi"] == [BOS_TOKEN_ID, ord("h"), ord("i"), EOS_TOKEN_ID]
+    # A null source value must stay an empty token list, not [BOS, EOS].
+    assert by_text[None] == []
 
 
 def test_preprocess_job_roundtrip(fixture_dirs) -> None:

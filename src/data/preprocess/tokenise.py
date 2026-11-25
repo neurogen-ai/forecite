@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
 # pyright: standard
 # pyright: reportAttributeAccessIssue=false, reportPrivateImportUsage=false, reportMissingTypeStubs=false
-# from utils.logging import setup_logger
-import os
-from logging import getLogger
-from pathlib import Path
 
 import polars as pl
 
-from data.tokenisers import resolve_tokenizer
+from data.tokenisers import load_tokenizer
 
-# logger = getLogger(Path(__file__).stem)
-# _ = setup_logger(logger, config.logging)
 tokeniser = None
 
 
@@ -21,16 +15,10 @@ def main(
     columns: list[str],
 ):
 
-    # TODO make this relative to project package root
-    if not os.path.exists(f"./{tokeniser_path}"):
-        tokeniser = resolve_tokenizer(tokeniser_path)
-        tokeniser.save_pretrained(tokeniser_path)
-        tokeniser = None
-
     def tokenise_partition(text: pl.Series):
         global tokeniser
         if tokeniser is None:
-            tokeniser = resolve_tokenizer(tokeniser_path)
+            tokeniser = load_tokenizer(tokeniser_path)
         tokens = tokeniser(
             text.to_list(),
             add_special_tokens=True,

@@ -1,8 +1,9 @@
 """Tokenizer registry: builtin (code-assembled) tokenizers plus the HF loader.
 
-``resolve_tokenizer`` is the single selection point for the loader sites, so a
-config picks a tokenizer with a ``<scheme>:<name>`` reference
-(:mod:`data.tokenisers.ref`):
+A config picks a tokenizer with a ``<scheme>:<name>`` reference
+(:mod:`data.tokenisers.ref`). :func:`resolve_tokenizer` maps a reference to a
+tokenizer instance; :func:`load_tokenizer` wraps it with the disk cache that
+the preprocess tokenise step and the training strategy share.
 
 - ``builtin:name`` - assembled from code in this package (for example
   ``single_byte_level``), with no Hub download.
@@ -22,6 +23,7 @@ from typing import Any
 
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
+from .cache import load_tokenizer
 from .ref import (
     BUILTIN_SCHEME,
     HF_SCHEME,
@@ -110,5 +112,6 @@ __all__ = [
     "build_single_byte_level_tokenizer",
     "bytes_to_unicode",
     "is_builtin_tokenizer",
+    "load_tokenizer",
     "resolve_tokenizer",
 ]
