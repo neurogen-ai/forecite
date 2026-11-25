@@ -26,7 +26,11 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
 from data.datasets.ipc_cache import config_manifest, load_or_build, source_stamp
 from data.datasets.presence import assert_dataset_present
 from data.datasets.tensor_extract import tensor_extractor
-from data.datasets.truncation import TruncateMethod, apply_truncation_policy
+from data.datasets.truncation import (
+    TruncateMethod,
+    apply_min_length,
+    apply_truncation_policy,
+)
 from data.datasets.types import TextSequenceBatch
 from data.sources import DataSource
 from utils import component
@@ -48,6 +52,7 @@ class TextSequenceDatasetConfig(BaseModel):
     pad: bool = True
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
+    min_length: int = 0
     name: str
     auto_remove: bool = False
     time_col: str | None = "publication_date"
@@ -83,6 +88,12 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.source = source
         self.data_path = assert_dataset_present(source, config.name)
         self.max_len = config.max_len
+        if config.min_length > config.max_len:
+            raise ValueError(
+                f"{config.name}: min_length ({config.min_length}) must be "
+                f"<= max_len ({config.max_len})"
+            )
+        self.min_length = config.min_length
         self.pad_value = config.pad_token_id
         self.pad = config.pad
         self.truncate = config.truncate
@@ -146,6 +157,13 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
 
             lf = lf.with_columns(
                 x=pl.concat_list(config.x),
+            )
+
+            lf = apply_min_length(
+                lf,
+                name=self.name,
+                col="x",
+                min_length=self.min_length,
             )
 
             lf = apply_truncation_policy(

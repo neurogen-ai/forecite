@@ -46,6 +46,33 @@ def length_expr(col: str, dtype: pl.DataType) -> pl.Expr:
     return expr.fill_null(0)
 
 
+def apply_min_length(
+    lf: pl.LazyFrame,
+    *,
+    name: str,
+    col: str,
+    min_length: int,
+) -> pl.LazyFrame:
+    """Drop rows whose ``col`` row-length is below ``min_length``.
+
+    Lengths are measured by ``length_expr``, so byte-encoded columns count
+    bytes, matching the tensor ``__getitem__`` builds. A row of exactly
+    ``min_length`` is kept. ``min_length <= 0`` disables the filter and
+    returns ``lf`` unchanged. The dropped count is logged, mirroring
+    :func:`apply_truncation_policy`.
+    """
+    if min_length <= 0:
+        return lf
+
+    schema = lf.collect_schema()
+    short = length_expr(col, schema[col]) < min_length
+    n_short: int | None = lf.select(short.sum()).collect(engine="streaming").item()
+    logger.info(
+        f"{name}: dropping {n_short} rows shorter than {min_length} tokens in {col}"
+    )
+    return lf.filter(~short)
+
+
 def apply_truncation_policy(
     lf: pl.LazyFrame,
     *,
