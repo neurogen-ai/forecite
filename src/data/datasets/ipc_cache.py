@@ -94,16 +94,18 @@ def config_manifest(
     shapes the cached frame invalidates existing caches without a manual
     manifest edit. ``exclude`` drops the fields that cannot change the frame
     (``POST_CACHE_FIELDS`` plus any per-dataset additions) and ``extra``
-    carries the dataset-owned entries (``name``, ``source``, ...). ``filter``
-    is stored as its ``repr``: a Polars expression is not JSON-serialisable
-    and its repr is stable for the same predicate, which is what the
-    historical hand-listed manifests recorded.
+    carries the dataset-owned entries (``name``, ``dataset_class``,
+    ``source``, ...). ``filter`` is stored as its ``str``: a Polars expression
+    is not JSON-serialisable, and ``str`` renders the full deterministic
+    predicate without the object address that ``repr`` embeds (and without
+    the truncation ``repr`` applies), so equal predicates fingerprint
+    identically across runs and across re-created expression objects.
     """
     data: dict[str, Any] = config.model_dump()
     for key in exclude:
         data.pop(key, None)
     if "filter" in data:
-        data["filter"] = repr(data["filter"])
+        data["filter"] = str(data["filter"])
     data["experiment"] = os.environ.get(EXPERIMENT_ENV_VAR)
     data.update(extra or {})
     return data

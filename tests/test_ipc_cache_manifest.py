@@ -63,7 +63,7 @@ def test_drops_post_cache_fields_and_keeps_cache_shaping_ones() -> None:
     assert manifest["truncate"] is True
 
 
-def test_filter_is_a_repr_string_and_experiment_comes_from_env(
+def test_filter_fingerprint_is_stable_and_experiment_comes_from_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(EXPERIMENT_ENV_VAR, "exp-a")
@@ -72,13 +72,25 @@ def test_filter_is_a_repr_string_and_experiment_comes_from_env(
 
     manifest = config_manifest(config, extra={"name": "train"})
 
-    assert manifest["filter"] == repr(predicate)
+    assert manifest["filter"] == str(predicate)
     assert isinstance(manifest["filter"], str)
+    assert " at 0x" not in manifest["filter"]
     assert manifest["experiment"] == "exp-a"
     assert manifest["name"] == "train"
 
     monkeypatch.delenv(EXPERIMENT_ENV_VAR, raising=False)
     assert config_manifest(config)["experiment"] is None
+
+
+def test_equal_filters_fingerprint_identically_across_objects() -> None:
+    # ``repr(pl.Expr)`` embeds the object's heap address, so two equal
+    # predicates built independently used to fingerprint differently and
+    # invalidate the cache on every run; ``str`` must not.
+    first = config_manifest(_text_config(filter=pl.col("a") > 1))
+    second = config_manifest(_text_config(filter=pl.col("a") > 1))
+
+    assert first["filter"] == second["filter"]
+    assert " at 0x" not in first["filter"]
 
 
 def test_vector_store_extras_are_excluded() -> None:
