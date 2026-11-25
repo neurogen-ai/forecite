@@ -17,7 +17,7 @@ def _config(
     parent_ids: tuple[str, ...] = (),
     run_names: tuple[str, ...] = (),
     auto_parent: bool = True,
-    mode: EarlyStopMode = EarlyStopMode.best,
+    mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
 ) -> EarlyStopConfig:
     return EarlyStopConfig(
         rules=(

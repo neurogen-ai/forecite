@@ -41,5 +41,7 @@ def test_help_lists_new_early_stop_flags_and_drops_old_ones(
         assert flag in result.output, flag
     assert "--early-stop-metric" not in result.output
     assert "--early-stop-align-step" not in result.output
-    assert "best_to_epoch" in result.output
-    assert "best | best_to_epoch | align" in result.output
+    assert "all_any_epoch" in result.output
+    assert "all_to_epoch" in result.output
+    assert "align_to_best" in result.output
+    assert "align_to_best_at_epoch" in result.output

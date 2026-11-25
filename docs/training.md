@@ -204,28 +204,37 @@ fallback, not a recommendation.
 
 `--early-stop-mode` picks how the baseline is sampled:
 
-- `best` (default): the best value across every logged step of every reference
-  run, read from `get_metric_history`, including steps past the current epoch.
-  A run whose history read succeeds but holds no points for a metric falls back
-  to its latest `data.metrics` snapshot; a run whose history read fails is
-  skipped for that metric only.
-- `best_to_epoch`: the best value among reference points at or before the
+- `all_any_epoch` (default): the best value across every logged step of every
+  reference run, read from `get_metric_history`, including steps past the
+  current epoch. A run whose history read succeeds but holds no points for a
+  metric falls back to its latest `data.metrics` snapshot; a run whose history
+  read fails is skipped for that metric only.
+- `all_to_epoch`: the best value among reference points at or before the
   current epoch E (`step <= E`). Points beyond E are excluded even when they
   are better, and a run whose history has no qualifying point contributes
   nothing. There is no snapshot fallback in this mode, because the snapshot
-  may reflect a step after E. Like `align`, the rule is inert for the epoch
-  when no reference has a qualifying point, and the mode warns when a
-  reference run's comparability params differ from the current run's.
-- `align`: the best value among reference points at the same step E as the
-  current epoch. A reference with no point at E contributes nothing and, when
-  no reference has a point at E, the rule is inert for that epoch (no counter
-  change, no stop). Aligned mode warns when a reference run's comparability
-  params (`examples_per_epoch`, `EPOCHS`, `_EPOCHS`, `epochs`) differ from the
-  current run's, because step-aligned comparison assumes matching values.
+  may reflect a step after E.
+- `all_at_epoch`: the best value among reference points at the same step E as
+  the current epoch. A reference with no point at E contributes nothing.
+- `align_to_best:<metric>`: first pick the single reference run whose best
+  value of `<metric>` over any epoch is best in that metric's direction, then
+  use the `all_to_epoch` rule against that one run (`step <= E`).
+- `align_to_best_at_epoch:<metric>`: the same single-run selection, then the
+  `all_at_epoch` rule (`step == E`).
+
+The selector metric for the `align_to_best` modes must resolve to a known
+`min`/`max` direction, watched or not. Selection reads metric history only,
+with no snapshot fallback, breaks ties on run id ascending, and is
+re-evaluated every epoch, so the selected run can move as sibling runs keep
+training; the selected run is logged each epoch and whenever it changes. In
+all four epoch-bounded modes, the rule is inert for the epoch when no
+reference has a qualifying point (no counter change, no stop), and the mode
+warns when a reference run's comparability params (`examples_per_epoch`,
+`EPOCHS`, `_EPOCHS`, `epochs`) differ from the current run's.
 
 Baselines are cached at launch and refreshed once per epoch; a failed refresh
-keeps the last good cache (best mode) or discards the epoch-bounded baselines
-(best_to_epoch and align modes). When no cache was ever retrieved the engine
+keeps the last good cache (`all_any_epoch`) or discards the epoch-bounded
+baselines (every other mode). When no cache was ever retrieved the engine
 treats the reference data as unavailable and ends the run.
 
 The stop decision runs before checkpointing (epoch order: train -> scheduler

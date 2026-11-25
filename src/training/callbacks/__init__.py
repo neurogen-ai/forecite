@@ -8,6 +8,7 @@ from .early_stop import (
     build_early_stop_config,
     extract_top_directions,
     parse_metric_spec,
+    parse_mode_token,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "build_early_stop_config",
     "extract_top_directions",
     "parse_metric_spec",
+    "parse_mode_token",
 ]

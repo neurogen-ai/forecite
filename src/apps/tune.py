@@ -85,11 +85,11 @@ def main(
         help="Forwarded to train: default patience (evaluations)",
     ),
     early_stop_mode: str = typer.Option(
-        "best",
+        "all_any_epoch",
         "--early-stop-mode",
         help="Forwarded to train: reference baseline mode: "
-        "best | best_to_epoch | align (best=any step; "
-        "best_to_epoch=at or before current epoch; align=current epoch only)",
+        "all_any_epoch | all_to_epoch | all_at_epoch | "
+        "align_to_best:<metric> | align_to_best_at_epoch:<metric>",
     ),
     early_stop_auto_parent: bool = typer.Option(
         True,
@@ -147,18 +147,15 @@ def main(
     # directions before any run (parent or child) is spawned.
     if early_stop:
         from training.callbacks.early_stop import (
-            EarlyStopMode,
             build_early_stop_config,
             extract_top_directions,
+            parse_mode_token,
         )
 
         try:
-            mode = EarlyStopMode(early_stop_mode)
+            mode, selector_metric = parse_mode_token(early_stop_mode)
         except ValueError as exc:
-            raise typer.BadParameter(
-                f"Invalid --early-stop-mode {early_stop_mode!r}; "
-                f"expected one of {[m.value for m in EarlyStopMode]}"
-            ) from exc
+            raise typer.BadParameter(str(exc)) from exc
         try:
             build_early_stop_config(
                 specs=early_stop,
@@ -170,12 +167,13 @@ def main(
                     default_base_config(experiment).read_bytes()
                 ),
                 mode=mode,
+                selector_metric=selector_metric,
                 auto_parent=early_stop_auto_parent,
             )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
     elif (
-        early_stop_mode != "best"
+        early_stop_mode != "all_any_epoch"
         or early_stop_parent_id
         or early_stop_run_name
         or not early_stop_auto_parent
@@ -338,7 +336,7 @@ def _passthrough(
     early_stop_patience: int,
     early_stop_parent_id: list[str],
     early_stop_run_name: list[str],
-    early_stop_mode: str = "best",
+    early_stop_mode: str = "all_any_epoch",
     early_stop_auto_parent: bool = True,
 ) -> list[str]:
     """The AD7 whitelist: exactly these train flags, nothing else.
@@ -365,8 +363,19 @@ def _passthrough(
             args += ["--early-stop-parent-id", parent_id_value]
         for run_name_value in early_stop_run_name:
             args += ["--early-stop-run-name", run_name_value]
-        if early_stop_mode != "best":
+        from training.callbacks.early_stop import (
+            EarlyStopMode,
+            parse_mode_token,
+        )
+
+        try:
+            forwarded_mode, _ = parse_mode_token(early_stop_mode)
+        except ValueError:
+            # Let train surface the invalid mode with its own error message.
             args += ["--early-stop-mode", early_stop_mode]
+        else:
+            if forwarded_mode is not EarlyStopMode.all_any_epoch:
+                args += ["--early-stop-mode", early_stop_mode]
         if not early_stop_auto_parent:
             args.append("--no-early-stop-auto-parent")
     return args
