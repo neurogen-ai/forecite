@@ -53,6 +53,7 @@ class TextSequenceDatasetConfig(BaseModel):
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
     min_length: int = 0
+    offset: int = 0
     name: str
     auto_remove: bool = False
     time_col: str | None = "publication_date"
@@ -63,6 +64,23 @@ class TextSequenceDatasetConfig(BaseModel):
     theta: float = 0.0
     return_date: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+def offset_target(x: Tensor, *, offset: int, pad_token_id: int) -> Tensor:
+    """Shift ``x`` left by ``offset`` tokens, padding the tail.
+
+    Target position ``j`` becomes ``x[j + offset]``; the last ``offset``
+    positions are filled with ``pad_token_id``. Rows are right-padded, so a
+    short row's target keeps only its real tokens minus ``offset`` and the
+    rest is pad. ``offset <= 0`` returns ``x`` unchanged. Slicing is used
+    rather than ``torch.roll`` so the tail pads instead of wrapping around.
+    """
+    if offset <= 0:
+        return x
+    y = torch.full_like(x, pad_token_id)
+    if offset < x.size(0):
+        y[: x.size(0) - offset] = x[offset:]
+    return y
 
 
 @component
@@ -94,6 +112,12 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 f"<= max_len ({config.max_len})"
             )
         self.min_length = config.min_length
+        if not 0 <= config.offset < config.max_len:
+            raise ValueError(
+                f"{config.name}: offset ({config.offset}) must satisfy "
+                f"0 <= offset < max_len ({config.max_len})"
+            )
+        self.offset = config.offset
         self.pad_value = config.pad_token_id
         self.pad = config.pad
         self.truncate = config.truncate
@@ -244,8 +268,9 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 ind = random.randint(0, x.size(0) - self.max_len)
             x = x[ind : self.max_len + ind]
 
-        y: Tensor = x
+        y: Tensor = offset_target(x, offset=self.offset, pad_token_id=self.pad_value)
         mask = (x != self.pad_value).bool()
+        target_mask = (y != self.pad_value).bool()
 
         id_out = torch.tensor(float("nan"))
         if self.return_id:
@@ -273,4 +298,5 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             x=x,
             y=y,
             mask=mask,
+            target_mask=target_mask,
         )

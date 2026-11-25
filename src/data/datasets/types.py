@@ -95,14 +95,18 @@ class TextSequenceBatch(NamedTuple):
     masking is left for strategy to implement
 
     id: row identifier
-    x: token sequence (input & target)
-    mask: boolean padding mask
+    x: token sequence (the input; consumed for attention with ``mask``)
+    y: target token sequence (may be offset from ``x``)
+    mask: boolean input key-padding mask for attention
+    target_mask: boolean mask over real target positions; ``None`` means the
+        target shares the input's ``mask``
     """
 
     id: Tensor
     x: Tensor
     y: Tensor
     mask: Tensor
+    target_mask: Tensor | None = None
 
 
 class EmbeddedSequenceBatch(NamedTuple):
