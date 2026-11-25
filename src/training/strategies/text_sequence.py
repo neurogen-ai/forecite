@@ -11,11 +11,6 @@ from transformers import AutoTokenizer
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
 from data.tokenisers import is_local_tokenizer, resolve_tokenizer
-from training.tracking.text_metrics_worker import (
-    TextMetricsJob,
-    TextMetricsWorker,
-    compute_text_metrics,
-)
 
 from .base import BaseStrategy, StrategyConfig
 
@@ -70,16 +65,12 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
     """Text-sequence reconstruction (autoencoder) strategy.
 
     Migrates the historical ``ClassificationTrainer._step`` and
-    ``ClassificationEvaluator._step`` logic verbatim (F1/F3). Token-level
-    reconstruction metrics (perplexity and token accuracy) are computed online
-    from the logits and logged as scalars, because buffering ``(B, T, V)``
-    logits in tracker stores is too memory intensive.
+    ``ClassificationEvaluator._step`` logic verbatim (F1/F3). Perplexity and
+    token accuracy are cheap and logged inline as scalars. The expensive
+    corpus metrics (ROUGE, BLEU) are validation-only and owned by the tracker,
+    which buffers the validation predictions and scores them at the epoch
+    boundary.
     """
-
-    # Set in ``__init__``; the class defaults keep ``object.__new__`` test
-    # instances (and the synchronous fallback) working.
-    _worker: TextMetricsWorker | None = None
-    _copy_stream: torch.cuda.Stream | None = None
 
     def __init__(self, config):
         super().__init__(config)
@@ -101,16 +92,9 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             use_stemmer=True,
         )
 
-        self._worker = TextMetricsWorker(
-            tokenizer=self.tokenizer,
-            rouge=self.rouge,
-            tracker=self.tracker,
-        )
-        # Dedicated D2H stream for the metrics copy, distinct from the H2D
-        # stream (``self.stream``) and the compute stream.
-        self._copy_stream = (
-            torch.cuda.Stream() if self.device.type == "cuda" else None
-        )
+        # The tracker owns the validation corpus metrics; hand it the scorer
+        # it decodes and scores buffered predictions with.
+        self.tracker.set_scorer(self.tokenizer, self.rouge)
 
     def move_to_device(self, batch: TextSequenceBatch) -> TextSequenceBatch:
         """Move a NamedTuple batch to the strategy device via the CUDA stream."""
@@ -127,102 +111,38 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         batch: TextSequenceBatch,
         loss_item: float,
     ) -> None:
-        """Hand one batch's text metrics to the background worker.
+        """Log one batch's text metrics.
 
-        Only the argmax runs here: the ``(B, T, V)`` logits are reduced to
-        ``(B, T)`` predictions on the main stream and copied to pinned host
-        memory on ``self._copy_stream``. Decoding, ROUGE and BLEU run on the
-        worker (see :mod:`training.tracking.text_metrics_worker`). When no
-        worker is configured the computation runs synchronously, which keeps
-        the ``object.__new__`` test harness working.
+        Perplexity and token accuracy are cheap and computed inline. The
+        expensive corpus metrics (ROUGE, BLEU) are validation-only and owned
+        by the tracker: the batch's predictions are handed over for buffering
+        and scored at the epoch boundary in
+        :meth:`~training.tracking.text_autoencoder_tracker.TextAutoencoderTracker.calc_metrics`.
         """
         with torch.no_grad():
             preds = out.logits.detach().argmax(dim=-1)
 
-        job = self._metrics_job(prefix, preds, batch, loss_item)
-        if self._worker is None:
-            compute_text_metrics(
-                job.prefix,
-                job.loss_item,
-                job.preds,
-                job.y,
-                job.mask,
-                job.batch_size,
-                self.tokenizer,
-                self.rouge,
-                self.tracker,
-            )
-        else:
-            self._worker.submit(job)
-
-    def _metrics_job(
-        self,
-        prefix: str,
-        preds: Tensor,
-        batch: TextSequenceBatch,
-        loss_item: float,
-    ) -> TextMetricsJob:
-        """Materialise one batch's metric inputs on the host.
-
-        On CUDA the transfer is a non-blocking copy on ``self._copy_stream``,
-        recorded behind an event the worker waits on; ``record_stream`` keeps
-        the source tensors alive until the copy retires. On CPU it is a plain
-        synchronous copy.
-        """
-        y = batch.y.detach()
         mask = batch.mask
-        batch_size = int(preds.shape[0])
+        n_tokens = int(mask.sum().item())
+        if n_tokens == 0:
+            return
 
-        copy_stream = self._copy_stream
-        if copy_stream is None:
-            return TextMetricsJob(
-                prefix=prefix,
-                loss_item=loss_item,
-                preds=preds.cpu(),
-                y=y.cpu(),
-                mask=mask.cpu(),
-                batch_size=batch_size,
-            )
+        try:
+            perplexity = math.exp(loss_item)
+        except OverflowError:
+            perplexity = math.inf
+        self.tracker.log_metric(f"{prefix}_perplexity", perplexity, n_tokens)
 
-        preds_cpu = torch.empty(preds.shape, dtype=preds.dtype, pin_memory=True)
-        y_cpu = torch.empty(y.shape, dtype=y.dtype, pin_memory=True)
-        mask_cpu = torch.empty(mask.shape, dtype=mask.dtype, pin_memory=True)
-
-        # Capture the producing stream *before* entering the copy-stream
-        # context: inside it ``current_stream()`` is ``copy_stream`` and the
-        # wait below would be a no-op, letting the D2H race the argmax.
-        main_stream = torch.cuda.current_stream()
-        event = torch.cuda.Event()
-        with torch.cuda.stream(copy_stream):
-            copy_stream.wait_stream(main_stream)
-            preds_cpu.copy_(preds, non_blocking=True)
-            y_cpu.copy_(y, non_blocking=True)
-            mask_cpu.copy_(mask, non_blocking=True)
-            event.record(copy_stream)
-
-        preds.record_stream(copy_stream)
-        y.record_stream(copy_stream)
-        mask.record_stream(copy_stream)
-
-        return TextMetricsJob(
-            prefix=prefix,
-            loss_item=loss_item,
-            preds=preds_cpu,
-            y=y_cpu,
-            mask=mask_cpu,
-            batch_size=batch_size,
-            event=event,
+        correct = int(((preds == batch.y) & mask).sum().item())
+        self.tracker.log_metric(
+            f"{prefix}_token_accuracy", correct / n_tokens, n_tokens
         )
 
-    def flush_metrics(self) -> None:
-        """Block until the background worker has logged every pending batch."""
-        if self._worker is not None:
-            self._worker.flush()
-
-    def close(self) -> None:
-        """Stop the background worker (idempotent)."""
-        if self._worker is not None:
-            self._worker.close()
+        # The tracker ignores the train prefix; validation predictions are
+        # buffered for epoch-end corpus ROUGE/BLEU.
+        self.tracker.buffer_predictions(
+            prefix=prefix, preds=preds, targets=batch.y
+        )
 
     def training_step(self, batch: TextSequenceBatch) -> float:
         """One training step: forward, backward, optimizer step, logging."""
