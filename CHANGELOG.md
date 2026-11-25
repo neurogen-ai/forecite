@@ -14,11 +14,12 @@ v2.3+ only.
 <details>
 <summary><b>Unreleased — Early-stopping ergonomics</b></summary>
 
-- `--early-stop` is now the enabling flag and takes a repeatable metric spec `name[:t=threshold[,p=patience]]`; `--early-stop-metric` and the positional `name:threshold:patience` syntax are removed
+- `--early-stop` is now the enabling flag and takes a repeatable metric spec `name[:t=threshold[,p=patience][,m=mode[:selector]]]`; `--early-stop-metric` and the positional `name:threshold:patience` syntax are removed
 - `--early-stop-mode` renames the modes to `all_any_epoch` (default, best value at any step across every reference run), `all_to_epoch` (steps at or before the current epoch), and `all_at_epoch` (the same step), and adds `align_to_best:<metric>` and `align_to_best_at_epoch:<metric>`, which select the single reference run whose `<metric>` is best over any epoch and compare against that one run at or before the epoch, or at the epoch; clean break with no aliases
 - Per-metric `t=`/`p=` overrides with `--early-stop-threshold` and `--early-stop-patience` as global defaults
+- Per-metric `m=`/`mode=` in the `--early-stop` spec overrides the global `--early-stop-mode` and its selector together, so one run can mix stopping strategies; `--early-stop-mode` stays the default for specs without `m=`, and align rules with different selectors warn at launch
 - `--early-stop-auto-parent` (default on) includes the current run's MLflow parent id; with no parent/run-name filters the stopper scans the whole experiment and warns at launch
-- The stopper reads metric history in `all_any_epoch` mode, falls back to the run's latest metrics when history is empty, skips a reference on a history read failure, logs the selected reference run for the `align_to_best` modes, and logs `early_stop.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
+- The stopper reads metric history in `all_any_epoch` mode, falls back to the run's latest metrics when history is empty, skips a reference on a history read failure, logs the selected reference run for the `align_to_best` modes, and logs `early_stop.default_mode`, `early_stop.<metric>.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
 - `tune` forwards the new flags; docs updated
 
 </details>

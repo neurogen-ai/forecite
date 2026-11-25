@@ -175,14 +175,31 @@ configures it and `tune` forwards the same flags to every launch. Stopping is
 declared on the command line, not in the experiment config.
 
 `--early-stop <spec>` is repeatable and both enables early stopping and names
-the watched metric. The spec grammar is `name[:t=threshold[,p=patience]]`;
-`t=`/`threshold=` and `p=`/`patience=` are aliases and may appear in either
-order. A spec may omit both fields and inherit the global
-`--early-stop-threshold` (default 0.05) and `--early-stop-patience` (default 5,
-minimum 1). The old positional `name:threshold:patience` form is not accepted.
-At least one `--early-stop` is required to turn the stopper on;
-`--early-stop-mode`, `--early-stop-parent-id`, `--early-stop-run-name`, and
-`--no-early-stop-auto-parent` are rejected without it.
+the watched metric. The spec grammar is
+`name[:t=THRESHOLD[,p=PATIENCE][,m=MODE[:SELECTOR]]]`; `t=`/`threshold=`,
+`p=`/`patience=`, and `m=`/`mode=` are aliases and may appear in either order.
+A spec may omit any field and inherit the global `--early-stop-threshold`
+(default 0.05), `--early-stop-patience` (default 5, minimum 1), and
+`--early-stop-mode` with its selector. The old positional
+`name:threshold:patience` form is not accepted. At least one `--early-stop` is
+required to turn the stopper on; `--early-stop-mode`, `--early-stop-parent-id`,
+`--early-stop-run-name`, and `--no-early-stop-auto-parent` are rejected without
+it.
+
+Each watched metric carries its own mode. A spec's `m=` sets that metric's mode
+and selector; a spec without `m=` inherits the global `--early-stop-mode` mode
+and its selector together. The pair is all-or-nothing: a metric never takes its
+own mode with the global selector. The modes are described under
+[Reference baselines](#reference-baselines). For example:
+
+```
+--early-stop val_MAE:p=2,t=0.03,m=align_to_best:val_loss
+--early-stop val_loss:p=5,t=0.05
+--early-stop-mode all_any_epoch
+```
+
+Here `val_MAE` follows the single reference run selected by `val_loss`, while
+`val_loss` keeps the global `all_any_epoch` default.
 
 Thresholds are relative. A maximised (`max`) metric fails an epoch when
 `value < best * (1 - threshold)`; a minimised (`min`) metric fails when
@@ -210,7 +227,8 @@ has one. With no parent ids and no run names, the stopper compares against
 every other run in the experiment and warns once at launch; that scope is a
 fallback, not a recommendation.
 
-`--early-stop-mode` picks how the baseline is sampled:
+`--early-stop-mode` is the default for specs without `m=`; each metric's
+effective mode picks how its baseline is sampled:
 
 - `all_any_epoch` (default): the best value across every logged step of every
   reference run, read from `get_metric_history`, including steps past the
@@ -234,16 +252,18 @@ The selector metric for the `align_to_best` modes must resolve to a known
 `min`/`max` direction, watched or not. Selection reads metric history only,
 with no snapshot fallback, breaks ties on run id ascending, and is
 re-evaluated every epoch, so the selected run can move as sibling runs keep
-training; the selected run is logged each epoch and whenever it changes. In
+training; the selected run is logged each epoch and whenever it changes. Rules
+that share a selector share the selection, so they follow the same run. Rules
+with different selectors select different runs and warn once at launch. In
 all four epoch-bounded modes, the rule is inert for the epoch when no
 reference has a qualifying point (no counter change, no stop), and the mode
 warns when a reference run's comparability params (`examples_per_epoch`,
 `EPOCHS`, `_EPOCHS`, `epochs`) differ from the current run's.
 
 Baselines are cached at launch and refreshed once per epoch; a failed refresh
-keeps the last good cache (`all_any_epoch`) or discards the epoch-bounded
-baselines (every other mode). When no cache was ever retrieved the engine
-treats the reference data as unavailable and ends the run.
+is handled per metric: `all_any_epoch` rules keep their last good cache, while
+every epoch-bounded rule discards its baseline. When no cache was ever
+retrieved the engine treats the reference data as unavailable and ends the run.
 
 The stop decision runs before checkpointing (epoch order: train -> scheduler
 step -> eval -> metric report -> early-stop check -> checkpoint), so the
@@ -252,11 +272,13 @@ stopping epoch leaves no checkpoint for that epoch.
 ### What the run records
 
 `_log_early_stop_params` logs the resolved policy as MLflow params:
-`early_stop.<metric>.threshold`, `.patience`, and `.direction`, plus
-`early_stop.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
-(`filtered` when a reference predicate exists, else `all_runs`);
-`early_stop.parent_ids` and `early_stop.run_names` are logged only when those
-sets are non-empty. At launch the pipeline also sets the
+`early_stop.<metric>.threshold`, `.patience`, `.direction`, and `.mode`, plus
+`early_stop.default_mode`, `early_stop.auto_parent`, and
+`early_stop.reference_scope` (`filtered` when a reference predicate exists,
+else `all_runs`); `early_stop.parent_ids` and `early_stop.run_names` are logged
+only when those sets are non-empty. Selector metrics and selected runs are not
+logged as params, because they do not apply to every mode. At launch the
+pipeline also sets the
 `early_stop.reference_scope` tag. When the run stops, the pipeline sets the
 `stopped_early` tag. For a threshold stop it also sets `early_stop.metric` and
 `early_stop.stop_epoch`; `early_stop.reason` is set to `threshold`,
