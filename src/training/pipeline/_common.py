@@ -36,7 +36,6 @@ def build_run_context(
     gpu: bool = True,
     compile_mode: str = "",
     fullgraph: bool = False,
-    subsample: int | None = None,
     dtype: str = "fp32",
 ) -> RunContext:
     """Build the ``RunContext`` for this venue.
@@ -73,7 +72,6 @@ def build_run_context(
         dtype=dtypes[dtype],
         compile_mode=compile_mode,
         fullgraph=fullgraph,
-        subsample=subsample,
     )
 
 

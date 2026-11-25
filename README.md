@@ -81,7 +81,7 @@ forecite/
 │   ├── config/
 │   │   ├── experiments/        # one self-contained experiment module per experiment
 │   │   ├── loader.py           # experiment module resolution/loading
-│   │   ├── runtime.py          # RunContext (device/dtype/compile/subsample)
+│   │   ├── runtime.py          # RunContext (device/dtype/compile)
 │   │   └── env.py              # Env dataclass loaded from config.toml
 │   ├── runtime/                # execution backends for local/Modal jobs
 │   │   ├── base.py             # Runtime + TextEmbedder protocols

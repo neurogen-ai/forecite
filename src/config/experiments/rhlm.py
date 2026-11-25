@@ -34,7 +34,6 @@ def build(
     """Build the retrieval-forecast experiment."""
     device = runtime.device
     dtype = runtime.dtype
-    subsample = runtime.subsample if runtime.subsample is not None else SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
@@ -43,7 +42,7 @@ def build(
         name="train",
         t_start=TRAIN_T_START,
         t_end=TRAIN_T_END,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
         filter=TRAIN_EXAMPLES_FILTER_EXPR,
     )
     val_config = TextSequenceDatasetConfig(
@@ -51,7 +50,7 @@ def build(
         name="val",
         t_start=VAL_T_START,
         t_end=VAL_T_END,
-        subsample=subsample,
+        subsample=SUBSAMPLE,
         filter=VAL_EXAMPLES_FILTER_EXPR,
     )
 

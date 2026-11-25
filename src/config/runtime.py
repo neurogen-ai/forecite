@@ -1,7 +1,7 @@
 """Runtime context injected by the CLI apps.
 
-Runtime values describe *how* a run executes (device, compile flags, subsample)
-and are intentionally separated from experiment-relevant configuration.
+Runtime values describe *how* a run executes (device, compile flags) and are
+intentionally separated from experiment-relevant configuration.
 """
 
 from __future__ import annotations
@@ -24,4 +24,3 @@ class RunContext:
     dtype: torch.dtype
     compile_mode: str = ""
     fullgraph: bool = False
-    subsample: int | None = None

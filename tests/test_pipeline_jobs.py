@@ -16,6 +16,7 @@ from training.pipeline._common import (
     experiment_file,
     model_source_file,
 )
+from training.pipeline.eval import _dry_run_config
 
 
 def _env() -> Env:
@@ -92,9 +93,12 @@ class TestHelpers:
         assert not parent.exists()
 
     def test_build_run_context_cpu(self) -> None:
-        ctx = build_run_context(gpu=False, compile_mode="", subsample=8)
+        ctx = build_run_context(gpu=False, compile_mode="max-autotune")
         assert ctx.device.type == "cpu"
-        assert ctx.subsample == 8
+        assert ctx.compile_mode == "max-autotune"
+
+    def test_dry_run_config_appends_subsample_override(self) -> None:
+        assert _dry_run_config(b"X = 1\n") == b"X = 1\n\nSUBSAMPLE = 512\n"
 
     def test_build_run_context_dtype(self) -> None:
         assert build_run_context(gpu=False, dtype="fp32").dtype is torch.float32
