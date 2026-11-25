@@ -115,12 +115,22 @@ no statistical floor.
 | 4 | same as 3 (`max_sigma 3` gives both sides' intent; there is no separate lower σ cut anymore) |
 | 5 | `--op "clean:<col>" --require-terminal-period` plus the desired trim flags |
 
-Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>"
---op-tokeniser whitespace`, `--op "embed:<cols>" --op-embedder hf:modernbert-base`,
-`--op "dropna:<cols>"`.
+Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>,tokeniser=whitespace"`,
+`--op "embed:<cols>,embedder=hf:modernbert-base"`, `--op "dropna:<cols>"`.
+
+`--op "tokenise:<cols>"` writes one `pl.List(pl.Int64)` column per source
+column, named `<col>_tokens` by default; `--op "embed:<cols>"` writes
+`<col>_embedding`. Pass `suffix=` inside the op to change the extension,
+e.g. `--op "tokenise:title,suffix=_tok"` writes `title_tok`. Constructor
+kwargs for every tokenise/embed op come from `--tokeniser-kwargs` /
+`--embedder-kwargs` (comma-separated `key=value`, JSON-decoded values,
+merged across repeated flags). Tokeniser kwargs bypass the tokeniser disk
+cache so they always take effect; the Hugging Face hub cache still avoids a
+re-download.
 
 `--op "byte-encoding:<cols>"` writes one `pl.Binary` column per source column,
-named `<col>_bytes`. String columns are cast straight to their raw UTF-8
+named `<col>_bytes` by default (override with `suffix=`, e.g.
+`--op "byte-encoding:title,suffix=_raw"`). String columns are cast straight to their raw UTF-8
 bytes (Polars' `str.encode` only does hex/base64, so `cast(pl.Binary)` is the
 native path); every other scalar dtype is cast through `pl.String` to its
 canonical text bytes. Binary input is passed through unchanged. Nulls are

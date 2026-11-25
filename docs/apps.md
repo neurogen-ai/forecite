@@ -29,12 +29,29 @@ Runs the cleaning/tokenising/embedding pipeline. Takes an origin dataset as an
 argument (dataset name or path under the source base dir) and writes
 `<origin>-preprocessed` unless `--name`/`-n` is given.
 
-The pipeline is a list of ordered ops, each given as `"<kind>:<colspec>"` where
-colspec is a comma-separated column list. Kinds: `clean`, `dropna`, `tokenise`,
-`embed`. Steps run in the order the flags appear on the command line.
-Per-op params attach to clean ops in order (the Nth occurrence of each param
-flag configures the Nth clean op); `--op-tokeniser` and `--op-embedder`
-(`-config`) attach to the most recent tokenise/embed op.
+The pipeline is a list of ordered ops, each given as
+`"<kind>:<token>[,<token>...]"`. A token is either a bare column name or a
+`key=value` pair. Kinds: `clean`, `dropna`, `tokenise`, `embed`,
+`byte-encoding`. Steps run in the order the flags appear on the command line.
+
+Keys per kind: `col` (all kinds, repeatable, identical to a bare column),
+`suffix` (`tokenise`/`embed`/`byte-encoding`), `tokeniser` (`tokenise`) and
+`embedder` (`embed`). Unknown keys are rejected with a close-match
+suggestion. Token splitting is quote/bracket aware, so a JSON value with
+commas survives as one token.
+
+Derived columns are named `<col><suffix>`. The defaults are `_tokens` for
+tokenise, `_embedding` for embed and `_bytes` for byte-encoding; pass
+`suffix=` in the op to change one, e.g. `--op "tokenise:text,suffix=_tok"`.
+
+Clean params attach to clean ops in order (the Nth occurrence of each param
+flag configures the Nth clean op). `--tokeniser-kwargs` and
+`--embedder-kwargs` are comma-separated `key=value` lists; repeated
+occurrences merge into one dict (later keys win) that applies to every
+tokenise/embed op respectively, and is passed to the constructor with `**`
+unpacking. Values are JSON-decoded when possible, so `batch_size=16` is an
+int and `device=cpu` stays a string; quote a value (e.g. `revision="20240101"`)
+to force it to stay a string.
 
 Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
 <float>` (drop rows longer than mean + N*sigma lengths),
@@ -60,9 +77,15 @@ forecite preprocess my-dataset \
 # Tokenise then embed on GPU via Modal
 forecite preprocess my-dataset --runtime modal \
     --op "clean:text" --trim-min-chars 20 \
-    --op "tokenise:text" --op-tokeniser whitespace \
-    --op "embed:text,abstract" --op-embedder modernbert-base \
-    --op-embedder-config '{"device": "cpu"}'
+    --op "tokenise:text,tokeniser=whitespace" \
+    --op "embed:text,abstract,embedder=modernbert-base" \
+    --embedder-kwargs 'device=cpu'
+
+# Custom derived-column names; kwargs apply to every matching op
+forecite preprocess my-dataset \
+    --op "tokenise:title,abstract,suffix=_tok" \
+    --op "embed:title,abstract,suffix=_vec,embedder=hf:modernbert-base" \
+    --embedder-kwargs 'device=cuda,batch_size=16'
 ```
 
 Also filters rows by date (`--start-date`/`--end-date`), field id, language,
