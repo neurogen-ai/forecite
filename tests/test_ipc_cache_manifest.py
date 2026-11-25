@@ -214,3 +214,45 @@ def test_cache_shaping_field_misses_but_post_cache_field_hits(
     # A cache-shaping field (max_len) forces a miss and rebuild.
     load(_text_config(max_len=16))
     assert calls == 2
+
+
+def test_dataset_class_is_carried_from_extra() -> None:
+    manifest = config_manifest(
+        _text_config(), extra={"dataset_class": "TextTokenDataset"}
+    )
+
+    assert manifest["dataset_class"] == "TextTokenDataset"
+
+
+def test_dataset_class_change_misses_same_name_and_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
+    calls = 0
+
+    def build() -> dict[str, pl.LazyFrame]:
+        nonlocal calls
+        calls += 1
+        return {"x": pl.LazyFrame({"v": [1, 2, 3]})}
+
+    def load(dataset_class: str) -> None:
+        load_or_build(
+            name="train",
+            columns=["x"],
+            build=build,
+            manifest=config_manifest(
+                _text_config(), extra={"dataset_class": dataset_class}
+            ),
+            auto_remove=False,
+        )
+
+    load("TextTokenDataset")
+    assert calls == 1
+
+    # Same name and config: hit, even from a separately built manifest.
+    load("TextTokenDataset")
+    assert calls == 1
+
+    # A different dataset class sharing the ``name`` must not be served.
+    load("TextSequenceDataset")
+    assert calls == 2

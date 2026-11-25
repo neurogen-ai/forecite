@@ -14,9 +14,11 @@ Cache layout::
 ``cache_root()`` is ``$FORECITE_CACHE_DIR`` when set, else ``./.temp`` (the
 historical location). ``manifest.json`` records the inputs that shape the
 cached frame (time window, filter, column lists, subsample, source file
-stamps, requesting experiment) so a stale cache is detected and rebuilt
-rather than silently served. Each dataset builds it with ``config_manifest``
-from its own config, so a new config field invalidates by default.
+stamps, dataset class, requesting experiment) so a stale cache is detected
+and rebuilt rather than silently served. Each dataset builds it with
+``config_manifest`` from its own config, so a new config field invalidates
+by default; every dataset also records its class name, so two dataset
+classes sharing one ``name`` do not serve each other's frame.
 ``last_read.txt`` is an advisory sidecar recording the last successful read;
 it never takes part in hit detection.
 """
@@ -95,7 +97,10 @@ def config_manifest(
     manifest edit. ``exclude`` drops the fields that cannot change the frame
     (``POST_CACHE_FIELDS`` plus any per-dataset additions) and ``extra``
     carries the dataset-owned entries (``name``, ``dataset_class``,
-    ``source``, ...). ``filter`` is stored as its ``str``: a Polars expression
+    ``source``, ...). ``dataset_class`` is the owning dataset class name, so
+    two dataset classes that share a ``name`` (every experiment uses
+    ``train``/``val``) rebuild instead of serving each other's cached frame.
+    ``filter`` is stored as its ``str``: a Polars expression
     is not JSON-serialisable, and ``str`` renders the full deterministic
     predicate without the object address that ``repr`` embeds (and without
     the truncation ``repr`` applies), so equal predicates fingerprint

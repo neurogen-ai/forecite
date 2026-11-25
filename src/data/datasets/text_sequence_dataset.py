@@ -168,7 +168,11 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             build=build,
             manifest=config_manifest(
                 config,
-                extra={"name": self.name, "source": source_stamp(files)},
+                extra={
+                    "name": self.name,
+                    "dataset_class": type(self).__name__,
+                    "source": source_stamp(files),
+                },
             ),
             auto_remove=config.auto_remove,
         )

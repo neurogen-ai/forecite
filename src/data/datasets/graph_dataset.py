@@ -256,7 +256,11 @@ class GraphDataset[T_Config](Dataset[CitationGraphDatasetOutput]):
             manifest=config_manifest(
                 config,
                 exclude=POST_CACHE_FIELDS | {"shuffle", "sample", "return_mask"},
-                extra={"name": self.name, "source": source_stamp(files)},
+                extra={
+                    "name": self.name,
+                    "dataset_class": type(self).__name__,
+                    "source": source_stamp(files),
+                },
             ),
             auto_remove=config.auto_remove,
         )

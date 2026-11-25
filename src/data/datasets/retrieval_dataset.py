@@ -178,6 +178,7 @@ class VectorStoreDataset(Dataset):
                 | {"max_rows", "normalize", "delta_years"},
                 extra={
                     "name": config.name,
+                    "dataset_class": type(self).__name__,
                     "needed": needed,
                     "source": source_stamp(files),
                 },
@@ -459,6 +460,7 @@ class EmbeddingDataset(Dataset[EmbeddingBatch]):
                 exclude=POST_CACHE_FIELDS | {"max_rows"},
                 extra={
                     "name": config.name,
+                    "dataset_class": type(self).__name__,
                     "needed": needed,
                     "source": source_stamp(files),
                 },
