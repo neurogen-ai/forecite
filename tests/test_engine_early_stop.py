@@ -51,8 +51,11 @@ class _FakeCheckpoints:
 class _FakeStopper:
     """Stops at ``stop_epoch`` (or never when ``None``)."""
 
-    def __init__(self, stop_epoch: int | None):
+    def __init__(
+        self, stop_epoch: int | None, stop_reason: str | None = None
+    ):
         self._stop_epoch = stop_epoch
+        self.stop_reason = stop_reason
         self.config = SimpleNamespace(
             rules=(SimpleNamespace(metric="val_accuracy", patience=1),)
         )
@@ -131,6 +134,22 @@ def test_stopping_epoch_writes_no_checkpoint() -> None:
     assert engine.stop_reason == "threshold"
     # The stop is decided before the save: epoch 1 leaves no checkpoint.
     assert experiment.checkpoints.saved_epochs == []
+
+
+def test_baseline_moved_reason_is_surfaced() -> None:
+    experiment = _make_experiment(epochs=2, checkpoint_interval=1)
+    stopper = _FakeStopper(stop_epoch=1, stop_reason="baseline_moved")
+    engine = Engine(
+        experiment=experiment,
+        runtime=None,
+        progress=None,
+        early_stopper=stopper,
+    )
+
+    _ = engine.fit(start_epoch=1, run_id="r")
+
+    assert engine.stopped_early is True
+    assert engine.stop_reason == "baseline_moved"
 
 
 def test_epochs_before_the_stop_still_checkpoint() -> None:

@@ -6,7 +6,11 @@ and/or run name in one OR chain; with no filters every other run counts.  A
 metric fails an epoch when its reported value drifts further than its relative
 threshold from the best reference value in the metric's direction.  After
 ``patience`` consecutive failed *evaluations* of any watched metric the engine
-ends the run early.
+ends the run early.  Patience is recomputed retroactively each epoch from the
+observed history under the baseline in force: when a reference baseline
+tightens mid-run, earlier evaluations are re-judged against the new baseline,
+so a run that only cleared an older, looser baseline can stop at once.  A
+baseline that loosens recomputes to a smaller trailing count the same way.
 
 Reference values are a moving target: sibling sweep runs may still be
 training.  Baselines are cached at launch and refreshed once per epoch; a
@@ -273,15 +277,26 @@ class EarlyStopper:
         self._warned_param_mismatches: set[tuple[str, str]] = set()
         self._warned_all_runs = False
         self._baselines: dict[str, float] = {}
+        self._prior_baselines: dict[str, float] = {}
         self._has_snapshot = False
         self._reference_run_ids: tuple[str, ...] = ()
         self._selected_reference_run_id: str | None = None
+        self._prior_selected_reference_run_id: str | None = None
         self._counters: dict[str, int] = {
             rule.metric: 0 for rule in config.rules
+        }
+        # ``(epoch, value)`` per watched metric, appended only when the metric
+        # is present and a baseline exists.  The trailing failure count is
+        # recomputed from this history each epoch so a moved baseline can
+        # re-judge earlier evaluations.
+        self._observed: dict[str, list[tuple[int, float]]] = {
+            rule.metric: [] for rule in config.rules
         }
         self.stopped = False
         self.stop_metric: str | None = None
         self.stop_epoch: int | None = None
+        self.stop_reason: str | None = None
+        self.last_passing_epoch: int | None = None
         self.last_good_epoch: int | None = None
 
     @property
@@ -604,6 +619,7 @@ class EarlyStopper:
     ) -> None:
         """Record the selected run and log a change at INFO."""
         previous = self._selected_reference_run_id
+        self._prior_selected_reference_run_id = previous
         self._selected_reference_run_id = selected.run_id if selected else None
         if selected is None or previous == selected.run_id:
             return
@@ -685,6 +701,7 @@ class EarlyStopper:
         else:
             baselines = self._all_any_epoch_baselines(runs, epoch)
 
+        self._prior_baselines = dict(self._baselines)
         self._baselines = baselines
         self._has_snapshot = True
         self._reference_run_ids = tuple(run.info.run_id for run in runs)
@@ -703,6 +720,66 @@ class EarlyStopper:
             self._warn_param_mismatches(runs)
         return True
 
+    @staticmethod
+    def _fails(value: float, baseline: float, rule: EarlyStopRule) -> bool:
+        """True when ``value`` drifts past ``rule``'s relative threshold."""
+        if value != value:  # NaN counts as a failure
+            return True
+        if rule.direction == "max":
+            return value < baseline * (1.0 - rule.threshold)
+        return value > baseline * (1.0 + rule.threshold)
+
+    def _trailing_failures(
+        self, metric: str, baseline: float, rule: EarlyStopRule
+    ) -> int:
+        """Consecutive failing evaluations at the end of the observed history.
+
+        Absent evaluations were never appended, so they neither break nor
+        advance a streak.
+        """
+        count = 0
+        for _epoch, value in reversed(self._observed[metric]):
+            if not self._fails(value, baseline, rule):
+                break
+            count += 1
+        return count
+
+    def _last_passing_epoch(
+        self, metric: str, baseline: float, rule: EarlyStopRule
+    ) -> int | None:
+        """Epoch of the most recent passing evaluation under ``baseline``."""
+        for epoch, value in reversed(self._observed[metric]):
+            if not self._fails(value, baseline, rule):
+                return epoch
+        return None
+
+    def _log_stop(
+        self,
+        rule: EarlyStopRule,
+        epoch: int,
+        baseline: float,
+        live: int,
+        trailing: int,
+    ) -> None:
+        """Log the stop and, for a moved baseline, the counterfactual."""
+        logger.warning(
+            "Early stopping at epoch %d: metric %r failed %d trailing "
+            "evaluation(s) (patience %d) under baseline %s (previous %s); "
+            "reason=%s, live count=%d, selected run %s -> %s, last "
+            "passing epoch=%s",
+            epoch,
+            rule.metric,
+            trailing,
+            rule.patience,
+            baseline,
+            self._prior_baselines.get(rule.metric),
+            self.stop_reason,
+            live,
+            self._prior_selected_reference_run_id,
+            self._selected_reference_run_id,
+            self.last_passing_epoch,
+        )
+
     def should_stop(
         self, metrics: dict[str, float], epoch: int
     ) -> bool:
@@ -710,6 +787,12 @@ class EarlyStopper:
 
         Metrics absent from ``metrics`` were not evaluated this epoch and
         neither increment nor reset their patience counter.
+
+        The counter is a trailing recompute over the observed history under
+        the current baseline, not a live increment, so a baseline that moved
+        this epoch re-judges earlier evaluations.  A strictly tighter
+        baseline can therefore stop the run at once, and a looser one lowers
+        the trailing count.
         """
         if not self._has_snapshot:
             return False
@@ -718,25 +801,31 @@ class EarlyStopper:
                 continue
             baseline = self._baselines.get(rule.metric)
             if baseline is None:
+                # No qualifying reference point this epoch: inert, and the
+                # epoch is not observed so a later baseline counts from zero.
                 continue
             value = metrics[rule.metric]
-            if value != value:  # NaN counts as a failure
-                failed = True
-            else:
-                failed = (
-                    value < baseline * (1.0 - rule.threshold)
-                    if rule.direction == "max"
-                    else value > baseline * (1.0 + rule.threshold)
-                )
-            if failed:
-                self._counters[rule.metric] += 1
-            else:
-                self._counters[rule.metric] = 0
-            if self._counters[rule.metric] >= rule.patience:
-                self.stopped = True
-                self.stop_metric = rule.metric
-                self.stop_epoch = epoch
-                return True
+            self._observed[rule.metric].append((epoch, value))
+            failed = self._fails(value, baseline, rule)
+            previous_counter = self._counters[rule.metric]
+            live = previous_counter + (1 if failed else 0)
+            trailing = self._trailing_failures(
+                rule.metric, baseline, rule
+            )
+            self._counters[rule.metric] = trailing
+            if trailing < rule.patience:
+                continue
+            self.stopped = True
+            self.stop_metric = rule.metric
+            self.stop_epoch = epoch
+            self.stop_reason = (
+                "baseline_moved" if trailing > live else "threshold"
+            )
+            self.last_passing_epoch = self._last_passing_epoch(
+                rule.metric, baseline, rule
+            )
+            self._log_stop(rule, epoch, baseline, live, trailing)
+            return True
         return False
 
 

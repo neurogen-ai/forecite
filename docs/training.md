@@ -191,6 +191,14 @@ metric stops the run after `patience` consecutive failed evaluations; a passing
 evaluation resets its counter, and a metric absent from an epoch's report
 neither increments nor resets it.
 
+The counter is recomputed each epoch from the observed history under the
+baseline in force, not incremented live. When a reference baseline moves, its
+trailing failure count is re-judged against the new baseline, so a baseline
+that tightens mid-run can stop the run at once even when the current value
+fails for the first time; a baseline that loosens recomputes to a smaller
+count. A retroactive stop is tagged `baseline_moved` and logs the previous
+baseline, the new baseline, the trailing count, and the last passing epoch.
+
 ### Reference baselines
 
 Baselines are built from other MLflow runs in the same experiment.
@@ -251,9 +259,9 @@ stopping epoch leaves no checkpoint for that epoch.
 sets are non-empty. At launch the pipeline also sets the
 `early_stop.reference_scope` tag. When the run stops, the pipeline sets the
 `stopped_early` tag. For a threshold stop it also sets `early_stop.metric` and
-`early_stop.stop_epoch`; `early_stop.reason` is set to `threshold` or
-`reference_unavailable` depending on why the run stopped. The stop epoch is
-also logged as the `early_stop.stop_epoch` metric.
+`early_stop.stop_epoch`; `early_stop.reason` is set to `threshold`,
+`baseline_moved`, or `reference_unavailable` depending on why the run stopped.
+The stop epoch is also logged as the `early_stop.stop_epoch` metric.
 
 ### Direction resolution
 

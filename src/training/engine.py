@@ -232,17 +232,17 @@ class Engine[T_Batch: _HasBatchSize]:
                     self.stopped_early = True
                     self.stop_metric = self._early_stopper.stop_metric
                     self.stop_epoch = self._early_stopper.stop_epoch
-                    self.stop_reason = "threshold"
+                    # The stopper owns the detailed reason and log; a stopper
+                    # without one (tests, older fakes) reports a threshold stop.
+                    self.stop_reason = (
+                        getattr(self._early_stopper, "stop_reason", None)
+                        or "threshold"
+                    )
                     logger.warning(
-                        "Early stopping at epoch %d: metric %r outside its "
-                        "threshold for %d consecutive evaluation(s)",
+                        "Early stopping at epoch %d: metric %r (reason %s)",
                         epoch,
                         self.stop_metric,
-                        next(
-                            rule.patience
-                            for rule in self._early_stopper.config.rules
-                            if rule.metric == self.stop_metric
-                        ),
+                        self.stop_reason,
                     )
                     break
 

@@ -242,6 +242,166 @@ def test_metric_absent_from_epoch_does_not_touch_counter() -> None:
     assert stopper.should_stop({"val_accuracy": 0.5}, 3) is True
 
 
+def test_static_baseline_keeps_the_live_counter_semantics() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0)],
+        history={("a", "val_accuracy"): [_point(1.0, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    assert stopper.should_stop({"val_accuracy": 0.5}, 1) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 2) is False
+    assert stopper.should_stop({"val_accuracy": 0.5}, 3) is False
+    assert stopper.should_stop({"val_accuracy": 0.5}, 4) is True
+    assert stopper.stop_reason == "threshold"
+    assert stopper.stop_epoch == 4
+
+
+def test_retroactive_stop_when_the_baseline_tightens_mid_run() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0)],
+        history={("a", "val_accuracy"): [_point(1.0, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=3),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    # Every value clears the looser 1.0 baseline.
+    assert stopper.should_stop({"val_accuracy": 1.15}, 1) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 2) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 3) is False
+
+    # A stricter reference point lands.  Under 1.2 only epoch 1 passed, so the
+    # trailing count jumps straight to patience even though the current value
+    # fails for the first time.
+    client.history[("a", "val_accuracy")] = [
+        _point(1.0, 1),
+        _point(1.2, 4),
+    ]
+    assert stopper.refresh(4) is True
+    assert stopper.baselines == {"val_accuracy": 1.2}
+
+    assert stopper.should_stop({"val_accuracy": 0.95}, 4) is True
+    assert stopper.stop_reason == "baseline_moved"
+    assert stopper.stop_epoch == 4
+    assert stopper.last_passing_epoch == 1
+
+
+def test_loosening_baseline_recomputes_the_counter_down() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0)],
+        history={("a", "val_accuracy"): [_point(1.2, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=3),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    assert stopper.should_stop({"val_accuracy": 0.95}, 1) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 2) is False
+
+    # The reference loosens; 0.95 now sits inside the band, so the trailing
+    # count recomputes to zero and the run keeps going.
+    client.history[("a", "val_accuracy")] = [_point(1.0, 1)]
+    assert stopper.refresh(3) is True
+    assert stopper.should_stop({"val_accuracy": 0.95}, 3) is False
+    assert stopper.stopped is False
+
+
+def test_absent_epoch_between_a_pass_does_not_break_the_streak() -> None:
+    client = _FakeClient([_run("a", val_accuracy=1.0)])
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    assert stopper.should_stop({"val_accuracy": 0.5}, 1) is False
+    assert stopper.should_stop({}, 2) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 3) is False
+    assert stopper.should_stop({"val_accuracy": 0.5}, 4) is False
+    assert stopper.should_stop({"val_accuracy": 0.5}, 5) is True
+    assert stopper.stop_epoch == 5
+
+
+def test_a_baseline_move_on_one_metric_does_not_affect_another() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0, val_loss=1.0)],
+        history={
+            ("a", "val_accuracy"): [_point(1.0, 1)],
+            ("a", "val_loss"): [_point(1.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2, direction="max"),
+        _rule("val_loss", threshold=0.1, patience=5, direction="min"),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {
+        "val_accuracy": 1.0,
+        "val_loss": 1.0,
+    }
+
+    # val_accuracy fails once; val_loss sits inside its band.
+    assert stopper.should_stop(
+        {"val_accuracy": 0.5, "val_loss": 1.0}, 1
+    ) is False
+
+    # val_loss tightens sharply, but only val_accuracy reaches patience, and
+    # its own baseline did not move, so the reason stays a plain threshold.
+    client.history[("a", "val_loss")] = [_point(0.5, 1)]
+    assert stopper.refresh(2) is True
+    assert stopper.baselines == {
+        "val_accuracy": 1.0,
+        "val_loss": 0.5,
+    }
+
+    assert stopper.should_stop(
+        {"val_accuracy": 0.5, "val_loss": 2.0}, 2
+    ) is True
+    assert stopper.stop_metric == "val_accuracy"
+    assert stopper.stop_reason == "threshold"
+
+
+def test_retroactive_stop_logs_the_moved_baseline(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0)],
+        history={("a", "val_accuracy"): [_point(1.0, 1)]},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=3),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"val_accuracy": 1.15}, 1) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 2) is False
+    assert stopper.should_stop({"val_accuracy": 0.95}, 3) is False
+    client.history[("a", "val_accuracy")] = [
+        _point(1.0, 1),
+        _point(1.2, 4),
+    ]
+    assert stopper.refresh(4) is True
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.should_stop({"val_accuracy": 0.95}, 4) is True
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "baseline_moved" in message and "previous 1.0" in message
+        for message in messages
+    )
+
+
 def test_search_merges_one_query_per_predicate() -> None:
     base = 'attributes.run_id != "self"'
     client = _FakeClient(
