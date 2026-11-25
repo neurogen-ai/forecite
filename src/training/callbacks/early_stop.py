@@ -18,9 +18,12 @@ failed refresh keeps the last good cache and never stops training by itself.
 When no cache was ever retrieved the engine treats the reference data as
 unavailable and ends the run.
 
-The mode selects which reference points form the baseline.  In
-``all_any_epoch`` mode (the default) the baseline is the best value across
-*every* logged step of every reference run, read from ``get_metric_history``;
+Each watched metric carries its own mode: the ``m=`` parameter of its
+``--early-stop`` spec sets it per metric, and a metric whose spec omits ``m=``
+inherits the global ``--early-stop-mode`` mode and its selector together.  The
+mode selects which reference points form the baseline.  In ``all_any_epoch``
+mode (the default) the baseline is the best value across *every* logged step
+of every reference run, read from ``get_metric_history``;
 a run with no metric history falls back to its latest ``data.metrics``
 snapshot.  In ``all_to_epoch`` mode the baseline is the best value among
 reference points *at or before* the current epoch E: points with
@@ -32,13 +35,15 @@ reference runs *at the same step E*.
 
 The two ``align_to_best`` modes narrow the comparison to a single reference
 run chosen by a selector metric.  The selector arrives as ``mode:<metric>``
-on the CLI; the selected run is the one whose best value of that metric over
-any epoch is best in the metric's direction.  ``align_to_best`` then samples
-that run's points at or before E (``step <= E``), and
-``align_to_best_at_epoch`` samples only its points at E.  Selection is
-history-only with no snapshot fallback and a deterministic run-id tie-break,
-and it is re-evaluated every epoch, so the selected run can move as sibling
-runs keep training.
+on ``--early-stop-mode`` or as ``m=mode:<metric>`` in a spec; the selected run
+is the one whose best value of that metric over any epoch is best in the
+metric's direction.  ``align_to_best`` then samples that run's points at or
+before E (``step <= E``), and ``align_to_best_at_epoch`` samples only its
+points at E.  Selection is history-only with no snapshot fallback and a
+deterministic run-id tie-break, and it is re-evaluated every epoch, so the
+selected run can move as sibling runs keep training.  Rules that share a
+selector share the selection; rules with different selectors select different
+runs and warn once at launch.
 
 In every epoch-bounded mode (``all_to_epoch``, ``all_at_epoch``,
 ``align_to_best``, ``align_to_best_at_epoch``) a reference run with no
@@ -83,10 +88,12 @@ DEFAULT_MAX_REFERENCE_RUNS = 200
 # makes step-aligned comparison meaningless.
 _COMPARABILITY_PARAM_KEYS = ("examples_per_epoch", "EPOCHS", "_EPOCHS", "epochs")
 
-# ``--early-stop`` spec grammar: ``name[:t=THRESHOLD[,p=PATIENCE]]``.
-_SPEC_FORM = "name[:t=THRESHOLD[,p=PATIENCE]]"
+# ``--early-stop`` spec grammar:
+# ``name[:t=THRESHOLD[,p=PATIENCE][,m=MODE[:SELECTOR]]]``.
+_SPEC_FORM = "name[:t=THRESHOLD[,p=PATIENCE][,m=MODE[:SELECTOR]]]"
 _THRESHOLD_KEYS = frozenset({"t", "threshold"})
 _PATIENCE_KEYS = frozenset({"p", "patience"})
+_MODE_KEYS = frozenset({"m", "mode"})
 
 
 class EarlyStopMode(StrEnum):
@@ -166,12 +173,20 @@ def parse_mode_token(token: str) -> tuple[EarlyStopMode, str | None]:
 
 @dataclass(frozen=True, kw_only=True)
 class EarlyStopRule:
-    """One watched metric and its stopping policy."""
+    """One watched metric and its stopping policy.
+
+    ``mode`` and its selector are the metric's effective values, resolved when
+    the config was built: a spec's own ``m=`` wins, otherwise the config's
+    ``default_mode`` and ``default_selector_*`` apply.
+    """
 
     metric: str
     threshold: float
     patience: int
     direction: str  # "min" or "max"
+    mode: EarlyStopMode = EarlyStopMode.all_any_epoch
+    selector_metric: str | None = None
+    selector_direction: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -182,9 +197,9 @@ class EarlyStopConfig:
     parent_ids: tuple[str, ...] = ()
     run_names: tuple[str, ...] = ()
     max_reference_runs: int = DEFAULT_MAX_REFERENCE_RUNS
-    mode: EarlyStopMode = EarlyStopMode.all_any_epoch
-    selector_metric: str | None = None
-    selector_direction: str | None = None
+    default_mode: EarlyStopMode = EarlyStopMode.all_any_epoch
+    default_selector_metric: str | None = None
+    default_selector_direction: str | None = None
     auto_parent: bool = True
 
     @property
@@ -274,14 +289,21 @@ class EarlyStopper:
         # The current run's params, used only for the epoch-aligned
         # comparability warning against reference runs.
         self._current_params = dict(current_params or {})
+        # Effective mode per watched metric, resolved when the config was built.
+        self._modes: dict[str, EarlyStopMode] = {
+            rule.metric: rule.mode for rule in config.rules
+        }
         self._warned_param_mismatches: set[tuple[str, str]] = set()
         self._warned_all_runs = False
+        self._warned_divergent_selectors = False
         self._baselines: dict[str, float] = {}
         self._prior_baselines: dict[str, float] = {}
         self._has_snapshot = False
         self._reference_run_ids: tuple[str, ...] = ()
-        self._selected_reference_run_id: str | None = None
-        self._prior_selected_reference_run_id: str | None = None
+        # Selected reference run per selector metric, so rules that share a
+        # selector read the same selection.
+        self._selected_reference_runs: dict[str, str | None] = {}
+        self._prior_selected_reference_runs: dict[str, str | None] = {}
         self._counters: dict[str, int] = {
             rule.metric: 0 for rule in config.rules
         }
@@ -308,9 +330,9 @@ class EarlyStopper:
         return self._reference_run_ids
 
     @property
-    def selected_reference_run_id(self) -> str | None:
-        """The run the selector metric picks, or ``None`` before a selection."""
-        return self._selected_reference_run_id
+    def selected_reference_runs(self) -> dict[str, str | None]:
+        """The selected reference run per selector metric."""
+        return dict(self._selected_reference_runs)
 
     def reference_filters(self) -> list[str]:
         """One legal MLflow filter per reference predicate.
@@ -342,7 +364,28 @@ class EarlyStopper:
                 "will compare against every other run in the experiment. "
                 "This can cause false stops."
             )
+        self._warn_divergent_selectors()
         return self._refresh(epoch=None)
+
+    def _warn_divergent_selectors(self) -> None:
+        """Warn once when align rules select from different selector metrics."""
+        if self._warned_divergent_selectors:
+            return
+        selectors = sorted(
+            {
+                rule.selector_metric
+                for rule in self.config.rules
+                if rule.mode in _ALIGN_MODES and rule.selector_metric
+            }
+        )
+        if len(selectors) <= 1:
+            return
+        self._warned_divergent_selectors = True
+        logger.warning(
+            "Early stopping has align modes with different selector metrics "
+            "(%s); they will select different reference runs.",
+            ", ".join(selectors),
+        )
 
     def refresh(self, epoch: int) -> bool:
         """Refresh baselines for ``epoch``.
@@ -376,64 +419,58 @@ class EarlyStopper:
             return None
         return list(merged.values())
 
-    def _all_any_epoch_baselines(
-        self, runs: list, epoch: int | None
-    ) -> dict[str, float]:
-        """Best value per metric across every logged step of the references.
+    def _all_any_epoch_value(
+        self, runs: list, epoch: int | None, rule: EarlyStopRule
+    ) -> float | None:
+        """Best value in ``rule``'s metric across every logged reference step.
 
-        ``epoch`` only feeds the warning text: best mode deliberately scans
+        ``epoch`` only feeds the warning text: this mode deliberately scans
         the whole history, including steps beyond the current epoch.  A run
-        whose history read fails is skipped for that metric; a run whose
-        history read succeeds but holds no points falls back to its
-        ``data.metrics`` snapshot.
+        whose history read fails is skipped; a run whose history read succeeds
+        but holds no points falls back to its ``data.metrics`` snapshot.
         """
-        baselines: dict[str, float] = {}
-        for rule in self.config.rules:
-            values: list[float] = []
-            for run in runs:
-                try:
-                    history = self._client.get_metric_history(
-                        run.info.run_id, rule.metric
-                    )
-                except Exception as exc:  # noqa: BLE001 - a read must never kill a run
-                    logger.warning(
-                        "Early-stop metric history read failed for run %r "
-                        "metric %r: %s",
-                        run.info.run_id,
-                        rule.metric,
-                        exc,
-                    )
-                    continue
-                points = [
-                    value
-                    for point in history
-                    if (value := _finite_float(point.value)) is not None
-                ]
-                if not points:
-                    snapshot = _finite_float(
-                        getattr(run.data, "metrics", {}).get(rule.metric)
-                    )
-                    if snapshot is not None:
-                        points = [snapshot]
-                values.extend(points)
-            if not values:
+        values: list[float] = []
+        for run in runs:
+            try:
+                history = self._client.get_metric_history(
+                    run.info.run_id, rule.metric
+                )
+            except Exception as exc:  # noqa: BLE001 - a read must never kill a run
                 logger.warning(
-                    "Early-stop metric %r is absent from all %d reference "
-                    "run(s) at every step (epoch %s)",
+                    "Early-stop metric history read failed for run %r "
+                    "metric %r: %s",
+                    run.info.run_id,
                     rule.metric,
-                    len(runs),
-                    epoch,
+                    exc,
                 )
                 continue
-            baselines[rule.metric] = (
-                max(values) if rule.direction == "max" else min(values)
+            points = [
+                value
+                for point in history
+                if (value := _finite_float(point.value)) is not None
+            ]
+            if not points:
+                snapshot = _finite_float(
+                    getattr(run.data, "metrics", {}).get(rule.metric)
+                )
+                if snapshot is not None:
+                    points = [snapshot]
+            values.extend(points)
+        if not values:
+            logger.warning(
+                "Early-stop metric %r is absent from all %d reference "
+                "run(s) at every step (epoch %s)",
+                rule.metric,
+                len(runs),
+                epoch,
             )
-        return baselines
+            return None
+        return max(values) if rule.direction == "max" else min(values)
 
-    def _all_to_epoch_baselines(
-        self, runs: list, epoch: int | None
-    ) -> dict[str, float]:
-        """Best value per metric among reference points at or before ``epoch``.
+    def _all_to_epoch_value(
+        self, runs: list, epoch: int | None, rule: EarlyStopRule
+    ) -> float | None:
+        """Best value in ``rule``'s metric at or before ``epoch``.
 
         Only metric-history points whose ``.step`` is less than or equal to
         ``epoch`` count; points beyond the current epoch are excluded even when
@@ -444,49 +481,44 @@ class EarlyStopper:
         and skipped so a read never kills the run.
         """
         if epoch is None:
-            return {}
-        baselines: dict[str, float] = {}
-        for rule in self.config.rules:
-            values: list[float] = []
-            for run in runs:
-                try:
-                    history = self._client.get_metric_history(
-                        run.info.run_id, rule.metric
-                    )
-                except Exception as exc:  # noqa: BLE001 - a read must never kill a run
-                    logger.warning(
-                        "Early-stop metric history read failed for run %r "
-                        "metric %r: %s",
-                        run.info.run_id,
-                        rule.metric,
-                        exc,
-                    )
-                    continue
-                for point in history:
-                    if point.step > epoch:
-                        continue
-                    value = _finite_float(point.value)
-                    if value is None:
-                        continue
-                    values.append(value)
-            if not values:
+            return None
+        values: list[float] = []
+        for run in runs:
+            try:
+                history = self._client.get_metric_history(
+                    run.info.run_id, rule.metric
+                )
+            except Exception as exc:  # noqa: BLE001 - a read must never kill a run
                 logger.warning(
-                    "Early-stop metric %r has no reference point at or "
-                    "before step %s over %d reference run(s)",
+                    "Early-stop metric history read failed for run %r "
+                    "metric %r: %s",
+                    run.info.run_id,
                     rule.metric,
-                    epoch,
-                    len(runs),
+                    exc,
                 )
                 continue
-            baselines[rule.metric] = (
-                max(values) if rule.direction == "max" else min(values)
+            for point in history:
+                if point.step > epoch:
+                    continue
+                value = _finite_float(point.value)
+                if value is None:
+                    continue
+                values.append(value)
+        if not values:
+            logger.warning(
+                "Early-stop metric %r has no reference point at or "
+                "before step %s over %d reference run(s)",
+                rule.metric,
+                epoch,
+                len(runs),
             )
-        return baselines
+            return None
+        return max(values) if rule.direction == "max" else min(values)
 
-    def _all_at_epoch_baselines(
-        self, runs: list, epoch: int | None
-    ) -> dict[str, float]:
-        """Best value per metric among reference points at ``epoch``.
+    def _all_at_epoch_value(
+        self, runs: list, epoch: int | None, rule: EarlyStopRule
+    ) -> float | None:
+        """Best value in ``rule``'s metric among reference points at ``epoch``.
 
         Only metric-history points whose ``.step`` equals ``epoch`` count; a
         reference run with no point at that step contributes nothing.  A
@@ -494,44 +526,39 @@ class EarlyStopper:
         run.
         """
         if epoch is None:
-            return {}
-        baselines: dict[str, float] = {}
-        for rule in self.config.rules:
-            values: list[float] = []
-            for run in runs:
-                try:
-                    history = self._client.get_metric_history(
-                        run.info.run_id, rule.metric
-                    )
-                except Exception as exc:  # noqa: BLE001 - a read must never kill a run
-                    logger.warning(
-                        "Early-stop metric history read failed for run %r "
-                        "metric %r: %s",
-                        run.info.run_id,
-                        rule.metric,
-                        exc,
-                    )
-                    continue
-                for point in history:
-                    if point.step != epoch:
-                        continue
-                    value = float(point.value)
-                    if value != value:  # NaN carries no comparison
-                        continue
-                    values.append(value)
-            if not values:
+            return None
+        values: list[float] = []
+        for run in runs:
+            try:
+                history = self._client.get_metric_history(
+                    run.info.run_id, rule.metric
+                )
+            except Exception as exc:  # noqa: BLE001 - a read must never kill a run
                 logger.warning(
-                    "Early-stop metric %r has no reference point at step %s "
-                    "over %d reference run(s)",
+                    "Early-stop metric history read failed for run %r "
+                    "metric %r: %s",
+                    run.info.run_id,
                     rule.metric,
-                    epoch,
-                    len(runs),
+                    exc,
                 )
                 continue
-            baselines[rule.metric] = (
-                max(values) if rule.direction == "max" else min(values)
+            for point in history:
+                if point.step != epoch:
+                    continue
+                value = float(point.value)
+                if value != value:  # NaN carries no comparison
+                    continue
+                values.append(value)
+        if not values:
+            logger.warning(
+                "Early-stop metric %r has no reference point at step %s "
+                "over %d reference run(s)",
+                rule.metric,
+                epoch,
+                len(runs),
             )
-        return baselines
+            return None
+        return max(values) if rule.direction == "max" else min(values)
 
     def _warn_param_mismatches(self, runs: list) -> None:
         """Warn once per (run, key) when comparability params differ.
@@ -615,12 +642,13 @@ class EarlyStopper:
         return selected
 
     def _track_selection(
-        self, selected: _SelectedRun | None, epoch: int | None
+        self, selector: str, selected: _SelectedRun | None, epoch: int | None
     ) -> None:
-        """Record the selected run and log a change at INFO."""
-        previous = self._selected_reference_run_id
-        self._prior_selected_reference_run_id = previous
-        self._selected_reference_run_id = selected.run_id if selected else None
+        """Record the run selected by ``selector`` and log a change at INFO."""
+        previous = self._selected_reference_runs.get(selector)
+        self._selected_reference_runs[selector] = (
+            selected.run_id if selected else None
+        )
         if selected is None or previous == selected.run_id:
             return
         logger.info(
@@ -629,42 +657,123 @@ class EarlyStopper:
             epoch,
             previous,
             selected.run_id,
-            self.config.selector_metric,
+            selector,
             selected.value,
             selected.step,
         )
 
-    def _align_to_best_baselines(
-        self, runs: list, epoch: int | None
-    ) -> dict[str, float]:
-        """Best value per metric in the selected run at or before ``epoch``."""
-        selected = self._select_reference_run(
-            runs, self.config.selector_metric, self.config.selector_direction
-        )
-        self._track_selection(selected, epoch)
-        if selected is None:
-            return {}
-        selected_runs = [
-            run for run in runs if run.info.run_id == selected.run_id
-        ]
-        return self._all_to_epoch_baselines(selected_runs, epoch)
+    def _selection_for(
+        self,
+        runs: list,
+        epoch: int | None,
+        rule: EarlyStopRule,
+        cache: dict[str, _SelectedRun | None],
+    ) -> _SelectedRun | None:
+        """The run ``rule``'s selector picks, cached within one refresh."""
+        selector = rule.selector_metric
+        if selector is None:
+            logger.warning(
+                "Early-stop align mode has no selector metric; no reference "
+                "run is selected"
+            )
+            return None
+        if selector not in cache:
+            cache[selector] = self._select_reference_run(
+                runs, selector, rule.selector_direction
+            )
+            self._track_selection(selector, cache[selector], epoch)
+        return cache[selector]
 
-    def _align_to_best_at_epoch_baselines(
-        self, runs: list, epoch: int | None
-    ) -> dict[str, float]:
-        """Best value per metric in the selected run at ``epoch``."""
-        selected = self._select_reference_run(
-            runs, self.config.selector_metric, self.config.selector_direction
-        )
-        self._track_selection(selected, epoch)
+    def _align_to_best_value(
+        self,
+        runs: list,
+        epoch: int | None,
+        rule: EarlyStopRule,
+        selected: _SelectedRun | None,
+    ) -> float | None:
+        """Best value in ``rule``'s metric in the selected run up to ``epoch``."""
         if selected is None:
-            return {}
+            return None
         selected_runs = [
             run for run in runs if run.info.run_id == selected.run_id
         ]
-        return self._all_at_epoch_baselines(selected_runs, epoch)
+        return self._all_to_epoch_value(selected_runs, epoch, rule)
+
+    def _align_to_best_at_epoch_value(
+        self,
+        runs: list,
+        epoch: int | None,
+        rule: EarlyStopRule,
+        selected: _SelectedRun | None,
+    ) -> float | None:
+        """Best value in ``rule``'s metric in the selected run at ``epoch``."""
+        if selected is None:
+            return None
+        selected_runs = [
+            run for run in runs if run.info.run_id == selected.run_id
+        ]
+        return self._all_at_epoch_value(selected_runs, epoch, rule)
+
+    def _is_epoch_bounded(self, metric: str) -> bool:
+        """True when ``metric``'s effective mode cannot reuse a later epoch."""
+        return self._modes.get(metric, EarlyStopMode.all_any_epoch) in (
+            _EPOCH_BOUNDED_MODES
+        )
+
+    def _rule_baseline(
+        self,
+        runs: list,
+        epoch: int | None,
+        rule: EarlyStopRule,
+        selections: dict[str, _SelectedRun | None],
+    ) -> float | None:
+        """One rule's baseline, sampled by that rule's effective mode."""
+        if rule.mode is EarlyStopMode.all_to_epoch:
+            return self._all_to_epoch_value(runs, epoch, rule)
+        if rule.mode is EarlyStopMode.all_at_epoch:
+            return self._all_at_epoch_value(runs, epoch, rule)
+        if rule.mode is EarlyStopMode.align_to_best:
+            selected = self._selection_for(runs, epoch, rule, selections)
+            return self._align_to_best_value(runs, epoch, rule, selected)
+        if rule.mode is EarlyStopMode.align_to_best_at_epoch:
+            selected = self._selection_for(runs, epoch, rule, selections)
+            return self._align_to_best_at_epoch_value(
+                runs, epoch, rule, selected
+            )
+        return self._all_any_epoch_value(runs, epoch, rule)
+
+    def _compute_baselines(
+        self, runs: list, epoch: int | None
+    ) -> dict[str, float]:
+        """Baseline per rule, dispatching on each rule's effective mode."""
+        baselines: dict[str, float] = {}
+        selections: dict[str, _SelectedRun | None] = {}
+        for rule in self.config.rules:
+            value = self._rule_baseline(runs, epoch, rule, selections)
+            if value is not None:
+                baselines[rule.metric] = value
+        return baselines
+
+    def _rules_summary(self) -> str:
+        """Compact ``metric:mode[:selector->run]`` summary for the info line."""
+        parts: list[str] = []
+        for rule in self.config.rules:
+            if rule.mode in _ALIGN_MODES:
+                selected = self._selected_reference_runs.get(
+                    rule.selector_metric
+                )
+                parts.append(
+                    f"{rule.metric}:{rule.mode.value}:"
+                    f"{rule.selector_metric}->{selected}"
+                )
+            else:
+                parts.append(f"{rule.metric}:{rule.mode.value}")
+        return ", ".join(parts)
 
     def _refresh(self, *, epoch: int | None) -> bool:
+        self._prior_selected_reference_runs = dict(
+            self._selected_reference_runs
+        )
         runs = self._search()
         if runs is None:
             if not self._has_snapshot:
@@ -674,9 +783,16 @@ class EarlyStopper:
                     epoch,
                 )
                 return False
-            if self.config.mode in _EPOCH_BOUNDED_MODES:
-                # Per-epoch values cannot be reused for a new epoch.
-                self._baselines = {}
+            kept = {
+                metric: value
+                for metric, value in self._baselines.items()
+                if not self._is_epoch_bounded(metric)
+            }
+            if any(
+                mode in _EPOCH_BOUNDED_MODES for mode in self._modes.values()
+            ):
+                # Per-epoch rules cannot reuse a later epoch's baseline.
+                self._baselines = kept
                 logger.warning(
                     "Early-stop reference refresh failed at epoch %s; "
                     "discarding per-epoch baselines",
@@ -690,17 +806,7 @@ class EarlyStopper:
                 )
             return True
 
-        if self.config.mode is EarlyStopMode.all_at_epoch:
-            baselines = self._all_at_epoch_baselines(runs, epoch)
-        elif self.config.mode is EarlyStopMode.all_to_epoch:
-            baselines = self._all_to_epoch_baselines(runs, epoch)
-        elif self.config.mode is EarlyStopMode.align_to_best:
-            baselines = self._align_to_best_baselines(runs, epoch)
-        elif self.config.mode is EarlyStopMode.align_to_best_at_epoch:
-            baselines = self._align_to_best_at_epoch_baselines(runs, epoch)
-        else:
-            baselines = self._all_any_epoch_baselines(runs, epoch)
-
+        baselines = self._compute_baselines(runs, epoch)
         self._prior_baselines = dict(self._baselines)
         self._baselines = baselines
         self._has_snapshot = True
@@ -708,15 +814,13 @@ class EarlyStopper:
         self.last_good_epoch = epoch
         logger.info(
             "Early-stop baselines at epoch %s over %d reference run(s) "
-            "[mode=%s, selector=%s, selected=%s]: %s",
+            "(%s): %s",
             epoch,
             len(runs),
-            self.config.mode.value,
-            self.config.selector_metric,
-            self._selected_reference_run_id,
+            self._rules_summary(),
             baselines,
         )
-        if self.config.mode in _EPOCH_BOUNDED_MODES:
+        if any(mode in _EPOCH_BOUNDED_MODES for mode in self._modes.values()):
             self._warn_param_mismatches(runs)
         return True
 
@@ -762,11 +866,12 @@ class EarlyStopper:
         trailing: int,
     ) -> None:
         """Log the stop and, for a moved baseline, the counterfactual."""
+        selector = rule.selector_metric
         logger.warning(
             "Early stopping at epoch %d: metric %r failed %d trailing "
             "evaluation(s) (patience %d) under baseline %s (previous %s); "
-            "reason=%s, live count=%d, selected run %s -> %s, last "
-            "passing epoch=%s",
+            "reason=%s, live count=%d, selector %r, selected run %s -> %s, "
+            "last passing epoch=%s",
             epoch,
             rule.metric,
             trailing,
@@ -775,8 +880,9 @@ class EarlyStopper:
             self._prior_baselines.get(rule.metric),
             self.stop_reason,
             live,
-            self._prior_selected_reference_run_id,
-            self._selected_reference_run_id,
+            selector,
+            self._prior_selected_reference_runs.get(selector),
+            self._selected_reference_runs.get(selector),
             self.last_passing_epoch,
         )
 
@@ -862,20 +968,44 @@ def extract_top_directions(source: bytes | None) -> dict[str, str]:
     return {}
 
 
+def _resolve_selector_direction(
+    selector: str, directions: dict[str, str], *, context: str = ""
+) -> str:
+    """Resolve a selector metric's direction or raise ``ValueError``."""
+    direction = resolve_direction(selector, directions)
+    if direction is None:
+        raise ValueError(
+            f"Unknown early-stop selector metric {selector!r}{context}: no "
+            "direction is known. Add it to the instance config's "
+            "_TOP_DIRECTIONS or choose a metric with a default direction."
+        )
+    if direction not in ("min", "max"):
+        raise ValueError(
+            f"Early-stop selector metric {selector!r}{context} resolves to "
+            f"direction {direction!r}; expected 'min' or 'max'"
+        )
+    return direction
+
+
 def parse_metric_spec(
     spec: str,
     *,
     threshold: float,
     patience: int,
     directions: dict[str, str],
+    default_mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
+    default_selector_metric: str | None = None,
+    default_selector_direction: str | None = None,
 ) -> EarlyStopRule:
-    """Parse ``name[:t=THRESHOLD[,p=PATIENCE]]`` into a validated rule.
+    """Parse ``name[:t=THRESHOLD[,p=PATIENCE][,m=MODE[:SELECTOR]]]`` into a rule.
 
-    ``t``/``threshold`` and ``p``/``patience`` are aliases and may appear in
-    either order; omitted fields fall back to the ``threshold`` and
-    ``patience`` defaults.  Raises ``ValueError`` for a malformed spec or a
-    metric with no known direction (an unknown metric must crash before a
-    remote job is spawned).
+    ``t``/``threshold``, ``p``/``patience`` and ``m``/``mode`` are aliases and
+    may appear in either order; omitted fields fall back to the ``threshold``,
+    ``patience`` and ``default_*`` arguments.  A spec's own ``m=`` overrides
+    both the default mode and its selector; a spec without ``m=`` inherits the
+    pair together.  Raises ``ValueError`` for a malformed spec or a metric
+    with no known direction (an unknown metric must crash before a remote job
+    is spawned).
     """
     name, separator, params = spec.partition(":")
     name = name.strip()
@@ -887,6 +1017,8 @@ def parse_metric_spec(
 
     explicit_threshold: float | None = None
     explicit_patience: int | None = None
+    explicit_mode: EarlyStopMode | None = None
+    explicit_selector: str | None = None
     if separator:
         if not params.strip():
             raise ValueError(
@@ -923,6 +1055,17 @@ def parse_metric_spec(
                     raise ValueError(
                         f"Invalid patience in early-stop metric {spec!r}"
                     ) from exc
+            elif key in _MODE_KEYS:
+                if explicit_mode is not None:
+                    raise ValueError(
+                        f"Duplicate mode in early-stop metric {spec!r}"
+                    )
+                try:
+                    explicit_mode, explicit_selector = parse_mode_token(value)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid mode in early-stop metric {spec!r}: {exc}"
+                    ) from exc
             else:
                 raise ValueError(
                     f"Unknown parameter {key!r} in early-stop metric "
@@ -957,11 +1100,48 @@ def parse_metric_spec(
             f"Early-stop metric {name!r} resolves to direction "
             f"{direction!r}; expected 'min' or 'max'"
         )
+
+    if explicit_mode is not None:
+        mode = explicit_mode
+        selector_metric = explicit_selector
+        selector_direction = (
+            _resolve_selector_direction(
+                selector_metric,
+                directions,
+                context=f" in early-stop metric {spec!r}",
+            )
+            if selector_metric
+            else None
+        )
+    else:
+        mode = default_mode
+        selector_metric = default_selector_metric
+        selector_direction = default_selector_direction
+        if selector_metric and selector_direction is None:
+            selector_direction = _resolve_selector_direction(
+                selector_metric,
+                directions,
+                context=f" in early-stop metric {spec!r}",
+            )
+    if mode in _ALIGN_MODES and not selector_metric:
+        raise ValueError(
+            f"Early-stop metric {spec!r} in mode {mode.value!r} requires a "
+            f"selector metric: m={mode.value}:<metric>"
+        )
+    if selector_metric and mode not in _ALIGN_MODES:
+        raise ValueError(
+            f"Early-stop metric {spec!r} in mode {mode.value!r} does not take "
+            "a selector metric"
+        )
+
     return EarlyStopRule(
         metric=name,
         threshold=parsed_threshold,
         patience=parsed_patience,
         direction=direction,
+        mode=mode,
+        selector_metric=selector_metric,
+        selector_direction=selector_direction,
     )
 
 
@@ -973,39 +1153,34 @@ def build_early_stop_config(
     parent_ids: list[str],
     run_names: list[str],
     directions: dict[str, str],
-    mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
-    selector_metric: str | None = None,
+    default_mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
+    default_selector_metric: str | None = None,
     auto_parent: bool = True,
 ) -> EarlyStopConfig:
-    """Validate every spec and assemble the config; at least one is required."""
+    """Validate every spec and assemble the config; at least one is required.
+
+    ``default_mode``/``default_selector_metric`` are the global defaults for
+    specs that omit ``m=``; a spec's own ``m=`` overrides both together.
+    """
     if not specs:
         raise ValueError(
             "--early-stop requires at least one --early-stop"
         )
-    if mode in _ALIGN_MODES:
-        if not selector_metric:
+    if default_mode in _ALIGN_MODES:
+        if not default_selector_metric:
             raise ValueError(
-                f"--early-stop-mode {mode.value!r} requires a selector "
-                f"metric: {mode.value}:<metric>"
+                f"--early-stop-mode {default_mode.value!r} requires a selector "
+                f"metric: {default_mode.value}:<metric>"
             )
-    elif selector_metric:
+    elif default_selector_metric:
         raise ValueError(
-            f"--early-stop-mode {mode.value!r} does not take a selector metric"
+            f"--early-stop-mode {default_mode.value!r} does not take a selector metric"
         )
-    selector_direction: str | None = None
-    if selector_metric:
-        selector_direction = resolve_direction(selector_metric, directions)
-        if selector_direction is None:
-            raise ValueError(
-                f"Unknown early-stop selector metric {selector_metric!r}: no "
-                "direction is known. Add it to the instance config's "
-                "_TOP_DIRECTIONS or choose a metric with a default direction."
-            )
-        if selector_direction not in ("min", "max"):
-            raise ValueError(
-                f"Early-stop selector metric {selector_metric!r} resolves to "
-                f"direction {selector_direction!r}; expected 'min' or 'max'"
-            )
+    default_selector_direction: str | None = None
+    if default_selector_metric:
+        default_selector_direction = _resolve_selector_direction(
+            default_selector_metric, directions
+        )
     parsed: list[EarlyStopRule] = []
     seen: set[str] = set()
     for spec in specs:
@@ -1014,6 +1189,9 @@ def build_early_stop_config(
             threshold=threshold,
             patience=patience,
             directions=directions,
+            default_mode=default_mode,
+            default_selector_metric=default_selector_metric,
+            default_selector_direction=default_selector_direction,
         )
         if rule.metric in seen:
             raise ValueError(
@@ -1025,8 +1203,8 @@ def build_early_stop_config(
         rules=tuple(parsed),
         parent_ids=tuple(parent_ids),
         run_names=tuple(run_names),
-        mode=mode,
-        selector_metric=selector_metric,
-        selector_direction=selector_direction,
+        default_mode=default_mode,
+        default_selector_metric=default_selector_metric,
+        default_selector_direction=default_selector_direction,
         auto_parent=auto_parent,
     )

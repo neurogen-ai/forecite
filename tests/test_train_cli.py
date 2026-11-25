@@ -45,3 +45,5 @@ def test_help_lists_new_early_stop_flags_and_drops_old_ones(
     assert "all_to_epoch" in result.output
     assert "align_to_best" in result.output
     assert "align_to_best_at_epoch" in result.output
+    assert "m=mode" in result.output
+    assert "specs without m=" in result.output

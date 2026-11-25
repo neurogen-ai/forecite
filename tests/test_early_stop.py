@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 
@@ -109,12 +109,18 @@ def _rule(
     threshold: float = 0.05,
     patience: int = 2,
     direction: str = "max",
+    mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
+    selector_metric: str | None = None,
+    selector_direction: str | None = None,
 ) -> EarlyStopRule:
     return EarlyStopRule(
         metric=metric,
         threshold=threshold,
         patience=patience,
         direction=direction,
+        mode=mode,
+        selector_metric=selector_metric,
+        selector_direction=selector_direction,
     )
 
 
@@ -128,14 +134,31 @@ def _stopper(
     selector_direction: str | None = None,
     current_params: dict[str, str] | None = None,
 ) -> EarlyStopper:
-    return EarlyStopper(
-        config=EarlyStopConfig(
-            rules=tuple(rules),
-            parent_ids=parent_ids,
-            run_names=run_names,
+    """Build a stopper; ``mode``/``selector_*`` default rules without their own.
+
+    A rule that already carries a mode or selector keeps it, so mixed-mode
+    tests set the mode on ``_rule`` and leave the helper defaults alone.
+    """
+    resolved = tuple(
+        replace(
+            rule,
             mode=mode,
             selector_metric=selector_metric,
             selector_direction=selector_direction,
+        )
+        if rule.mode is EarlyStopMode.all_any_epoch
+        and rule.selector_metric is None
+        else rule
+        for rule in rules
+    )
+    return EarlyStopper(
+        config=EarlyStopConfig(
+            rules=resolved,
+            parent_ids=parent_ids,
+            run_names=run_names,
+            default_mode=mode,
+            default_selector_metric=selector_metric,
+            default_selector_direction=selector_direction,
         ),
         client=client,
         experiment_id="exp-1",
@@ -1001,7 +1024,7 @@ def test_align_to_best_selects_the_best_selector_run_and_prefixes() -> None:
 
     assert stopper.refresh(2) is True
     # "a" wins the selector: 0.2 is the smallest val_loss over any epoch.
-    assert stopper.selected_reference_run_id == "a"
+    assert stopper.selected_reference_runs["val_loss"] == "a"
     # Prefix baseline from "a" only: its step-2 point is excluded at epoch 1.
     assert stopper.baselines == {"val_accuracy": 0.7}
     assert stopper.refresh(1) is True
@@ -1027,7 +1050,7 @@ def test_align_to_best_at_epoch_uses_only_the_selected_run_at_the_step() -> None
     )
 
     assert stopper.refresh(2) is True
-    assert stopper.selected_reference_run_id == "b"
+    assert stopper.selected_reference_runs["val_loss"] == "b"
     # Only "b" counts, and only its step-2 point.
     assert stopper.baselines == {"val_accuracy": 0.95}
     # "b" has no point at step 3: inert for that epoch.
@@ -1054,7 +1077,7 @@ def test_align_to_best_selector_metric_need_not_be_watched() -> None:
     )
 
     assert stopper.refresh(1) is True
-    assert stopper.selected_reference_run_id == "b"
+    assert stopper.selected_reference_runs["val_loss"] == "b"
     assert stopper.baselines == {"val_accuracy": 0.4}
 
 
@@ -1077,7 +1100,7 @@ def test_align_to_best_tie_breaks_on_run_id_ascending() -> None:
     )
 
     assert stopper.refresh(1) is True
-    assert stopper.selected_reference_run_id == "a"
+    assert stopper.selected_reference_runs["val_loss"] == "a"
     assert stopper.baselines == {"val_accuracy": 0.6}
 
 
@@ -1100,7 +1123,7 @@ def test_align_to_best_takes_max_for_a_maximised_selector() -> None:
     )
 
     assert stopper.refresh(1) is True
-    assert stopper.selected_reference_run_id == "b"
+    assert stopper.selected_reference_runs["val_accuracy"] == "b"
     assert stopper.baselines == {"val_loss": 0.4}
 
 
@@ -1120,7 +1143,7 @@ def test_align_to_best_without_selector_is_inert_and_warns(
     with caplog.at_level(logging.WARNING):
         assert stopper.refresh(1) is True
     assert stopper.baselines == {}
-    assert stopper.selected_reference_run_id is None
+    assert stopper.selected_reference_runs == {}
     assert any(
         "no selector metric" in record.getMessage()
         for record in caplog.records
@@ -1145,7 +1168,7 @@ def test_align_to_best_absent_selector_metric_selects_nothing(
     with caplog.at_level(logging.WARNING):
         assert stopper.refresh(1) is True
     assert stopper.baselines == {}
-    assert stopper.selected_reference_run_id is None
+    assert stopper.selected_reference_runs["val_loss"] is None
     assert any(
         "absent from all" in record.getMessage() for record in caplog.records
     )
@@ -1169,7 +1192,7 @@ def test_align_to_best_selector_history_failure_skips_that_run() -> None:
     )
 
     assert stopper.refresh(1) is True
-    assert stopper.selected_reference_run_id == "b"
+    assert stopper.selected_reference_runs["val_loss"] == "b"
     assert stopper.baselines == {"val_accuracy": 0.8}
 
 
@@ -1190,7 +1213,7 @@ def test_align_to_best_prime_selects_without_baselines() -> None:
     )
 
     assert stopper.prime() is True
-    assert stopper.selected_reference_run_id == "a"
+    assert stopper.selected_reference_runs["val_loss"] == "a"
     assert stopper.baselines == {}
 
 
@@ -1266,10 +1289,10 @@ def test_align_to_best_logs_selection_changes(
 
     with caplog.at_level(logging.INFO):
         assert stopper.refresh(1) is True
-        assert stopper.selected_reference_run_id == "a"
+        assert stopper.selected_reference_runs["val_loss"] == "a"
         client.history[("b", "val_loss")] = [_point(0.01, 1)]
         assert stopper.refresh(2) is True
-        assert stopper.selected_reference_run_id == "b"
+        assert stopper.selected_reference_runs["val_loss"] == "b"
 
     changes = [
         record.getMessage()
@@ -1622,11 +1645,14 @@ def test_build_early_stop_config_resolves_selector_direction() -> None:
         parent_ids=[],
         run_names=[],
         directions={},
-        mode=EarlyStopMode.align_to_best,
-        selector_metric="val_loss",
+        default_mode=EarlyStopMode.align_to_best,
+        default_selector_metric="val_loss",
     )
-    assert config.selector_metric == "val_loss"
-    assert config.selector_direction == "min"
+    assert config.default_selector_metric == "val_loss"
+    assert config.default_selector_direction == "min"
+    assert config.rules[0].mode is EarlyStopMode.align_to_best
+    assert config.rules[0].selector_metric == "val_loss"
+    assert config.rules[0].selector_direction == "min"
 
     overridden = build_early_stop_config(
         specs=["val_accuracy"],
@@ -1635,10 +1661,11 @@ def test_build_early_stop_config_resolves_selector_direction() -> None:
         parent_ids=[],
         run_names=[],
         directions={"custom_metric": "max"},
-        mode=EarlyStopMode.align_to_best_at_epoch,
-        selector_metric="custom_metric",
+        default_mode=EarlyStopMode.align_to_best_at_epoch,
+        default_selector_metric="custom_metric",
     )
-    assert overridden.selector_direction == "max"
+    assert overridden.default_selector_direction == "max"
+    assert overridden.rules[0].selector_direction == "max"
 
 
 def test_build_early_stop_config_rejects_unknown_selector_metric() -> None:
@@ -1650,8 +1677,8 @@ def test_build_early_stop_config_rejects_unknown_selector_metric() -> None:
             parent_ids=[],
             run_names=[],
             directions={},
-            mode=EarlyStopMode.align_to_best,
-            selector_metric="not_a_real_metric",
+            default_mode=EarlyStopMode.align_to_best,
+            default_selector_metric="not_a_real_metric",
         )
 
 
@@ -1664,7 +1691,7 @@ def test_build_early_stop_config_requires_a_selector_for_align_modes() -> None:
             parent_ids=[],
             run_names=[],
             directions={},
-            mode=EarlyStopMode.align_to_best,
+            default_mode=EarlyStopMode.align_to_best,
         )
 
 
@@ -1677,8 +1704,8 @@ def test_build_early_stop_config_rejects_selector_for_all_modes() -> None:
             parent_ids=[],
             run_names=[],
             directions={},
-            mode=EarlyStopMode.all_to_epoch,
-            selector_metric="val_loss",
+            default_mode=EarlyStopMode.all_to_epoch,
+            default_selector_metric="val_loss",
         )
 
 
@@ -1736,9 +1763,10 @@ def test_build_early_stop_config_carries_mode_and_auto_parent() -> None:
         parent_ids=[],
         run_names=[],
         directions={},
-        mode=EarlyStopMode.all_at_epoch,
+        default_mode=EarlyStopMode.all_at_epoch,
     )
-    assert config.mode is EarlyStopMode.all_at_epoch
+    assert config.default_mode is EarlyStopMode.all_at_epoch
+    assert config.rules[0].mode is EarlyStopMode.all_at_epoch
 
     all_to_epoch = build_early_stop_config(
         specs=["val_accuracy"],
@@ -1747,9 +1775,9 @@ def test_build_early_stop_config_carries_mode_and_auto_parent() -> None:
         parent_ids=[],
         run_names=[],
         directions={},
-        mode=EarlyStopMode.all_to_epoch,
+        default_mode=EarlyStopMode.all_to_epoch,
     )
-    assert all_to_epoch.mode is EarlyStopMode.all_to_epoch
+    assert all_to_epoch.default_mode is EarlyStopMode.all_to_epoch
 
     default = build_early_stop_config(
         specs=["val_accuracy"],
@@ -1759,10 +1787,12 @@ def test_build_early_stop_config_carries_mode_and_auto_parent() -> None:
         run_names=[],
         directions={},
     )
-    assert default.mode is EarlyStopMode.all_any_epoch
+    assert default.default_mode is EarlyStopMode.all_any_epoch
     assert default.auto_parent is True
-    assert default.selector_metric is None
-    assert default.selector_direction is None
+    assert default.default_selector_metric is None
+    assert default.default_selector_direction is None
+    assert default.rules[0].mode is EarlyStopMode.all_any_epoch
+    assert default.rules[0].selector_metric is None
 
 
 def test_build_early_stop_config_accepts_auto_parent_false() -> None:
@@ -1819,18 +1849,31 @@ def test_log_early_stop_params_includes_mode_and_scope(
                     threshold=0.1,
                     patience=2,
                     direction="max",
+                    mode=EarlyStopMode.align_to_best,
+                    selector_metric="val_loss",
+                    selector_direction="min",
+                ),
+                EarlyStopRule(
+                    metric="val_loss",
+                    threshold=0.05,
+                    patience=3,
+                    direction="min",
                 ),
             ),
             parent_ids=("p1",),
-            mode=EarlyStopMode.all_at_epoch,
+            default_mode=EarlyStopMode.all_at_epoch,
             auto_parent=False,
         )
     )
 
-    assert captured["early_stop.mode"] == "all_at_epoch"
+    assert captured["early_stop.default_mode"] == "all_at_epoch"
+    assert captured["early_stop.val_accuracy.mode"] == "align_to_best"
+    assert captured["early_stop.val_loss.mode"] == "all_any_epoch"
     assert captured["early_stop.auto_parent"] == "False"
     assert captured["early_stop.reference_scope"] == "filtered"
+    assert "early_stop.mode" not in captured
     assert "early_stop.selector_metric" not in captured
+    assert "early_stop.val_accuracy.selector_metric" not in captured
 
 
 def test_extract_top_directions_plain_assignment() -> None:
@@ -1848,3 +1891,418 @@ def test_extract_top_directions_missing_or_unparsable() -> None:
     assert extract_top_directions(b"") == {}
     assert extract_top_directions(b"x = 1\n") == {}
     assert extract_top_directions(b"def (\n") == {}
+
+
+# --- per-metric modes -------------------------------------------------------
+
+
+def test_parse_metric_spec_accepts_mode_param() -> None:
+    rule = parse_metric_spec(
+        "val_MAE:p=2,t=0.03,m=align_to_best:val_loss",
+        threshold=0.05,
+        patience=5,
+        directions={},
+    )
+    assert rule.metric == "val_MAE"
+    assert rule.threshold == 0.03
+    assert rule.patience == 2
+    assert rule.mode is EarlyStopMode.align_to_best
+    assert rule.selector_metric == "val_loss"
+    assert rule.selector_direction == "min"
+
+
+def test_parse_metric_spec_accepts_mode_alias() -> None:
+    rule = parse_metric_spec(
+        "val_MAE:mode=all_to_epoch",
+        threshold=0.05,
+        patience=5,
+        directions={},
+    )
+    assert rule.mode is EarlyStopMode.all_to_epoch
+    assert rule.selector_metric is None
+
+
+def test_parse_metric_spec_mode_selector_keeps_its_colon() -> None:
+    # The spec colon is consumed by the first partition only, so the nested
+    # selector colon stays inside the mode value.
+    rule = parse_metric_spec(
+        "val_MAE:p=2,m=align_to_best:val_loss",
+        threshold=0.05,
+        patience=5,
+        directions={},
+    )
+    assert rule.patience == 2
+    assert rule.mode is EarlyStopMode.align_to_best
+    assert rule.selector_metric == "val_loss"
+
+
+def test_parse_metric_spec_rejects_duplicate_mode() -> None:
+    with pytest.raises(ValueError, match="Duplicate mode"):
+        parse_metric_spec(
+            "val_MAE:m=all_to_epoch,mode=all_any_epoch",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
+def test_parse_metric_spec_requires_selector_for_align_mode() -> None:
+    with pytest.raises(ValueError, match="requires a selector metric"):
+        parse_metric_spec(
+            "val_MAE:m=align_to_best",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
+def test_parse_metric_spec_rejects_selector_on_all_mode() -> None:
+    with pytest.raises(ValueError, match="does not take a selector metric"):
+        parse_metric_spec(
+            "val_MAE:m=all_to_epoch:val_loss",
+            threshold=0.05,
+            patience=5,
+            directions={},
+        )
+
+
+def test_parse_metric_spec_inherits_default_mode_pair() -> None:
+    rule = parse_metric_spec(
+        "val_MAE",
+        threshold=0.05,
+        patience=5,
+        directions={},
+        default_mode=EarlyStopMode.align_to_best,
+        default_selector_metric="val_loss",
+    )
+    assert rule.mode is EarlyStopMode.align_to_best
+    assert rule.selector_metric == "val_loss"
+    assert rule.selector_direction == "min"
+
+
+def test_parse_metric_spec_own_mode_drops_the_default_selector() -> None:
+    rule = parse_metric_spec(
+        "val_MAE:m=all_to_epoch",
+        threshold=0.05,
+        patience=5,
+        directions={},
+        default_mode=EarlyStopMode.align_to_best,
+        default_selector_metric="val_loss",
+    )
+    assert rule.mode is EarlyStopMode.all_to_epoch
+    assert rule.selector_metric is None
+    assert rule.selector_direction is None
+
+
+def test_build_early_stop_config_applies_per_rule_modes() -> None:
+    config = build_early_stop_config(
+        specs=[
+            "val_MAE:p=2,t=0.03,m=align_to_best:val_loss",
+            "val_loss:p=5,t=0.05",
+        ],
+        threshold=0.05,
+        patience=5,
+        parent_ids=(),
+        run_names=(),
+        directions={},
+        default_mode=EarlyStopMode.all_to_epoch,
+    )
+    assert config.default_mode is EarlyStopMode.all_to_epoch
+    align_rule, inherited_rule = config.rules
+    assert align_rule.mode is EarlyStopMode.align_to_best
+    assert align_rule.selector_metric == "val_loss"
+    assert align_rule.selector_direction == "min"
+    assert inherited_rule.mode is EarlyStopMode.all_to_epoch
+    assert inherited_rule.selector_metric is None
+
+
+def test_build_early_stop_config_inherits_default_selector_pair() -> None:
+    config = build_early_stop_config(
+        specs=["val_MAE"],
+        threshold=0.05,
+        patience=5,
+        parent_ids=(),
+        run_names=(),
+        directions={},
+        default_mode=EarlyStopMode.align_to_best,
+        default_selector_metric="val_loss",
+    )
+    assert config.default_selector_metric == "val_loss"
+    assert config.default_selector_direction == "min"
+    rule = config.rules[0]
+    assert rule.mode is EarlyStopMode.align_to_best
+    assert rule.selector_metric == "val_loss"
+    assert rule.selector_direction == "min"
+
+
+def test_build_early_stop_config_rejects_unknown_selector_in_spec() -> None:
+    with pytest.raises(ValueError, match="Unknown early-stop selector metric"):
+        build_early_stop_config(
+            specs=["val_MAE:m=align_to_best:mystery"],
+            threshold=0.05,
+            patience=5,
+            parent_ids=(),
+            run_names=(),
+            directions={},
+        )
+
+
+def test_mixed_modes_dispatch_per_rule() -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2), _run("b", val_loss=0.3)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1), _point(0.1, 2)],
+            ("b", "val_loss"): [_point(0.3, 1)],
+            ("a", "val_accuracy"): [_point(0.9, 1), _point(0.8, 2)],
+            ("b", "val_accuracy"): [_point(0.5, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_accuracy",
+            direction="max",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        _rule("val_loss", direction="min", mode=EarlyStopMode.all_any_epoch),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    # val_accuracy follows the selected run's prefix; val_loss scans every run.
+    assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.1}
+    assert stopper.selected_reference_runs == {"val_loss": "a"}
+
+
+def test_two_align_rules_with_different_selectors_select_different_runs() -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2), _run("b", val_accuracy=0.95)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("b", "val_loss"): [_point(0.4, 1)],
+            ("a", "val_accuracy"): [_point(0.5, 1)],
+            ("b", "val_accuracy"): [_point(0.95, 1)],
+            ("a", "val_MAE"): [_point(0.3, 1)],
+            ("b", "val_rmse"): [_point(0.7, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_MAE",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        _rule(
+            "val_rmse",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_accuracy",
+            selector_direction="max",
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.selected_reference_runs == {
+        "val_loss": "a",
+        "val_accuracy": "b",
+    }
+    assert stopper.baselines == {"val_MAE": 0.3, "val_rmse": 0.7}
+
+
+def test_align_rules_sharing_a_selector_read_the_selection_once() -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2), _run("b", val_loss=0.4)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("b", "val_loss"): [_point(0.4, 1)],
+            ("a", "val_MAE"): [_point(0.3, 1)],
+            ("a", "val_rmse"): [_point(0.6, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_MAE",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        _rule(
+            "val_rmse",
+            direction="min",
+            mode=EarlyStopMode.align_to_best_at_epoch,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.selected_reference_runs == {"val_loss": "a"}
+    selector_reads = [
+        call for call in client.history_calls if call[1] == "val_loss"
+    ]
+    assert selector_reads == [("a", "val_loss"), ("b", "val_loss")]
+
+
+def test_divergent_selector_warning_fires_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2, val_accuracy=0.9)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("a", "val_accuracy"): [_point(0.9, 1)],
+            ("a", "val_MAE"): [_point(0.3, 1)],
+            ("a", "val_rmse"): [_point(0.6, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_MAE",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        _rule(
+            "val_rmse",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_accuracy",
+            selector_direction="max",
+        ),
+        client=client,
+    )
+    with caplog.at_level(logging.WARNING):
+        assert stopper.prime() is True
+        assert stopper.prime() is True
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "different selector metrics" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "val_loss" in warnings[0]
+    assert "val_accuracy" in warnings[0]
+
+
+def test_shared_selector_does_not_warn(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("a", "val_MAE"): [_point(0.3, 1)],
+            ("a", "val_rmse"): [_point(0.6, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_MAE",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        _rule(
+            "val_rmse",
+            direction="min",
+            mode=EarlyStopMode.align_to_best_at_epoch,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+    with caplog.at_level(logging.WARNING):
+        assert stopper.prime() is True
+    assert not [
+        record.getMessage()
+        for record in caplog.records
+        if "different selector metrics" in record.getMessage()
+    ]
+
+
+def test_mixed_mode_failed_refresh_keeps_any_epoch_and_clears_bounded() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9, val_loss=0.4)],
+        history={
+            ("a", "val_accuracy"): [_point(0.9, 1)],
+            ("a", "val_loss"): [_point(0.4, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", direction="max", mode=EarlyStopMode.all_any_epoch),
+        _rule("val_loss", direction="min", mode=EarlyStopMode.all_to_epoch),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.4}
+    client.raises = True
+    assert stopper.refresh(2) is True
+    # The all_any_epoch rule keeps its cached value; the epoch-bounded rule
+    # goes inert for the epoch.
+    assert stopper.baselines == {"val_accuracy": 0.9}
+
+
+def test_per_rule_retroactive_patience_is_independent() -> None:
+    client = _FakeClient(
+        [_run("a", val_accuracy=1.0, val_loss=0.5)],
+        history={
+            ("a", "val_accuracy"): [_point(1.0, 1)],
+            ("a", "val_loss"): [_point(0.5, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", direction="max", patience=3),
+        _rule("val_loss", direction="min", patience=2),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop(
+        {"val_accuracy": 0.5, "val_loss": 0.5}, 1
+    ) is False
+    # val_loss's baseline tightens; its two failures reach patience, while
+    # val_accuracy's counter stays at two and never reaches its own.
+    client.history[("a", "val_loss")] = [_point(0.45, 1)]
+    assert stopper.refresh(2) is True
+    assert stopper.should_stop(
+        {"val_accuracy": 0.5, "val_loss": 0.5}, 2
+    ) is True
+    assert stopper.stop_metric == "val_loss"
+    assert stopper.stop_reason == "baseline_moved"
+
+
+def test_stop_log_reports_the_stopped_rules_selector(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient(
+        [_run("a", val_loss=0.2)],
+        history={
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("a", "val_accuracy"): [_point(0.9, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_accuracy",
+            direction="max",
+            patience=1,
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    with caplog.at_level(logging.WARNING):
+        assert stopper.should_stop({"val_accuracy": 0.5}, 1) is True
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early stopping at epoch" in record.getMessage()
+    ]
+    assert len(messages) == 1
+    assert "selector 'val_loss'" in messages[0]

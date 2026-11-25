@@ -26,11 +26,12 @@ def _config(
                 threshold=0.05,
                 patience=2,
                 direction="max",
+                mode=mode,
             ),
         ),
         parent_ids=parent_ids,
         run_names=run_names,
-        mode=mode,
+        default_mode=mode,
         auto_parent=auto_parent,
     )
 
@@ -76,7 +77,7 @@ def test_auto_parent_appends_after_the_explicit_parent_ids() -> None:
     assert effective.parent_ids == ("explicit-1", "explicit-2", "parent-1")
     assert effective.rules == config.rules
     assert effective.run_names == config.run_names
-    assert effective.mode is config.mode
+    assert effective.default_mode is config.default_mode
 
 
 def test_auto_parent_keeps_the_scope_filtered_after_the_union() -> None:

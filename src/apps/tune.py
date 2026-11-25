@@ -71,7 +71,8 @@ def main(
         [],
         "--early-stop",
         help="Forwarded to train: enable early stopping and watch this "
-        "metric spec; repeatable",
+        "metric spec as "
+        "name[:t=threshold[,p=patience][,m=mode[:selector]]]; repeatable",
     ),
     early_stop_threshold: float = typer.Option(
         0.05,
@@ -87,8 +88,8 @@ def main(
     early_stop_mode: str = typer.Option(
         "all_any_epoch",
         "--early-stop-mode",
-        help="Forwarded to train: reference baseline mode: "
-        "all_any_epoch | all_to_epoch | all_at_epoch | "
+        help="Forwarded to train: default reference baseline mode for "
+        "specs without m=: all_any_epoch | all_to_epoch | all_at_epoch | "
         "align_to_best:<metric> | align_to_best_at_epoch:<metric>",
     ),
     early_stop_auto_parent: bool = typer.Option(
@@ -166,8 +167,8 @@ def main(
                 directions=extract_top_directions(
                     default_base_config(experiment).read_bytes()
                 ),
-                mode=mode,
-                selector_metric=selector_metric,
+                default_mode=mode,
+                default_selector_metric=selector_metric,
                 auto_parent=early_stop_auto_parent,
             )
         except ValueError as exc:

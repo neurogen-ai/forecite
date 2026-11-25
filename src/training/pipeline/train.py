@@ -123,11 +123,12 @@ def _log_early_stop_params(config: EarlyStopConfig) -> None:
         params[f"early_stop.{rule.metric}.threshold"] = str(rule.threshold)
         params[f"early_stop.{rule.metric}.patience"] = str(rule.patience)
         params[f"early_stop.{rule.metric}.direction"] = rule.direction
+        params[f"early_stop.{rule.metric}.mode"] = rule.mode.value
     if config.parent_ids:
         params["early_stop.parent_ids"] = ",".join(config.parent_ids)
     if config.run_names:
         params["early_stop.run_names"] = ",".join(config.run_names)
-    params["early_stop.mode"] = str(config.mode)
+    params["early_stop.default_mode"] = str(config.default_mode)
     params["early_stop.auto_parent"] = str(config.auto_parent)
     params["early_stop.reference_scope"] = config.reference_scope
     log_params_guarded(params)
