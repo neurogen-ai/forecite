@@ -230,7 +230,7 @@ def test_last_read_sidecar_is_advisory(
 def test_config_derived_manifest_drives_the_same_logging(
     cache_dir: Path, capture: pytest.LogCaptureFixture
 ) -> None:
-    """A config-derived manifest (config fields, ``filter`` repr and the
+    """A config-derived manifest (config fields, ``filter`` string and the
     ``experiment`` scope key) logs a create then a hit like the hand-written
     shape."""
     from data.datasets.ipc_cache import config_manifest
