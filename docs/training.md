@@ -209,6 +209,13 @@ fallback, not a recommendation.
   A run whose history read succeeds but holds no points for a metric falls back
   to its latest `data.metrics` snapshot; a run whose history read fails is
   skipped for that metric only.
+- `best_to_epoch`: the best value among reference points at or before the
+  current epoch E (`step <= E`). Points beyond E are excluded even when they
+  are better, and a run whose history has no qualifying point contributes
+  nothing. There is no snapshot fallback in this mode, because the snapshot
+  may reflect a step after E. Like `align`, the rule is inert for the epoch
+  when no reference has a qualifying point, and the mode warns when a
+  reference run's comparability params differ from the current run's.
 - `align`: the best value among reference points at the same step E as the
   current epoch. A reference with no point at E contributes nothing and, when
   no reference has a point at E, the rule is inert for that epoch (no counter
@@ -217,9 +224,9 @@ fallback, not a recommendation.
   current run's, because step-aligned comparison assumes matching values.
 
 Baselines are cached at launch and refreshed once per epoch; a failed refresh
-keeps the last good cache (best mode) or discards the per-epoch baselines
-(align mode). When no cache was ever retrieved the engine treats the reference
-data as unavailable and ends the run.
+keeps the last good cache (best mode) or discards the epoch-bounded baselines
+(best_to_epoch and align modes). When no cache was ever retrieved the engine
+treats the reference data as unavailable and ends the run.
 
 The stop decision runs before checkpointing (epoch order: train -> scheduler
 step -> eval -> metric report -> early-stop check -> checkpoint), so the

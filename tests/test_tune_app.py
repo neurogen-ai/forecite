@@ -84,6 +84,8 @@ def test_tune_is_registered_on_the_root_typer(sweep_env: Path) -> None:
     result = runner.invoke(main.app, ["tune", "--help"])
     assert result.exit_code == 0, result.output
     assert "--dry-run" in result.output
+    assert "--early-stop-mode" in result.output
+    assert "best_to_epoch" in result.output
 
 
 def test_tune_rejects_an_unswept_experiment(sweep_env: Path) -> None:

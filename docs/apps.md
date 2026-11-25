@@ -206,9 +206,9 @@ numerics.
 `--early-stop <spec>` (repeatable) turns early stopping on and watches the
 named metric; the spec grammar is `name[:t=threshold[,p=patience]]`, and
 specs that omit `t=`/`p=` inherit `--early-stop-threshold` (default 0.05) and
-`--early-stop-patience` (default 5). `--early-stop-mode best|align` (default
-`best`) selects whether the baseline is the best value at any step or at the
-same step. References come from `--early-stop-parent-id` and
+`--early-stop-patience` (default 5). `--early-stop-mode best|best_to_epoch|align` (default
+`best`) selects whether the baseline is the best value at any step, at or
+before the current epoch, or at the same step. References come from `--early-stop-parent-id` and
 `--early-stop-run-name` (both repeatable, OR-combined);
 `--early-stop-auto-parent` (default on) adds the current run's MLflow parent
 id, and with no filters at all the stopper scans the whole experiment and warns

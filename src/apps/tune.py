@@ -87,7 +87,9 @@ def main(
     early_stop_mode: str = typer.Option(
         "best",
         "--early-stop-mode",
-        help="Forwarded to train: reference baseline mode (best or align)",
+        help="Forwarded to train: reference baseline mode: "
+        "best | best_to_epoch | align (best=any step; "
+        "best_to_epoch=at or before current epoch; align=current epoch only)",
     ),
     early_stop_auto_parent: bool = typer.Option(
         True,

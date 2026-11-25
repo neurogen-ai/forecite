@@ -15,7 +15,7 @@ v2.3+ only.
 <summary><b>Unreleased — Early-stopping ergonomics</b></summary>
 
 - `--early-stop` is now the enabling flag and takes a repeatable metric spec `name[:t=threshold[,p=patience]]`; `--early-stop-metric` and the positional `name:threshold:patience` syntax are removed
-- `--early-stop-mode best|align` (default `best`); `best` uses the best value at any step, `align` uses the same step
+- `--early-stop-mode best|best_to_epoch|align` (default `best`); `best` uses the best value at any step, `best_to_epoch` uses steps at or before the current epoch, `align` uses the same step
 - Per-metric `t=`/`p=` overrides with `--early-stop-threshold` and `--early-stop-patience` as global defaults
 - `--early-stop-auto-parent` (default on) includes the current run's MLflow parent id; with no parent/run-name filters the stopper scans the whole experiment and warns at launch
 - The stopper reads metric history in best mode, falls back to the run's latest metrics when history is empty, skips a reference on a history read failure, and logs `early_stop.mode`, `early_stop.auto_parent`, and `early_stop.reference_scope`
