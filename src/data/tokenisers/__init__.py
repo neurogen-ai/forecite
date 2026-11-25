@@ -1,8 +1,19 @@
-"""Tokenizer registry: locally built tokenizers plus the HF fallback.
+"""Tokenizer registry: builtin (code-assembled) tokenizers plus the HF loader.
 
 ``resolve_tokenizer`` is the single selection point for the loader sites, so a
-config can pick a local tokenizer by name (``model.cfg.tokenizer_name``) without
-any Hub download, while every existing Hugging Face id keeps working.
+config picks a tokenizer with a ``<scheme>:<name>`` reference
+(:mod:`data.tokenisers.ref`):
+
+- ``builtin:name`` - assembled from code in this package (for example
+  ``single_byte_level``), with no Hub download.
+- ``local:name``   - the tokenizer artefact of a model registered with
+  :mod:`data.preprocess.models` (the local ``ModelStore`` registry).
+- ``hf:name``      - a Hugging Face id or filesystem path
+  (``AutoTokenizer.from_pretrained``).
+
+A bare name defaults to ``hf``, except that a bare name matching a builder in
+:data:`_BUILTIN_BUILDERS` resolves to ``builtin``. That bare alias is kept so
+existing configs keep working.
 """
 
 from __future__ import annotations
@@ -11,6 +22,13 @@ from typing import Any
 
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
+from .ref import (
+    BUILTIN_SCHEME,
+    HF_SCHEME,
+    LOCAL_SCHEME,
+    TokeniserRef,
+    parse_tokeniser_ref,
+)
 from .single_byte_level import (
     BOS_TOKEN,
     BOS_TOKEN_ID,
@@ -25,28 +43,58 @@ from .single_byte_level import (
     bytes_to_unicode,
 )
 
-_LOCAL_BUILDERS = {
+_BUILTIN_BUILDERS = {
     TOKENIZER_NAME: build_single_byte_level_tokenizer,
     "single-byte-level": build_single_byte_level_tokenizer,
 }
 
 
-def is_local_tokenizer(name: str) -> bool:
-    """True when ``name`` selects a locally built tokenizer."""
-    return name in _LOCAL_BUILDERS
+def _builtin_builder(name: str):
+    """Return the builder for ``name`` or raise a clear :class:`ValueError`."""
+    builder = _BUILTIN_BUILDERS.get(name)
+    if builder is None:
+        known = ", ".join(sorted(_BUILTIN_BUILDERS))
+        raise ValueError(
+            f"Unknown builtin tokeniser {name!r}. Known builtins: {known}."
+        )
+    return builder
+
+
+def _is_bare_builtin(ref: TokeniserRef, reference: str) -> bool:
+    """True when a bare (no colon) reference names a builtin builder."""
+    return (
+        ref.scheme == HF_SCHEME
+        and ":" not in reference
+        and ref.name in _BUILTIN_BUILDERS
+    )
+
+
+def is_builtin_tokenizer(name: str) -> bool:
+    """True when ``name`` selects a code-assembled builtin tokenizer.
+
+    Covers both the explicit ``builtin:name`` scheme and the deprecated bare
+    alias (a bare name that matches a builder in the table).
+    """
+    ref = parse_tokeniser_ref(name)
+    return ref.scheme == BUILTIN_SCHEME or _is_bare_builtin(ref, name)
 
 
 def resolve_tokenizer(name: str, **kwargs: Any) -> PreTrainedTokenizerBase:
-    """Return a locally built tokenizer by name, else ``AutoTokenizer``.
+    """Resolve a tokeniser reference to a tokenizer instance.
 
-    Local names are matched exactly; anything else is treated as a Hugging Face
-    id or filesystem path and delegated to ``AutoTokenizer.from_pretrained``
-    with the given keyword arguments.
+    ``builtin:`` builds from code; ``local:`` loads the ModelStore artefact;
+    ``hf:`` (and bare names that are not builtin aliases) delegate to
+    ``AutoTokenizer.from_pretrained`` with the given keyword arguments.
     """
-    builder = _LOCAL_BUILDERS.get(name)
-    if builder is not None:
-        return builder()
-    return AutoTokenizer.from_pretrained(name, **kwargs)
+    ref = parse_tokeniser_ref(name)
+    if ref.scheme == BUILTIN_SCHEME or _is_bare_builtin(ref, name):
+        return _builtin_builder(ref.name)()
+    if ref.scheme == LOCAL_SCHEME:
+        from data.preprocess.models import ModelStore
+
+        path = ModelStore().tokenizer_path(ref.name)
+        return AutoTokenizer.from_pretrained(path, **kwargs)
+    return AutoTokenizer.from_pretrained(ref.name, **kwargs)
 
 
 __all__ = [
@@ -61,6 +109,6 @@ __all__ = [
     "VOCAB_SIZE",
     "build_single_byte_level_tokenizer",
     "bytes_to_unicode",
-    "is_local_tokenizer",
+    "is_builtin_tokenizer",
     "resolve_tokenizer",
 ]

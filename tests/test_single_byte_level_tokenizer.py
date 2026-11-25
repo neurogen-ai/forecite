@@ -20,7 +20,7 @@ from data.tokenisers import (
     VOCAB_SIZE,
     build_single_byte_level_tokenizer,
     bytes_to_unicode,
-    is_local_tokenizer,
+    is_builtin_tokenizer,
     resolve_tokenizer,
 )
 
@@ -54,10 +54,14 @@ def test_token_ids_equal_byte_values(tokenizer: PreTrainedTokenizerFast) -> None
         assert tokenizer.convert_tokens_to_ids(byte_to_char[byte]) == byte
 
 
-def test_is_local_tokenizer_dispatch() -> None:
-    assert is_local_tokenizer(TOKENIZER_NAME)
-    assert is_local_tokenizer("single-byte-level")
-    assert not is_local_tokenizer("openai/gpt-oss-120b")
+def test_is_builtin_tokenizer_dispatch() -> None:
+    assert is_builtin_tokenizer(TOKENIZER_NAME)
+    assert is_builtin_tokenizer("single-byte-level")
+    assert is_builtin_tokenizer("builtin:single_byte_level")
+    assert is_builtin_tokenizer("builtin:single-byte-level")
+    assert not is_builtin_tokenizer("openai/gpt-oss-120b")
+    assert not is_builtin_tokenizer("hf:single_byte_level")
+    assert not is_builtin_tokenizer("local:single_byte_level")
 
 
 def test_encoding_is_the_utf8_bytes(tokenizer: PreTrainedTokenizerFast) -> None:
@@ -111,12 +115,58 @@ def test_save_and_reload_from_disk(
     assert reloaded.decode(ids[1:-1], clean_up_tokenization_spaces=False) == text
 
 
-@pytest.mark.parametrize("name", [TOKENIZER_NAME, "single-byte-level"])
-def test_resolve_tokenizer_returns_local_build(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        TOKENIZER_NAME,
+        "single-byte-level",
+        "builtin:single_byte_level",
+        "builtin:single-byte-level",
+    ],
+)
+def test_resolve_tokenizer_returns_builtin_build(name: str) -> None:
     resolved = resolve_tokenizer(name)
     assert isinstance(resolved, PreTrainedTokenizerFast)
     assert resolved.pad_token_id == PAD_TOKEN_ID
     assert len(resolved) == VOCAB_SIZE
+
+
+def test_resolve_tokenizer_unknown_builtin_raises() -> None:
+    with pytest.raises(ValueError, match="builtin"):
+        resolve_tokenizer("builtin:definitely-not-a-tokeniser")
+
+
+def test_resolve_tokenizer_unknown_scheme_raises() -> None:
+    with pytest.raises(ValueError, match="scheme"):
+        resolve_tokenizer("bogus:thing")
+
+
+def test_resolve_tokenizer_local_scheme_uses_model_store(tmp_path) -> None:
+    build_single_byte_level_tokenizer().save_pretrained(tmp_path)
+
+    class _FakeStore:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def tokenizer_path(self, name: str):
+            assert name == "demo"
+            return tmp_path
+
+    with patch("data.preprocess.models.ModelStore", _FakeStore):
+        resolved = resolve_tokenizer("local:demo")
+
+    assert isinstance(resolved, PreTrainedTokenizerFast)
+    assert resolved.pad_token_id == PAD_TOKEN_ID
+
+
+def test_resolve_tokenizer_hf_scheme_falls_back_to_auto() -> None:
+    with patch(
+        "data.tokenisers.AutoTokenizer.from_pretrained", return_value="sentinel"
+    ) as mocked:
+        result = resolve_tokenizer("hf:some/tokenizer", cache_dir="/cache")
+
+    assert result == "sentinel"
+    mocked.assert_called_once_with("some/tokenizer", cache_dir="/cache")
 
 
 def test_resolve_tokenizer_falls_back_to_auto() -> None:

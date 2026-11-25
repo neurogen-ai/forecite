@@ -109,7 +109,10 @@ def main(
     tokeniser: str | None = typer.Option(
         None,
         "--op-tokeniser",
-        help='Tokenise param: tokeniser key, e.g. --op-tokeniser whitespace.',
+        help=(
+            "Tokenise param: tokeniser reference, e.g. "
+            "--op-tokeniser builtin:single_byte_level."
+        ),
     ),
     embedder_key: str | None = typer.Option(
         None,

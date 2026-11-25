@@ -10,7 +10,7 @@ from transformers import AutoTokenizer
 
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
-from data.tokenisers import is_local_tokenizer, resolve_tokenizer
+from data.tokenisers import is_builtin_tokenizer, resolve_tokenizer
 
 from .base import BaseStrategy, StrategyConfig
 
@@ -77,7 +77,7 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         model_cfg = getattr(self.model, "cfg", None)
         t_name = getattr(model_cfg, "tokenizer_name", "openai/gpt-oss-120b")
         pth = Path("./tmp/") / t_name
-        if is_local_tokenizer(t_name):
+        if is_builtin_tokenizer(t_name):
             # Always rebuild local tokenizers; the ./tmp cache is for Hub
             # downloads and a stale local build would otherwise win.
             self.tokenizer = resolve_tokenizer(t_name)
