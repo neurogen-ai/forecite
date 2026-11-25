@@ -157,6 +157,49 @@ def test_run_preprocess_pipeline_tokenise_builtin(fixture_dirs, monkeypatch, tmp
     assert by_text[None] == []
 
 
+def test_run_preprocess_pipeline_tokenise_custom_suffix(
+    fixture_dirs, monkeypatch, tmp_path
+) -> None:
+    """A step-level suffix replaces the default ``_tokens`` extension."""
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
+    origin, destination = fixture_dirs
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(
+            TokeniseStep(
+                tokeniser="builtin:single_byte_level", cols=("text",), suffix="_tok"
+            ),
+        ),
+        rows_per_part=10,
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert "text_tok" in df.columns
+    assert "text_tokens" not in df.columns
+    by_text = {row["text"]: row["text_tok"] for row in df.iter_rows(named=True)}
+    assert by_text["hi"] == [BOS_TOKEN_ID, ord("h"), ord("i"), EOS_TOKEN_ID]
+
+
+def test_run_preprocess_pipeline_embed_custom_suffix(fixture_dirs) -> None:
+    """A step-level suffix replaces the default ``_embedding`` extension."""
+    origin, destination = fixture_dirs
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(
+            CleanStep(col="text", trim=LengthTrim(min_chars=5)),
+            DropNaStep(cols=("text",)),
+            EmbedStep(embedder_key="modernbert-base", cols=("text",), suffix="_vec"),
+        ),
+        rows_per_part=10,
+    )
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    df = _read_output(result)
+    assert "text_vec" in df.columns
+    assert "text_embedding" not in df.columns
+
+
 def test_preprocess_job_roundtrip(fixture_dirs) -> None:
     origin, destination = fixture_dirs
     job = PreprocessJob(

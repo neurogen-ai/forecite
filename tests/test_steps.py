@@ -5,6 +5,9 @@ import dataclasses
 import pytest
 
 from src.data.preprocess.steps import (
+    BYTES_SUFFIX,
+    EMBED_SUFFIX,
+    TOKEN_SUFFIX,
     ByteEncodingStep,
     CleanStep,
     DropNaStep,
@@ -38,6 +41,31 @@ def test_tokenise_step_roundtrip() -> None:
     assert step_from_dict(step_to_dict(s)) == s
 
 
+def test_tokenise_step_with_suffix_and_kwargs_roundtrip() -> None:
+    s = TokeniseStep(
+        tokeniser="whitespace",
+        cols=("a",),
+        suffix="_tok",
+        tokeniser_kwargs={"cache_dir": "/tmp/tok", "use_fast": True},
+    )
+    d = step_to_dict(s)
+    assert isinstance(d["tokeniser_kwargs"], dict)
+    rt = step_from_dict(d)
+    assert rt == s
+    assert rt.suffix == "_tok"
+    assert rt.tokeniser_kwargs == {"cache_dir": "/tmp/tok", "use_fast": True}
+
+
+def test_tokenise_step_old_dict_defaults_suffix_and_kwargs() -> None:
+    """A dict serialised before the suffix/kwargs fields existed still loads."""
+    s = step_from_dict(
+        {"tag": "tokenise", "tokeniser": "whitespace", "cols": ["a"]}
+    )
+    assert isinstance(s, TokeniseStep)
+    assert s.suffix is None
+    assert s.tokeniser_kwargs == {}
+
+
 def test_embed_step_roundtrip() -> None:
     s = EmbedStep(
         embedder_key="huggingface",
@@ -56,6 +84,13 @@ def test_embed_step_default_kwargs_roundtrip() -> None:
     assert step_from_dict(step_to_dict(s)) == s
 
 
+def test_embed_step_with_suffix_roundtrip() -> None:
+    s = EmbedStep(embedder_key="modal", cols=("x",), suffix="_vec")
+    rt = step_from_dict(step_to_dict(s))
+    assert rt == s
+    assert rt.suffix == "_vec"
+
+
 def test_drop_na_step_roundtrip() -> None:
     s = DropNaStep(cols=("a",))
     assert step_from_dict(step_to_dict(s)) == s
@@ -64,6 +99,19 @@ def test_drop_na_step_roundtrip() -> None:
 def test_byte_encoding_step_roundtrip() -> None:
     s = ByteEncodingStep(cols=("a", "b"))
     assert step_from_dict(step_to_dict(s)) == s
+
+
+def test_byte_encoding_step_with_suffix_roundtrip() -> None:
+    s = ByteEncodingStep(cols=("a",), suffix="_raw")
+    rt = step_from_dict(step_to_dict(s))
+    assert rt == s
+    assert rt.suffix == "_raw"
+
+
+def test_suffix_defaults_are_exported() -> None:
+    assert TOKEN_SUFFIX == "_tokens"
+    assert EMBED_SUFFIX == "_embedding"
+    assert BYTES_SUFFIX == "_bytes"
 
 
 @pytest.mark.parametrize(

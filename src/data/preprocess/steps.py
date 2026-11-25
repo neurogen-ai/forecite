@@ -11,7 +11,18 @@ import logging
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal, Union, cast, get_origin, get_type_hints
 
+#: Default name suffix appended to each source column by a derived-column step.
+#: A step's ``suffix`` field overrides its type's constant; ``None`` means
+#: "use the constant", so serialised steps written before the field existed
+#: keep their original output names.
+TOKEN_SUFFIX = "_tokens"
+EMBED_SUFFIX = "_embedding"
+BYTES_SUFFIX = "_bytes"
+
 __all__ = [
+    "BYTES_SUFFIX",
+    "EMBED_SUFFIX",
+    "TOKEN_SUFFIX",
     "ByteEncodingStep",
     "CleanStep",
     "DropNaStep",
@@ -49,6 +60,8 @@ class TokeniseStep:
     tag: Literal["tokenise"] = "tokenise"
     tokeniser: str
     cols: tuple[str, ...]
+    suffix: str | None = None  # None -> TOKEN_SUFFIX
+    tokeniser_kwargs: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -57,6 +70,7 @@ class EmbedStep:
     embedder_key: str
     embedder_kwargs: dict[str, Any] = field(default_factory=dict[str, Any])
     cols: tuple[str, ...]
+    suffix: str | None = None  # None -> EMBED_SUFFIX
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -69,6 +83,7 @@ class DropNaStep:
 class ByteEncodingStep:
     tag: Literal["byte_encoding"] = "byte_encoding"
     cols: tuple[str, ...]
+    suffix: str | None = None  # None -> BYTES_SUFFIX
 
 
 PipelineStep = Union[

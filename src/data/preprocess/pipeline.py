@@ -27,6 +27,9 @@ from data.preprocess.embed_dtype import polars_dtype_for_shape
 from data.preprocess.embed_registry import embedder_config
 from data.preprocess.model_ref import parse_model_ref
 from data.preprocess.steps import (
+    BYTES_SUFFIX,
+    EMBED_SUFFIX,
+    TOKEN_SUFFIX,
     ByteEncodingStep,
     CleanStep,
     DropNaStep,
@@ -110,6 +113,8 @@ def _run_tokenise(
         lf=lf,
         tokeniser_path=step.tokeniser,
         columns=list(step.cols),
+        suffix=step.suffix or TOKEN_SUFFIX,
+        tokeniser_kwargs=step.tokeniser_kwargs,
     )
 
 
@@ -150,7 +155,7 @@ def _run_embed(
     return frame.with_columns([
         pl.col(col)
         .map_batches(embed_batch, return_dtype=dtype)
-        .alias(f"{col}_embedding") for col in step.cols
+        .alias(f"{col}{step.suffix or EMBED_SUFFIX}") for col in step.cols
     ])
 
 
@@ -174,7 +179,7 @@ def _run_byte_encoding(
             # Canonical text bytes for every other scalar dtype. Nested
             # types have no native String cast and surface a Polars error.
             expr = pl.col(col).cast(pl.String).cast(pl.Binary)
-        exprs.append(expr.alias(f"{col}_bytes"))
+        exprs.append(expr.alias(f"{col}{step.suffix or BYTES_SUFFIX}"))
     return lf.with_columns(exprs)
 
 
