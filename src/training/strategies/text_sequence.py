@@ -111,7 +111,9 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         with torch.no_grad():
             preds = out.logits.detach().argmax(dim=-1)
 
-        mask = batch.mask
+        # An offset target pads its tail, so its real positions can be a
+        # subset of the input's; weight the metrics by ``target_mask``.
+        mask = batch.target_mask if batch.target_mask is not None else batch.mask
         n_tokens = int(mask.sum().item())
         if n_tokens == 0:
             return

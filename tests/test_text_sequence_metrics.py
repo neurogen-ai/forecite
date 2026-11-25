@@ -210,3 +210,34 @@ def test_log_text_metrics_buffers_val_only_in_real_tracker() -> None:
 
     assert len(tracker._token_buffer) == 1
     assert len(tracker._target_buffer) == 1
+
+
+def test_log_text_metrics_weights_by_target_mask() -> None:
+    """An offset target pads its tail, so metrics follow ``target_mask``.
+
+    ``target_mask`` is a strict subset of ``mask`` here; a wrong prediction at
+    a position only ``mask`` marks valid must not affect the weight or the
+    accuracy.
+    """
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    y = torch.tensor([[0, 1, 2], [3, 0, 1]])
+    batch = TextSequenceBatch(
+        id=torch.tensor([1.0, 2.0]),
+        x=y.clone(),
+        y=y,
+        mask=torch.tensor([[True, True, False], [True, False, True]]),
+        target_mask=torch.tensor([[True, False, False], [True, False, False]]),
+    )
+    # Wrong prediction at (0, 1): valid for ``mask``, padding for target_mask.
+    strategy.model.logits = _make_logits(batch.y)
+    strategy.model.logits[0, 1, :] = -1.0
+    strategy.model.logits[0, 1, 2] = 5.0
+
+    strategy.training_step(batch)
+
+    accuracy, acc_weight = tracker.metrics["train_token_accuracy"]
+    assert acc_weight == 2
+    assert accuracy == pytest.approx(1.0)
+
+    _, perp_weight = tracker.metrics["train_perplexity"]
+    assert perp_weight == 2
