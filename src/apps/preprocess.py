@@ -71,9 +71,13 @@ def main(
         [],
         "--op",
         help=(
-            'Pipeline op in "<kind>:<colspec>" form, e.g. --op "clean:title" '
-            'or --op "dropna:title,abstract". Repeatable; steps run in the '
-            "order given."
+            'Pipeline op as "<kind>:<token>[,<token>...]", where a token is a '
+            'bare column or key=value. Kinds: clean, dropna, tokenise, embed, '
+            "byte-encoding. Keys: col (all kinds, same as a bare column), "
+            "suffix (tokenise/embed/byte-encoding; output becomes "
+            "<col><suffix>), tokeniser (tokenise), embedder (embed). "
+            'Repeatable; steps run in the order given. E.g. '
+            '--op "tokenise:text,suffix=_tok,tokeniser=whitespace".'
         ),
     ),
     lowercase: list[bool] = typer.Option(
@@ -106,27 +110,27 @@ def main(
         "--no-drop-quality",
         help="Clean param: keep low-quality rows instead of dropping them.",
     ),
-    tokeniser: str | None = typer.Option(
-        None,
-        "--op-tokeniser",
+    tokeniser_kwargs: list[str] = typer.Option(
+        [],
+        "--tokeniser-kwargs",
         help=(
-            "Tokenise param: tokeniser reference, e.g. "
-            "--op-tokeniser builtin:single_byte_level."
+            "Constructor kwargs for every tokenise op, as comma-separated "
+            "key=value pairs. Repeatable; later keys win. Values are "
+            "JSON-decoded when possible, so batch_size=16 is an int and "
+            "device=cpu stays a string; quote a value to force a string, e.g. "
+            "--tokeniser-kwargs 'revision=\"20240101\",use_fast=false'."
         ),
     ),
-    embedder_key: str | None = typer.Option(
-        None,
-        "--op-embedder",
+    embedder_kwargs: list[str] = typer.Option(
+        [],
+        "--embedder-kwargs",
         help=(
-            "Embed param: model reference '<scheme>:<name>' with scheme in "
-            "hf|local|tf (a bare name defaults to hf), e.g. "
-            "--op-embedder hf:modernbert-base."
+            "Constructor kwargs for every embed op, as comma-separated "
+            "key=value pairs. Repeatable; later keys win. Values are "
+            "JSON-decoded when possible, so batch_size=16 is an int and "
+            "device=cpu stays a string; quote a value to force a string, e.g. "
+            "--embedder-kwargs 'device=cpu,batch_size=16'."
         ),
-    ),
-    embedder_kwargs_json: str | None = typer.Option(
-        None,
-        "--op-embedder-config",
-        help='Embed param: JSON object for the embedder constructor, e.g. \'{"device": "cpu"}\'.',
     ),
     n_partitions: int = typer.Option(
         0,
@@ -228,12 +232,15 @@ def main(
     Worked example:
 
         forecite preprocess <origin> --op "clean:title" --lowercase \
-            --trim-min-chars 20 --op "dropna:title" --op "embed:text,abstract" \
-            --op-embedder modernbert-base
+            --trim-min-chars 20 --op "dropna:title" \
+            --op "embed:text,abstract,embedder=modernbert-base" \
+            --embedder-kwargs 'device=cpu'
 
-    Op specs are "<kind>:<colspec>" where colspec is a comma-separated list
-    of columns. Per-op params apply to clean ops in order; --op-tokeniser and
-    --op-embedder(-config) attach to the most recent tokenise/embed op.
+    Op specs are "<kind>:<token>[,<token>...]", where a token is a bare
+    column or a key=value pair. Clean params stay as flags and apply to clean
+    ops in order; tokeniser= and embedder= live inside the op. Derived column
+    names default to <col>_tokens / <col>_embedding / <col>_bytes and can be
+    changed with suffix=, e.g. --op "tokenise:text,suffix=_tok".
     """
     if bool(rows_per_part) and bool(n_partitions):
         raise typer.BadParameter(
@@ -295,9 +302,8 @@ def main(
         require_terminal_period=require_terminal_period,
         lang_policy=lang_policy,
         drop_quality=[not v for v in no_drop_quality],
-        tokeniser=tokeniser,
-        embedder_key=embedder_key,
-        embedder_kwargs_json=embedder_kwargs_json,
+        tokeniser_kwargs=tokeniser_kwargs,
+        embedder_kwargs=embedder_kwargs,
     )
 
     job = PreprocessJob(

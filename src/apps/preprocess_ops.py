@@ -1,54 +1,118 @@
 """CLI op-spec parser for the preprocess app (plan 2.1, T4a).
 
-Pure parsing: turns ordered ``--op`` values plus per-op param
+Pure parsing: turns ordered ``--op`` values plus the clean-param
 accumulators (as Typer delivers repeated options, in call order) into a
 tuple of :class:`~src.data.preprocess.steps.PipelineStep` specs.
 
-Op spec format is ``<kind>:<colspec>`` where ``colspec`` is a comma-
-separated list of column names, e.g.::
+Op spec format is ``<kind>:<token>[,<token>...]`` where each token is either
+a bare column name or a ``key=value`` pair, e.g.::
 
-    --op "clean:text" --op "dropna:title,abstract" --op "embed:text"
-    --op "byte-encoding:title,abstract"
+    --op "clean:text" --op "dropna:title,abstract"
+    --op "tokenise:text,suffix=_tok,tokeniser=builtin:single_byte_level"
+    --op "embed:text,abstract,embedder=hf:modernbert-base"
+    --op "byte-encoding:title,suffix=_raw"
 
-Per-op params are consumed in order via cursors: each op of a kind takes
-the next value from its kind's param lists; defaults apply once the list
-is exhausted. ``tokeniser`` applies to the most recent tokenise op;
-``embedder_key`` / ``embedder_kwargs_json`` to the most recent embed op.
-``byte-encoding`` takes no per-op params and writes ``<col>_bytes``.
+Keys are per kind: ``col`` (all kinds, repeatable, equivalent to a bare
+column), ``suffix`` (tokenise/embed/byte-encoding; output name becomes
+``<col><suffix>``), ``tokeniser`` (tokenise) and ``embedder`` (embed).
+Unknown keys are rejected with a close-match suggestion.
+
+``--tokeniser-kwargs`` and ``--embedder-kwargs`` are comma-separated
+``key=value`` lists. Repeated occurrences of a flag merge into one dict
+(later keys win) that applies to *every* tokenise/embed op respectively.
+Values are JSON-decoded when possible, so ``batch_size=16`` is an int,
+``cache=true`` a bool and ``device=cpu`` stays a string; a value that looks
+like JSON but fails to parse is rejected.
+
+Clean params stay as flags consumed in order via cursors: each clean op takes
+the next value from its kind's param lists, and defaults apply once the list
+is exhausted.
 """
 
 from __future__ import annotations
 
-import dataclasses
+import difflib
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import typer
 
 if TYPE_CHECKING:
-    from data.preprocess.steps import (
-        EmbedStep,
-        PipelineStep,
-        TokeniseStep,
-    )
+    from data.preprocess.steps import PipelineStep
 
 __all__ = ["_parse_ops"]
 
 _KINDS = {"clean", "dropna", "tokenise", "embed", "byte-encoding"}
 _LANG_POLICIES = {"mark", "drop", "off"}
 _DEFAULT_EMBEDDER_KEY = "minilm"
+_DEFAULT_TOKENISER = "whitespace"
+
+#: Keys accepted per op kind. ``col`` is repeatable and equivalent to a bare
+#: column token; the rest are single-instance.
+_KIND_KEYS: dict[str, tuple[str, ...]] = {
+    "clean": ("col",),
+    "dropna": ("col",),
+    "tokenise": ("col", "suffix", "tokeniser"),
+    "embed": ("col", "suffix", "embedder"),
+    "byte-encoding": ("col", "suffix"),
+}
+_SINGLE_KEYS = frozenset({"suffix", "tokeniser", "embedder"})
+_OPENERS = "{[("
+_CLOSERS = "}])"
+_JSON_PREFIXES = ("{", "[", '"')
 
 
 def _bad(msg: str) -> typer.BadParameter:
     return typer.BadParameter(msg)
 
 
+def _split_top_level(text: str) -> list[str]:
+    """Split ``text`` on commas at bracket depth 0 outside double quotes.
+
+    Keeps JSON values such as ``{"device": "cpu", "batch_size": 16}`` in one
+    piece so they survive as a single ``key=value`` token. Backslash escapes
+    inside double quotes are honoured.
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_quotes = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_quotes:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_quotes = False
+            buf.append(ch)
+            continue
+        if ch == '"':
+            in_quotes = True
+            buf.append(ch)
+            continue
+        if ch in _OPENERS:
+            depth += 1
+        elif ch in _CLOSERS:
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    parts.append("".join(buf))
+    return parts
+
+
 def _canonical_embedder_key(value: str) -> str:
     """Validate an embedder reference and return its canonical form.
 
     Fails fast with a :class:`typer.BadParameter` (not a raw ValueError) so a
-    malformed ``--op-embedder`` is reported at CLI parse time. Bare names are
-    normalized to ``hf:<name>``.
+    malformed ``embedder=`` value is reported at CLI parse time. Bare names
+    are normalized to ``hf:<name>``.
     """
     from data.preprocess.model_ref import parse_model_ref
 
@@ -56,6 +120,85 @@ def _canonical_embedder_key(value: str) -> str:
         return parse_model_ref(value).reference
     except ValueError as exc:
         raise _bad(str(exc)) from None
+
+
+def _unknown_key(kind: str, key: str, spec: str) -> typer.BadParameter:
+    valid = _KIND_KEYS[kind]
+    close = difflib.get_close_matches(key, valid, n=1)
+    hint = f"; did you mean {close[0]!r}?" if close else ""
+    return _bad(
+        f"unknown key {key!r} for op {kind!r} in {spec!r}; "
+        f"valid keys: {', '.join(valid)}{hint}"
+    )
+
+
+def _parse_kwarg_value(raw: str, flag: str) -> Any:
+    """JSON-decode a kwargs value, falling back to the raw string."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        if raw[:1] in _JSON_PREFIXES:
+            raise _bad(
+                f"invalid JSON value {raw!r} in {flag}; "
+                "quote plain strings that start with a brace, bracket or quote"
+            ) from None
+        return raw
+
+
+def _merge_kwargs(values: list[str], flag: str) -> dict[str, Any]:
+    """Merge repeated ``key=value`` flag occurrences into one dict."""
+    merged: dict[str, Any] = {}
+    for raw in values:
+        for pair in _split_top_level(raw):
+            token = pair.strip()
+            if not token:
+                continue
+            if "=" not in token:
+                raise _bad(
+                    f"{flag} expects comma-separated key=value pairs, got {token!r}"
+                )
+            key, _, value = token.partition("=")
+            key = key.strip()
+            if not key:
+                raise _bad(f"{flag} has an empty key in {token!r}")
+            merged[key] = _parse_kwarg_value(value.strip(), flag)
+    return merged
+
+
+def _parse_op_tokens(
+    kind: str, spec: str, body: str
+) -> tuple[list[str], dict[str, str]]:
+    """Split one op body into its columns and its single-instance options."""
+    cols: list[str] = []
+    options: dict[str, str] = {}
+    for raw in _split_top_level(body):
+        token = raw.strip()
+        if not token:
+            raise _bad(f"malformed op spec {spec!r}: empty column name")
+        if "=" not in token:
+            cols.append(token)
+            continue
+        key, _, value = token.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            raise _bad(f"malformed op spec {spec!r}: empty key in {token!r}")
+        if key not in _KIND_KEYS[kind]:
+            raise _unknown_key(kind, key, spec)
+        if not value:
+            raise _bad(f"empty value for key {key!r} in op {spec!r}")
+        if key == "col":
+            cols.append(value)
+        elif key in _SINGLE_KEYS:
+            if key in options:
+                raise _bad(f"duplicate key {key!r} in op {spec!r}")
+            options[key] = value
+    if not cols:
+        raise _bad(f"malformed op spec {spec!r}: no columns given")
+    dupes = {c for c in cols if cols.count(c) > 1}
+    if dupes:
+        raise _bad(f"duplicate column(s) {sorted(dupes)} in op {spec!r}")
+    return cols, options
 
 
 def _parse_ops(
@@ -67,9 +210,8 @@ def _parse_ops(
     require_terminal_period: list[bool] | None = None,
     lang_policy: list[str] | None = None,
     drop_quality: list[bool] | None = None,
-    tokeniser: str | None = None,
-    embedder_key: str | None = None,
-    embedder_kwargs_json: str | None = None,
+    tokeniser_kwargs: list[str] | None = None,
+    embedder_kwargs: list[str] | None = None,
 ) -> tuple[PipelineStep, ...]:
     """Parse ordered op specs and param accumulators into pipeline steps.
 
@@ -90,6 +232,8 @@ def _parse_ops(
     require_terminal_period = require_terminal_period or []
     lang_policy = lang_policy or []
     drop_quality = drop_quality or []
+    tokeniser_kwargs = tokeniser_kwargs or []
+    embedder_kwargs = embedder_kwargs or []
 
     for value in lang_policy:
         if value not in _LANG_POLICIES:
@@ -98,12 +242,13 @@ def _parse_ops(
                 f"expected one of {sorted(_LANG_POLICIES)}"
             )
 
+    merged_tokeniser_kwargs = _merge_kwargs(tokeniser_kwargs, "--tokeniser-kwargs")
+    merged_embedder_kwargs = _merge_kwargs(embedder_kwargs, "--embedder-kwargs")
+
     steps: list[PipelineStep] = []
     clean_count = 0
-    last_tokenise: TokeniseStep | None = None
-    last_embed: EmbedStep | None = None
 
-    def _take(values: list[Any], default: Any, flag: str, i: int) -> Any:
+    def _take(values: list[Any], default: Any, i: int) -> Any:
         if i < len(values):
             return values[i]
         return default
@@ -111,25 +256,26 @@ def _parse_ops(
     for spec in ops:
         if ":" not in spec:
             raise _bad(f"malformed op spec {spec!r}: expected '<kind>:<colspec>'")
-        kind, _, colspec = spec.partition(":")
+        kind, _, body = spec.partition(":")
         if kind not in _KINDS:
             raise _bad(
                 f"unknown op kind {kind!r} in {spec!r}; expected one of {sorted(_KINDS)}"
             )
-        if not colspec or not colspec.replace(",", "").strip():
+        if not body.strip():
             raise _bad(f"malformed op spec {spec!r}: empty column specification")
-        cols = tuple(c.strip() for c in colspec.split(","))
-        if any(not c for c in cols):
-            raise _bad(f"malformed op spec {spec!r}: empty column name")
-        dupes = {c for c in cols if cols.count(c) > 1}
-        if dupes:
-            raise _bad(f"duplicate column(s) {sorted(dupes)} in op {spec!r}")
+
+        cols, options = _parse_op_tokens(kind, spec, body)
+        if kind == "clean" and len(cols) > 1:
+            raise _bad(
+                f"clean op takes exactly one column, got {len(cols)} in {spec!r}; "
+                "use one clean op per column"
+            )
 
         if kind == "clean":
             i = clean_count
             clean_count += 1
-            min_chars = _take(trim_min_chars, None, "--trim-min-chars", i)
-            max_sigma = _take(trim_max_sigma, None, "--trim-max-sigma", i)
+            min_chars = _take(trim_min_chars, None, i)
+            max_sigma = _take(trim_max_sigma, None, i)
             if min_chars is not None or max_sigma is not None:
                 trim = LengthTrim(min_chars=min_chars, max_sigma=max_sigma)
             else:
@@ -137,34 +283,41 @@ def _parse_ops(
             steps.append(
                 CleanStep(
                     col=cols[0],
-                    lowercase=_take(lowercase, False, "--lowercase", i),
-                    drop_quality=_take(drop_quality, True, "--drop-quality", i),
-                    lang_policy=_take(lang_policy, "mark", "--lang-policy", i),
+                    lowercase=_take(lowercase, False, i),
+                    drop_quality=_take(drop_quality, True, i),
+                    lang_policy=_take(lang_policy, "mark", i),
                     trim=trim,
                     require_terminal_period=_take(
-                        require_terminal_period, False, "--require-terminal-period", i
+                        require_terminal_period, False, i
                     ),
                 )
             )
         elif kind == "tokenise":
-            last_tokenise = TokeniseStep(
-                cols=cols,
-                tokeniser="whitespace",
+            steps.append(
+                TokeniseStep(
+                    cols=tuple(cols),
+                    tokeniser=options.get("tokeniser", _DEFAULT_TOKENISER),
+                    suffix=options.get("suffix"),
+                    tokeniser_kwargs=dict(merged_tokeniser_kwargs),
+                )
             )
-            steps.append(last_tokenise)
         elif kind == "embed":
-            last_embed = EmbedStep(
-                cols=cols,
-                embedder_key=_canonical_embedder_key(_DEFAULT_EMBEDDER_KEY),
-                embedder_kwargs={},
+            steps.append(
+                EmbedStep(
+                    cols=tuple(cols),
+                    embedder_key=_canonical_embedder_key(
+                        options.get("embedder", _DEFAULT_EMBEDDER_KEY)
+                    ),
+                    embedder_kwargs=dict(merged_embedder_kwargs),
+                    suffix=options.get("suffix"),
+                )
             )
-            steps.append(last_embed)
         elif kind == "byte-encoding":
-            steps.append(ByteEncodingStep(cols=cols))
+            steps.append(ByteEncodingStep(cols=tuple(cols), suffix=options.get("suffix")))
         else:  # dropna
-            steps.append(DropNaStep(cols=cols))
+            steps.append(DropNaStep(cols=tuple(cols)))
 
-    # Post-walk pairing validations and single-value param attachment.
+    # Post-walk validations.
     extras = [
         (name, len(values))
         for name, values in (
@@ -198,40 +351,9 @@ def _parse_ops(
             names = ", ".join(n for n, _ in supplied_clean_params)
             raise _bad(f"{names} supplied before any clean op")
 
-    if tokeniser is not None and last_tokenise is None:
-        raise _bad("--op-tokeniser supplied but no tokenise op given")
-    if (embedder_key is not None or embedder_kwargs_json is not None) and (
-        last_embed is None
-    ):
-        raise _bad(
-            "--op-embedder/--op-embedder-config supplied but no embed op given"
-        )
-
-    # Single-value options apply to the most recent matching op.
-    if tokeniser is not None and last_tokenise is not None:
-        idx = steps.index(last_tokenise)
-        steps[idx] = dataclasses.replace(last_tokenise, tokeniser=tokeniser)
-    if embedder_key is not None or embedder_kwargs_json is not None:
-        kwargs_out: dict[str, Any] = {}
-        if embedder_kwargs_json:
-            try:
-                parsed = json.loads(embedder_kwargs_json)
-            except json.JSONDecodeError as exc:
-                raise _bad(f"invalid JSON in embedder kwargs: {exc}") from None
-            if not isinstance(parsed, dict):
-                raise _bad("embedder kwargs must be a JSON object")
-            kwargs_out = cast(dict[str, Any], parsed)
-        if last_embed is not None:
-            idx = steps.index(last_embed)
-            resolved_key = (
-                _canonical_embedder_key(embedder_key)
-                if embedder_key is not None
-                else last_embed.embedder_key
-            )
-            steps[idx] = dataclasses.replace(
-                last_embed,
-                embedder_key=resolved_key,
-                embedder_kwargs=kwargs_out or last_embed.embedder_kwargs,
-            )
+    if tokeniser_kwargs and not any(isinstance(s, TokeniseStep) for s in steps):
+        raise _bad("--tokeniser-kwargs supplied but no tokenise op given")
+    if embedder_kwargs and not any(isinstance(s, EmbedStep) for s in steps):
+        raise _bad("--embedder-kwargs supplied but no embed op given")
 
     return tuple(steps)

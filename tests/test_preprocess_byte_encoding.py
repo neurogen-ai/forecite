@@ -14,7 +14,7 @@ import pytest
 import typer
 
 from src.apps.preprocess_ops import _parse_ops
-from src.data.preprocess.steps import (
+from data.preprocess.steps import (
     ByteEncodingStep,
     step_from_dict,
     step_to_dict,
@@ -53,6 +53,11 @@ def test_byte_encoding_rejects_duplicate_columns() -> None:
 def test_byte_encoding_rejects_empty_columns() -> None:
     with pytest.raises(typer.BadParameter, match="empty column"):
         _parse_ops(["byte-encoding:title,"])
+
+
+def test_byte_encoding_parses_suffix() -> None:
+    steps = _parse_ops(["byte-encoding:title,suffix=_raw"])
+    assert steps[0].suffix == "_raw"
 
 
 def test_byte_encoding_handler_casts_to_binary() -> None:
@@ -99,3 +104,15 @@ def test_byte_encoding_binary_input_is_identity() -> None:
     lf = pl.LazyFrame({"raw": [b"\xff\xfe", b"ok", None]})
     out = _run_byte_encoding(lf, ByteEncodingStep(cols=("raw",))).collect()
     assert out["raw_bytes"].to_list() == [b"\xff\xfe", b"ok", None]
+
+
+def test_byte_encoding_custom_suffix() -> None:
+    from data.preprocess.pipeline import _run_byte_encoding
+
+    lf = pl.LazyFrame({"text": ["hi"]})
+    out = _run_byte_encoding(
+        lf, ByteEncodingStep(cols=("text",), suffix="_raw")
+    ).collect()
+    assert "text_raw" in out.columns
+    assert "text_bytes" not in out.columns
+    assert out["text_raw"].to_list() == [b"hi"]
