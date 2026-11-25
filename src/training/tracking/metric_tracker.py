@@ -2,7 +2,7 @@ import math
 import os
 from logging import getLogger
 from pathlib import Path
-from typing import ClassVar, NamedTuple
+from typing import Any, ClassVar, NamedTuple, Protocol
 
 import mlflow
 import numpy as np
@@ -29,6 +29,20 @@ class MetricTuple(NamedTuple):
 
     score: float
     weight: float
+
+
+class _TokenDecode(Protocol):
+    """Minimal tokenizer surface a text tracker decodes with."""
+
+    def batch_decode(
+        self, ids: Tensor, skip_special_tokens: bool = ...
+    ) -> list[str]: ...
+
+
+class _TextScorer(Protocol):
+    """Minimal string-scorer surface a text tracker scores with."""
+
+    def score(self, target: str, prediction: str) -> Any: ...
 
 
 class MetricTracker:
@@ -158,6 +172,34 @@ class MetricTracker:
                 logger.debug(f"Store {store_name} contains no values, resetting")
             self.stores[store_name] = []
             return torch.tensor(float("nan"))
+
+    def set_scorer(
+        self,
+        tokenizer: _TokenDecode,  # noqa: ARG002 — interface hook
+        rouge: _TextScorer,  # noqa: ARG002 — interface hook
+    ) -> None:
+        """Optional hook for text trackers that score decoded strings.
+
+        No-op by default. Text trackers override it to receive the tokenizer
+        and scorer the strategy owns, so the strategy does not need to know
+        the concrete tracker type.
+        """
+        return
+
+    def buffer_predictions(
+        self,
+        *,
+        prefix: str,  # noqa: ARG002 — interface hook
+        preds: Tensor,  # noqa: ARG002 — interface hook
+        targets: Tensor,  # noqa: ARG002 — interface hook
+    ) -> None:
+        """Optional hook for text trackers that buffer predictions.
+
+        No-op by default; the base tracker reduces tensor stores instead.
+        Text trackers override it to collect predictions for epoch-end corpus
+        scoring.
+        """
+        return
 
     def log_metric(
         self,
