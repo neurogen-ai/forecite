@@ -12,7 +12,7 @@ from data.datasets.types import TextSequenceBatch
 from utils import component
 
 from .protocols import Model
-from .rhlm_shape import output_shape_for
+from .rhlm_shape import aligned_length, output_shape_for
 from .rhlm_tokenizer import RHLMTokenizer
 
 
@@ -32,6 +32,10 @@ class RHAEConfig(BaseModel):
     max_len: PositiveInt  # padded token length of the target sequence
     vocab_size: PositiveInt
     pad_id: NonNegativeInt
+    # Training target shift (``y = x[target_offset:]``). Recorded for
+    # reference; inference pads only for block alignment and slices that
+    # padding back off, so the output length is unchanged.
+    target_offset: NonNegativeInt = 0
     output_hidden: bool = False  # include the full hidden_states tuple on inference
     hidden_cutoff: PositiveInt = 1  # how many trailing states selected_hidden keeps
     output: str = "last_hidden_state"  # which inference output the embedder stores
@@ -515,6 +519,7 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
         # Inference-output selection. These override the config defaults and
         # drive the dynamic ``output_shape`` used to build the polars dtype.
         self.output: str = cfg.output if output is None else output
+        self.target_offset: int = int(cfg.target_offset)
 
         assert cfg.n_out == cfg.vocab_size, "Vocab size should == n_out"
         assert len(cfg.layers) == len(cfg.block_widths), (
@@ -673,6 +678,43 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
             )
         return self._tokenizer
 
+    def _run_body(self, batch: TextSequenceBatch) -> Tensor:
+        """Token logits for ``batch``, before any inference-length trimming."""
+        x = self.embed(batch.x)
+
+        _, out = self.encode(x, batch.mask, return_out=True)
+
+        return self.head(out)
+
+    def _pad_for_inference(
+        self, batch: TextSequenceBatch, aligned: int
+    ) -> TextSequenceBatch:
+        """Right-pad ``batch`` to ``aligned`` with ``pad_id`` and a False mask."""
+        pad = aligned - int(batch.x.shape[1])
+        if pad <= 0:
+            return batch
+        padded_x = torch.cat(
+            [
+                batch.x,
+                batch.x.new_full((batch.x.shape[0], pad), self.cfg.pad_id),
+            ],
+            dim=1,
+        )
+        mask = batch.mask
+        if mask is None:
+            padded_mask: Tensor | None = None
+        else:
+            padded_mask = torch.cat(
+                [mask, mask.new_zeros((mask.shape[0], pad))], dim=1
+            )
+        return TextSequenceBatch(
+            id=batch.id,
+            x=padded_x,
+            y=batch.y,
+            mask=padded_mask,
+            target_mask=batch.target_mask,
+        )
+
     def forward(self, batch: TextSequenceBatch) -> Output:
         """
         inputs:
@@ -690,10 +732,10 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
 
             return Output(logits=logits)
         else:
-            x = self.embed(batch.x)
-
-            _, out = self.encode(x, batch.mask, return_out=True)
-
-            logits = self.head(out)
-
-            return Output(logits=logits)
+            orig_len = int(batch.x.shape[1])
+            aligned = aligned_length(orig_len, self.cfg.block_widths)
+            logits = self._run_body(self._pad_for_inference(batch, aligned))
+            # Slice off exactly the padding added above. The logits keep the
+            # input length so the eval loss compares like-for-like, and the
+            # last real position is the next-token prediction.
+            return Output(logits=logits[:, :orig_len])

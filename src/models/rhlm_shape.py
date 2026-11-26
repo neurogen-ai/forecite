@@ -8,11 +8,34 @@ a static ``Array`` dtype), so RHLM derives it from its config plus the
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 STATE_OUTPUTS: tuple[str, ...] = (
     "last_hidden_state",
     "selected_hidden",
     "hidden_states",
 )
+
+
+def aligned_length(length: int, widths: Sequence[int]) -> int:
+    """Smallest length >= ``length`` that survives every block-pooling view.
+
+    ``encode`` pools sequentially: for each block width it reshapes
+    ``view(b, n, width)`` with ``n = t // width`` and then shrinks ``t`` to
+    ``n`` (``encode`` mask loop, ``EncoderBlock.transform``,
+    ``ScorePoolReduce.forward``). The length must survive every step, so the
+    binding requirement is divisibility by the running product of the widths.
+    Returns ``length`` unchanged when already aligned or ``widths`` is empty.
+    """
+    if not widths:
+        return length
+    block = 1
+    for width in widths:
+        block *= int(width)
+    if block <= 1 or length <= 0:
+        return length
+    remainder = length % block
+    return length if remainder == 0 else length + (block - remainder)
 
 
 def state_feature_dim(*, d_model: int, max_len: int, block_widths: list[int]) -> int:

@@ -14,6 +14,7 @@ from .retrieval_forecast import RetrievalForecast
 from .retrieval_forecast_b import RetrievalForecastB
 from .retrieval_forecast_f import RetrievalForecastF
 from .rhae import RHAE
+from .rhae_gen_base import RHAEGenBase
 from .rhlm import RH_LM
 from .rhlm_2 import RH_LM_2
 from .rhlm_2_class import RHLMClass_2
@@ -39,6 +40,7 @@ __all__ = [
     "TransformerClass",
     "TransformerLM",
     "RHAE",
+    "RHAEGenBase",
     "RH_LM",
     "RH_LM_2",
     "RHLMClass_2",

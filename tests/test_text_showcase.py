@@ -11,7 +11,6 @@ in, so the suite was not run here.
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import torch
 
 import training.strategies.base  # noqa: F401 - breaks circular import
@@ -425,24 +424,14 @@ def test_continuation_reads_last_shifted_logit() -> None:
 
 
 def test_aligned_length_is_block_multiple() -> None:
-    pytest.importorskip("models.rhae_gen_base")
-    from models.rhae_gen_base import _aligned_length
+    from models.rhlm_shape import aligned_length
 
-    assert _aligned_length(16, [4, 4]) == 16
-    assert _aligned_length(17, [4, 4]) == 32
-    assert _aligned_length(1, [4, 4]) == 16
-    assert _aligned_length(10, [3]) == 12
-    assert _aligned_length(7, []) == 7
-    assert _aligned_length(0, [4, 4]) == 0
-
-
-def test_expected_logits_length_shifted_by_target_offset() -> None:
-    pytest.importorskip("models.rhae_gen_base")
-    from models.rhae_gen_base import _expected_logits_length
-
-    assert _expected_logits_length(10, 0) == 10
-    assert _expected_logits_length(10, 1) == 10
-    assert _expected_logits_length(10, 2) == 9
+    assert aligned_length(16, [4, 4]) == 16
+    assert aligned_length(17, [4, 4]) == 32
+    assert aligned_length(1, [4, 4]) == 16
+    assert aligned_length(10, [3]) == 12
+    assert aligned_length(7, []) == 7
+    assert aligned_length(0, [4, 4]) == 0
 
 
 def test_sanitize_text_replaces_control_chars() -> None:
