@@ -9,6 +9,14 @@ from .param_keys import resolve_keys
 from .params import collect_scalars, log_params_guarded
 from .regression_tracker import RegregressionTracker
 from .text_autoencoder_tracker import TextAutoencoderTracker
+from .text_showcase import (
+    ComparisonRow,
+    GenMode,
+    ShowcaseConfig,
+    generate_from_rows,
+    render_comparison_html,
+    sample_indices,
+)
 
 __all__ = [
     "MetricTracker",
@@ -18,6 +26,12 @@ __all__ = [
     "BinaryClassificationTracker",
     "ClassificationTracker",
     "TextAutoencoderTracker",
+    "ComparisonRow",
+    "GenMode",
+    "ShowcaseConfig",
+    "generate_from_rows",
+    "render_comparison_html",
+    "sample_indices",
     "log_lrs",
     "calc_metrics",
     "collect_scalars",
