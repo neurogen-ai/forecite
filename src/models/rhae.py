@@ -32,10 +32,6 @@ class RHAEConfig(BaseModel):
     max_len: PositiveInt  # padded token length of the target sequence
     vocab_size: PositiveInt
     pad_id: NonNegativeInt
-    # Training target shift (``y = x[target_offset:]``). Recorded for
-    # reference; inference pads only for block alignment and slices that
-    # padding back off, so the output length is unchanged.
-    target_offset: NonNegativeInt = 0
     output_hidden: bool = False  # include the full hidden_states tuple on inference
     hidden_cutoff: PositiveInt = 1  # how many trailing states selected_hidden keeps
     output: str = "last_hidden_state"  # which inference output the embedder stores
@@ -519,7 +515,6 @@ class RHAE(nn.Module, Model[RHAEConfig, TextSequenceBatch, Output]):
         # Inference-output selection. These override the config defaults and
         # drive the dynamic ``output_shape`` used to build the polars dtype.
         self.output: str = cfg.output if output is None else output
-        self.target_offset: int = int(cfg.target_offset)
 
         assert cfg.n_out == cfg.vocab_size, "Vocab size should == n_out"
         assert len(cfg.layers) == len(cfg.block_widths), (
