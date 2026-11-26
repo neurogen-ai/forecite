@@ -17,7 +17,7 @@ from typing import Self, override
 import polars as pl
 import torch
 import torch.nn as nn
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 from torch import Tensor
 from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
     Dataset,
@@ -67,6 +67,22 @@ class TextSequenceDatasetConfig(BaseModel):
     theta: float = 0.0
     return_date: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    @model_validator(mode="after")
+    def _require_tokenizer_name_for_specials(self) -> Self:
+        """Fail at config construction when BOS/EOS have no tokeniser to come from.
+
+        Mirrors the guard in :meth:`TextSequenceDataset.__init__`, but earlier:
+        a misspelled/omitted ``tokenizer_name`` fails while the config is built
+        rather than during the dataset build. ``add_special_tokens`` on its own
+        cannot resolve BOS/EOS ids.
+        """
+        if self.add_special_tokens and self.tokenizer_name is None:
+            raise ValueError(
+                f"{self.name}: add_special_tokens=True requires tokenizer_name "
+                "to resolve the BOS/EOS ids"
+            )
+        return self
 
 
 def is_byte_encoded(dtype: pl.DataType) -> bool:

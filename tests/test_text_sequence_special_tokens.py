@@ -11,6 +11,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 import torch
+from pydantic import ValidationError
 
 from data.datasets.ipc_cache import POST_CACHE_FIELDS, config_manifest
 from data.datasets.text_sequence_dataset import (
@@ -66,6 +67,14 @@ def test_config_defaults_disable_injection() -> None:
 
     assert config.add_special_tokens is False
     assert config.tokenizer_name is None
+
+
+def test_config_rejects_specials_without_tokenizer_name() -> None:
+    with pytest.raises(ValidationError, match="requires tokenizer_name"):
+        _config(add_special_tokens=True)
+
+    # Disabled injection still constructs without a tokeniser ref.
+    assert _config(add_special_tokens=False).tokenizer_name is None
 
 
 def test_is_byte_encoded_accepts_binary_shapes_only() -> None:
