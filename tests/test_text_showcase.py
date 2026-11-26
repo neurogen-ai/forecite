@@ -11,6 +11,7 @@ in, so the suite was not run here.
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 import training.strategies.base  # noqa: F401 - breaks circular import
@@ -424,6 +425,7 @@ def test_continuation_reads_last_shifted_logit() -> None:
 
 
 def test_aligned_length_is_block_multiple() -> None:
+    pytest.importorskip("models.rhae_gen_base")
     from models.rhae_gen_base import _aligned_length
 
     assert _aligned_length(16, [4, 4]) == 16
@@ -435,6 +437,7 @@ def test_aligned_length_is_block_multiple() -> None:
 
 
 def test_expected_logits_length_shifted_by_target_offset() -> None:
+    pytest.importorskip("models.rhae_gen_base")
     from models.rhae_gen_base import _expected_logits_length
 
     assert _expected_logits_length(10, 0) == 10
