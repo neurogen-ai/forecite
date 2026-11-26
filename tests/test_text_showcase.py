@@ -1,0 +1,399 @@
+"""Generated-text showcase helpers and strategy wiring.
+
+The showcase pulls rows straight from a dataset, runs the model, and renders
+original vs generated text. These tests drive the helpers with lightweight
+stubs, mirroring ``test_text_sequence_metrics.py``.
+
+The repo's ``.venv`` could not be executed in the environment this was written
+in, so the suite was not run here.
+"""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import torch
+
+import training.strategies.base  # noqa: F401 - breaks circular import
+import training.strategies.text_sequence as text_sequence_module
+from data.datasets.types import TextSequenceBatch
+from training.strategies.text_sequence import TextSequenceStrategy
+from training.tracking.text_showcase import (
+    ComparisonRow,
+    GenMode,
+    ShowcaseConfig,
+    generate_from_rows,
+    render_comparison_html,
+    sample_indices,
+    sanitize_text,
+)
+
+VOCAB = 5
+
+
+class RawTokenizer:
+    """Renders every id, including pad, so trimming is observable.
+
+    ``skip_special_tokens`` is deliberately ignored: if the helpers fail to
+    trim trailing padding, ``"<pad>"`` appears in the output.
+    """
+
+    eos_token_id = 4
+
+    def __init__(self) -> None:
+        self.table = {0: "<pad>", 1: "a", 2: "b", 3: "c", 4: "<eos>"}
+
+    def batch_decode(self, sequences, skip_special_tokens: bool = True):  # noqa: ARG002
+        return [
+            " ".join(self.table.get(int(token), "?") for token in sequence)
+            for sequence in sequences
+        ]
+
+
+class StubDataset:
+    def __init__(self, batches, *, offset: int = 0, pad_token_id: int = 0) -> None:
+        self._batches = list(batches)
+        self.config = SimpleNamespace(offset=offset, pad_token_id=pad_token_id)
+
+    def __len__(self) -> int:
+        return len(self._batches)
+
+    def __getitem__(self, index: int) -> TextSequenceBatch:
+        return self._batches[index]
+
+
+class ReconstructModel:
+    """Returns fixed logits; argmax equals the aligned target by construction."""
+
+    def __init__(self, logits: torch.Tensor) -> None:
+        self.logits = logits
+        self.training = True
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_level")
+
+    def eval(self) -> "ReconstructModel":
+        self.training = False
+        return self
+
+    def train(self) -> "ReconstructModel":
+        self.training = True
+        return self
+
+    def forward(self, batch: TextSequenceBatch) -> object:  # noqa: ARG002
+        return SimpleNamespace(logits=self.logits)
+
+
+class ScriptedModel:
+    """Continuation model: forces a scripted next token at every position."""
+
+    def __init__(self, script) -> None:
+        self.script = list(script)
+        self.training = True
+        self.calls = 0
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_level")
+
+    def eval(self) -> "ScriptedModel":
+        self.training = False
+        return self
+
+    def train(self) -> "ScriptedModel":
+        self.training = True
+        return self
+
+    def forward(self, batch: TextSequenceBatch) -> object:
+        next_id = self.script[min(self.calls, len(self.script) - 1)]
+        logits = torch.full(
+            (batch.x.shape[0], batch.x.shape[1], VOCAB), -1.0
+        )
+        logits[..., next_id] = 5.0
+        self.calls += 1
+        return SimpleNamespace(logits=logits)
+
+
+class ZeroModel:
+    """Reconstruct model for wiring tests; text content is irrelevant."""
+
+    def __init__(self) -> None:
+        self.training = False
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_level")
+
+    def eval(self) -> "ZeroModel":
+        self.training = False
+        return self
+
+    def train(self) -> "ZeroModel":
+        self.training = True
+        return self
+
+    def forward(self, batch: TextSequenceBatch) -> object:
+        logits = torch.full((batch.x.shape[0], batch.x.shape[1], VOCAB), -1.0)
+        logits[..., 1] = 5.0
+        return SimpleNamespace(logits=logits)
+
+
+class FakeMlflow:
+    def __init__(self, active: bool = True) -> None:
+        self.active = active
+        self.artifacts: list[tuple[str, str]] = []
+
+    def active_run(self):
+        return object() if self.active else None
+
+    def log_artifact(self, path, artifact_path: str = "") -> None:
+        self.artifacts.append(
+            (artifact_path, Path(path).read_text(encoding="utf-8"))
+        )
+
+
+def _batch(x, y, mask, target_mask=None, row_id: float = 1.0) -> TextSequenceBatch:
+    return TextSequenceBatch(
+        id=torch.tensor(row_id),
+        x=torch.tensor(x),
+        y=torch.tensor(y),
+        mask=torch.tensor(mask, dtype=torch.bool),
+        target_mask=(
+            torch.tensor(target_mask, dtype=torch.bool)
+            if target_mask is not None
+            else None
+        ),
+    )
+
+
+def _reconstruct_batch() -> TextSequenceBatch:
+    # x=[a,b,c,pad,pad]; offset=1 -> y=[b,c,pad,pad,pad].
+    return _batch(
+        [1, 2, 3, 0, 0],
+        [2, 3, 0, 0, 0],
+        [True, True, True, False, False],
+        [True, True, False, False, False],
+    )
+
+
+def _logits_for(tokens: torch.Tensor) -> torch.Tensor:
+    logits = torch.full((1, tokens.shape[0], VOCAB), -1.0)
+    logits.scatter_(2, tokens.reshape(1, -1, 1), 5.0)
+    return logits
+
+
+def test_sample_indices_is_deterministic_and_bounded() -> None:
+    dataset = StubDataset([_reconstruct_batch() for _ in range(10)])
+
+    first = sample_indices(dataset, 3, seed=7)
+    second = sample_indices(dataset, 3, seed=7)
+
+    assert first == second
+    assert len(first) == 3
+    assert first == sorted(first)
+    assert all(0 <= index < 10 for index in first)
+
+
+def test_sample_indices_handles_empty_and_oversized() -> None:
+    assert sample_indices(StubDataset([]), 3) == []
+
+    dataset = StubDataset([_reconstruct_batch() for _ in range(2)])
+    assert sorted(sample_indices(dataset, 5)) == [0, 1]
+    assert sample_indices(dataset, 0) == []
+
+
+def test_reconstruct_aligns_generated_to_offset_target() -> None:
+    """offset=1: original must be y = x[1:], never x."""
+    batch = _reconstruct_batch()
+    dataset = StubDataset([batch], offset=1)
+    model = ReconstructModel(_logits_for(batch.y))
+
+    row = generate_from_rows(
+        model, RawTokenizer(), dataset, [0], mode=GenMode.RECONSTRUCT
+    )[0]
+
+    assert row.prompt == "a"
+    assert row.original == "b c"
+    assert row.generated == "b c"
+
+
+def test_reconstruct_does_not_decode_trailing_pad() -> None:
+    batch = _reconstruct_batch()
+    dataset = StubDataset([batch], offset=1)
+    model = ReconstructModel(_logits_for(batch.y))
+
+    row = generate_from_rows(
+        model, RawTokenizer(), dataset, [0], mode=GenMode.RECONSTRUCT
+    )[0]
+
+    assert "<pad>" not in row.original
+    assert "<pad>" not in row.generated
+
+
+def test_trim_keeps_interior_tokens_even_when_mask_is_false() -> None:
+    """Slicing, not boolean masking: a False mid-mask must not drop tokens."""
+    batch = _batch(
+        [1, 2, 3, 0, 0],
+        [2, 3, 0, 0, 0],
+        [True, False, True, False, False],
+        [True, False, True, False, False],
+    )
+    dataset = StubDataset([batch], offset=0)
+    model = ReconstructModel(_logits_for(batch.y))
+
+    row = generate_from_rows(
+        model, RawTokenizer(), dataset, [0], mode=GenMode.RECONSTRUCT
+    )[0]
+
+    # y[:3] = [2, 3, pad]; boolean masking would give [2, pad] only.
+    assert row.original == "b c <pad>"
+
+
+def test_continuation_stops_on_eos() -> None:
+    batch = _reconstruct_batch()
+    dataset = StubDataset([batch], offset=1)
+    model = ScriptedModel([2, 4, 2, 2])
+
+    row = generate_from_rows(
+        model,
+        RawTokenizer(),
+        dataset,
+        [0],
+        mode=GenMode.CONTINUATION,
+        max_new_tokens=5,
+    )[0]
+
+    assert row.prompt == "a"
+    assert row.generated == "b"
+
+
+def test_continuation_respects_max_new_tokens() -> None:
+    batch = _reconstruct_batch()
+    dataset = StubDataset([batch], offset=1)
+    model = ScriptedModel([2, 2, 2, 2, 2])
+
+    row = generate_from_rows(
+        model,
+        RawTokenizer(),
+        dataset,
+        [0],
+        mode=GenMode.CONTINUATION,
+        max_new_tokens=3,
+    )[0]
+
+    assert row.generated == "b b b"
+
+
+def test_generation_restores_training_mode() -> None:
+    dataset = StubDataset([_reconstruct_batch()], offset=1)
+
+    was_training = ScriptedModel([2])
+    was_training.training = True
+    generate_from_rows(
+        was_training,
+        RawTokenizer(),
+        dataset,
+        [0],
+        mode=GenMode.CONTINUATION,
+        max_new_tokens=1,
+    )
+    assert was_training.training is True
+
+    was_eval = ScriptedModel([2])
+    was_eval.training = False
+    generate_from_rows(
+        was_eval,
+        RawTokenizer(),
+        dataset,
+        [0],
+        mode=GenMode.CONTINUATION,
+        max_new_tokens=1,
+    )
+    assert was_eval.training is False
+
+
+def test_auto_mode_picks_mode_from_offset() -> None:
+    reconstruct_dataset = StubDataset([_reconstruct_batch()], offset=0)
+    reconstruct = generate_from_rows(
+        ReconstructModel(_logits_for(_reconstruct_batch().y)),
+        RawTokenizer(),
+        reconstruct_dataset,
+        [0],
+        mode=GenMode.AUTO,
+    )[0]
+    assert reconstruct.mode == "reconstruct"
+
+    continuation_dataset = StubDataset([_reconstruct_batch()], offset=1)
+    continuation = generate_from_rows(
+        ScriptedModel([2]),
+        RawTokenizer(),
+        continuation_dataset,
+        [0],
+        mode=GenMode.AUTO,
+        max_new_tokens=1,
+    )[0]
+    assert continuation.mode == "continuation"
+
+
+def test_sanitize_text_replaces_control_chars() -> None:
+    assert sanitize_text("a\x00b") == "a b"
+    assert sanitize_text("a\nb\tc") == "a\nb\tc"
+
+
+def test_render_escapes_html_and_marks_differences() -> None:
+    rows = [
+        ComparisonRow(
+            index=0,
+            id="1",
+            epoch=None,
+            mode="reconstruct",
+            prompt="<b>",
+            original="<script>a&b",
+            generated="<i>a&b</i>",
+        )
+    ]
+
+    document = render_comparison_html(rows, title="<script>alert(1)</script>")
+
+    assert "&lt;script&gt;" in document
+    assert "&lt;b&gt;" in document
+    assert "<script>" not in document
+    assert 'class="prompt"' in document
+    assert 'class="diff-ref"' in document
+    assert 'class="diff-gen"' in document
+
+
+def _make_strategy() -> TextSequenceStrategy:
+    strategy = object.__new__(TextSequenceStrategy)
+    strategy.model = ZeroModel()
+    strategy.tokenizer = RawTokenizer()
+    strategy.showcase_config = ShowcaseConfig(
+        n_examples=2, mode=GenMode.RECONSTRUCT, seed=0
+    )
+    strategy._showcase_rows = []
+    return strategy
+
+
+def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch) -> None:
+    strategy = _make_strategy()
+    dataset = StubDataset(
+        [_reconstruct_batch() for _ in range(4)], offset=1
+    )
+    fake = FakeMlflow()
+    monkeypatch.setattr(text_sequence_module, "mlflow", fake)
+
+    strategy.showcase(dataset=dataset, epoch=1)
+    strategy.showcase(dataset=dataset, epoch=2)
+    assert len(strategy._showcase_rows) == 4
+
+    strategy.close()
+
+    assert len(fake.artifacts) == 1
+    artifact_path, content = fake.artifacts[0]
+    assert artifact_path == "text-showcase"
+    assert "<!doctype html>" in content
+    assert strategy._showcase_rows == []
+
+
+def test_strategy_drops_rows_without_active_run(monkeypatch) -> None:
+    strategy = _make_strategy()
+    dataset = StubDataset([_reconstruct_batch()], offset=1)
+    fake = FakeMlflow(active=False)
+    monkeypatch.setattr(text_sequence_module, "mlflow", fake)
+
+    strategy.showcase(dataset=dataset, epoch=1)
+    strategy.close()
+
+    assert fake.artifacts == []
+    assert strategy._showcase_rows == []
