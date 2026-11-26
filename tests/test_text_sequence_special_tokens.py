@@ -77,6 +77,13 @@ def test_config_rejects_specials_without_tokenizer_name() -> None:
     assert _config(add_special_tokens=False).tokenizer_name is None
 
 
+def test_config_rejects_misspelled_tokenizer_name() -> None:
+    # Pydantic's default extra='ignore' would silently drop the key, leaving
+    # tokenizer_name None; extra='forbid' names the offending key instead.
+    with pytest.raises(ValidationError, match="tokeniser_name"):
+        _config(tokeniser_name="builtin:single_byte_level")
+
+
 def test_is_byte_encoded_accepts_binary_shapes_only() -> None:
     assert is_byte_encoded(pl.Binary)
     assert is_byte_encoded(pl.List(pl.Binary))

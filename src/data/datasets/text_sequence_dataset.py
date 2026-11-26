@@ -66,7 +66,7 @@ class TextSequenceDatasetConfig(BaseModel):
     subsample: int | None = None
     theta: float = 0.0
     return_date: bool = False
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     @model_validator(mode="after")
     def _require_tokenizer_name_for_specials(self) -> Self:
