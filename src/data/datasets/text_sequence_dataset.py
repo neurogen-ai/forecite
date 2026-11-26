@@ -33,6 +33,7 @@ from data.datasets.truncation import (
 )
 from data.datasets.types import TextSequenceBatch
 from data.sources import DataSource
+from data.tokenisers import load_tokenizer
 from utils import component
 from utils.logging import setup_logger
 
@@ -49,6 +50,8 @@ class TextSequenceDatasetConfig(BaseModel):
     weights: Tensor | None = None
     max_len: int
     pad_token_id: int
+    add_special_tokens: bool = False
+    tokenizer_name: str | None = None
     pad: bool = True
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
@@ -64,6 +67,31 @@ class TextSequenceDatasetConfig(BaseModel):
     theta: float = 0.0
     return_date: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+def is_byte_encoded(dtype: pl.DataType) -> bool:
+    """True when ``dtype`` is a raw-byte column (``pl.Binary`` or a list of it)."""
+    return dtype == pl.Binary or dtype == pl.List(pl.Binary)
+
+
+def validate_special_token_dtype(
+    dtype: pl.DataType,
+    *,
+    add_special_tokens: bool,
+    name: str,
+) -> None:
+    """Reject BOS/EOS injection for a non byte-encoded ``x`` column.
+
+    The tokenise op already writes BOS/EOS into token columns, so adding them
+    again at the dataset would double them. Only byte-encoded columns, which
+    carry no specials, are safe. ``dtype`` is the cached ``x`` column dtype.
+    """
+    if add_special_tokens and not is_byte_encoded(dtype):
+        raise ValueError(
+            f"{name}: add_special_tokens=True requires a byte-encoded x column "
+            f"(pl.Binary or pl.List(pl.Binary)) to avoid double special tokens; "
+            f"got {dtype}"
+        )
 
 
 def offset_target(x: Tensor, *, offset: int, pad_token_id: int) -> Tensor:
@@ -134,6 +162,24 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.subsample = config.subsample
         self.weights = config.weights
         self.theta = config.theta
+
+        self.add_special_tokens = config.add_special_tokens
+        self.bos_id: int | None = None
+        self.eos_id: int | None = None
+        if config.add_special_tokens:
+            if config.tokenizer_name is None:
+                raise ValueError(
+                    f"{config.name}: add_special_tokens=True requires "
+                    "tokenizer_name to resolve the BOS/EOS ids"
+                )
+            tokenizer = load_tokenizer(config.tokenizer_name)
+            if tokenizer.bos_token_id is None or tokenizer.eos_token_id is None:
+                raise ValueError(
+                    f"{config.name}: tokeniser {config.tokenizer_name!r} has no "
+                    "BOS/EOS token; add_special_tokens=True requires both"
+                )
+            self.bos_id = tokenizer.bos_token_id
+            self.eos_id = tokenizer.eos_token_id
 
         # Sorted so the concatenated row order (and the subsample slice) is
         # reproducible; filesystem glob order is not guaranteed.
@@ -225,9 +271,13 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # Row-value -> tensor extractors are chosen from the cached lazy
         # schema once, so __getitem__ can wrap binary/text/sequence columns
         # with the same call.
-        self.as_tensor = tensor_extractor(
-            self.df_x.lazy().collect_schema()["x"]
+        x_dtype = self.df_x.lazy().collect_schema()["x"]
+        validate_special_token_dtype(
+            x_dtype,
+            add_special_tokens=config.add_special_tokens,
+            name=config.name,
         )
+        self.as_tensor = tensor_extractor(x_dtype)
         self.as_tensor_id = (
             tensor_extractor(
                 self.df_id.lazy().collect_schema()[self.id_col]
@@ -256,6 +306,16 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # the embedding lookup and the cross-entropy target both need an
         # integer type, so normalise every source to ``long``.
         x: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
+
+        if self.add_special_tokens:
+            assert self.bos_id is not None and self.eos_id is not None
+            x = torch.cat(
+                [
+                    x.new_full((1,), self.bos_id),
+                    x,
+                    x.new_full((1,), self.eos_id),
+                ]
+            )
 
         if self.pad and x.size(0) < self.max_len:
             x = nn.functional.pad(

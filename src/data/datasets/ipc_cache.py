@@ -52,10 +52,20 @@ EXPERIMENT_ENV_VAR = "FORECITE_EXPERIMENT"
 
 # Config fields that cannot shape the cached frame: dropping them keeps a
 # cache hit across changes that only affect batching/loss (``theta``,
-# ``pad``, ``pad_token_id``) or the caller's own retention policy
-# (``auto_remove``). Everything else is included by default, so a new
+# ``pad``, ``pad_token_id``), the caller's own retention policy
+# (``auto_remove``), or per-item token wrapping (``add_special_tokens``,
+# ``tokenizer_name``). Everything else is included by default, so a new
 # cache-shaping field invalidates existing caches automatically.
-POST_CACHE_FIELDS = frozenset({"auto_remove", "theta", "pad", "pad_token_id"})
+POST_CACHE_FIELDS = frozenset(
+    {
+        "auto_remove",
+        "theta",
+        "pad",
+        "pad_token_id",
+        "add_special_tokens",
+        "tokenizer_name",
+    }
+)
 
 
 def cache_root() -> Path:
