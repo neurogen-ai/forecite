@@ -43,8 +43,10 @@ _TRUNCATION_MARKER = "[truncated]"
 
 # Machine-level values the checkpoint processor carries but that are never
 # run wiring; the full-graph roots expose the processor, so these bare keys
-# are dropped by the walker itself (AD9).
-_NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc"})
+# are dropped by the walker itself (AD9). ``showcase`` is pruned for the same
+# reason: it is harness config whose bare ``offset``/``seed`` fields collide
+# with the dataset offset and experiment seed and would raise at run start.
+_NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc", "showcase"})
 
 _SCALAR_TYPES = (bool, int, float, str)
 

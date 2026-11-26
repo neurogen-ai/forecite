@@ -16,6 +16,7 @@ import torch
 import training.strategies.base  # noqa: F401 - breaks circular import
 import training.strategies.text_sequence as text_sequence_module
 from data.datasets.types import TextSequenceBatch
+from training.engine import Engine
 from training.strategies.text_sequence import TextSequenceStrategy
 from training.tracking.text_showcase import (
     ComparisonRow,
@@ -397,3 +398,77 @@ def test_strategy_drops_rows_without_active_run(monkeypatch) -> None:
 
     assert fake.artifacts == []
     assert strategy._showcase_rows == []
+
+
+def test_showcase_config_subtree_is_never_logged() -> None:
+    """A populated ShowcaseConfig must not trip the bare-key collision.
+
+    Without the ``showcase`` entry in ``params._NEVER_LOG_KEYS`` the config's
+    ``offset`` and ``seed`` collide with the dataset offset and experiment
+    seed, and ``collect_scalars`` raises KeyError at run start.
+    """
+    from training.tracking.params import collect_scalars
+
+    leaves = collect_scalars(
+        ("strategy", {"showcase": ShowcaseConfig(offset=1, seed=42)}),
+        ("train.dataset", {"offset": 0}),
+        ("experiment_scalars", {"seed": 0}),
+    )
+
+    assert not any(origin.startswith("strategy.showcase") for origin in leaves)
+    assert "train.dataset.offset" in leaves
+    assert "experiment_scalars.seed" in leaves
+
+
+class _EvalLoader:
+    """One-batch loader; the batch carries only the size the engine reads."""
+
+    def __init__(self) -> None:
+        self.dataset: list[int] = []
+        self.sampler = None
+        self._batches = [SimpleNamespace(x=torch.zeros(2, 3))]
+
+    def __iter__(self):
+        return iter(self._batches)
+
+
+class _OrderStrategy:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def validation_step(self, batch) -> None:  # noqa: ARG002
+        self.events.append("validation_step")
+
+    def flush_metrics(self) -> None:
+        self.events.append("flush_metrics")
+
+    def showcase(self, *, dataset, epoch=None) -> None:  # noqa: ARG002
+        self.events.append("showcase")
+
+
+class _OrderTracker:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def calc_metrics(self, prefix: str, step: int) -> None:  # noqa: ARG002
+        self.events.append("calc_metrics")
+
+
+def test_engine_stages_showcase_before_calc_metrics() -> None:
+    """The hook runs after the val loop and before the tracker's reduction."""
+    events: list[str] = []
+    experiment = SimpleNamespace(
+        strategy=_OrderStrategy(events),
+        tracker=_OrderTracker(events),
+        val_loader=_EvalLoader(),
+    )
+    engine = Engine(experiment=experiment, runtime=None, progress=None)
+
+    engine.eval_epoch(epoch=1, loader=_EvalLoader())
+
+    assert events == [
+        "validation_step",
+        "flush_metrics",
+        "showcase",
+        "calc_metrics",
+    ]

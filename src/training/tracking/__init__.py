@@ -16,6 +16,7 @@ from .text_showcase import (
     generate_from_rows,
     render_comparison_html,
     sample_indices,
+    sanitize_text,
 )
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "generate_from_rows",
     "render_comparison_html",
     "sample_indices",
+    "sanitize_text",
     "log_lrs",
     "calc_metrics",
     "collect_scalars",
