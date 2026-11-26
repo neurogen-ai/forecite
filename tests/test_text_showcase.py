@@ -130,6 +130,37 @@ class ZeroModel:
         return SimpleNamespace(logits=logits)
 
 
+class ShortLogitsModel:
+    """Inference-shaped logits one position shorter than the input.
+
+    Mirrors ``RHAEGenBase.forward`` with ``target_offset=1``: the returned
+    sequence is ``input_len - 1`` long and its LAST position is the next-token
+    prediction, so reading index ``seq_numel - 1`` is out of range.
+    """
+
+    def __init__(self, last_id: int, other_id: int) -> None:
+        self.last_id = last_id
+        self.other_id = other_id
+        self.training = True
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_level")
+
+    def eval(self) -> "ShortLogitsModel":
+        self.training = False
+        return self
+
+    def train(self) -> "ShortLogitsModel":
+        self.training = True
+        return self
+
+    def forward(self, batch: TextSequenceBatch) -> object:
+        length = max(int(batch.x.shape[1]) - 1, 1)
+        logits = torch.full((batch.x.shape[0], length, VOCAB), -1.0)
+        logits[..., self.other_id] = 5.0
+        logits[:, -1, :] = -1.0
+        logits[:, -1, self.last_id] = 5.0
+        return SimpleNamespace(logits=logits)
+
+
 class FakeMlflow:
     def __init__(self, active: bool = True) -> None:
         self.active = active
@@ -366,6 +397,49 @@ def test_continuation_prompt_is_independent_of_dataset_offset() -> None:
         row_one.original,
         row_one.generated,
     )
+
+
+def test_continuation_reads_last_shifted_logit() -> None:
+    """The last returned logit is the next token, not index ``seq_len - 1``.
+
+    ``RHAEGenBase.forward`` returns ``input_len - 1`` logits at inference with
+    ``target_offset=1``; the pre-fix read of ``seq.numel() - 1`` indexes past
+    the end. Only the last position carries the expected token.
+    """
+    dataset = StubDataset([_reconstruct_batch()], offset=1)
+    model = ShortLogitsModel(last_id=1, other_id=2)
+
+    row = generate_from_rows(
+        model,
+        RawTokenizer(),
+        dataset,
+        [0],
+        mode=GenMode.CONTINUATION,
+        n_prompt_tokens=2,
+        max_new_tokens=5,
+    )[0]
+
+    assert row.prompt == "a b"
+    assert row.generated == "a a a"
+
+
+def test_aligned_length_is_block_multiple() -> None:
+    from models.rhae_gen_base import _aligned_length
+
+    assert _aligned_length(16, [4, 4]) == 16
+    assert _aligned_length(17, [4, 4]) == 32
+    assert _aligned_length(1, [4, 4]) == 16
+    assert _aligned_length(10, [3]) == 12
+    assert _aligned_length(7, []) == 7
+    assert _aligned_length(0, [4, 4]) == 0
+
+
+def test_expected_logits_length_shifted_by_target_offset() -> None:
+    from models.rhae_gen_base import _expected_logits_length
+
+    assert _expected_logits_length(10, 0) == 10
+    assert _expected_logits_length(10, 1) == 10
+    assert _expected_logits_length(10, 2) == 9
 
 
 def test_sanitize_text_replaces_control_chars() -> None:
