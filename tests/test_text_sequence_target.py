@@ -67,6 +67,9 @@ def _dataset_for_row(
     ds.truncate = True
     ds.truncate_method = "truncate"
     ds.offset = offset
+    ds.add_special_tokens = False
+    ds.bos_id = None
+    ds.eos_id = None
     ds.return_id = False
     ds.return_date = False
     return ds
