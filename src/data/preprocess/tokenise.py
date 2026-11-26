@@ -10,6 +10,11 @@ import polars as pl
 from data.preprocess.steps import TOKEN_SUFFIX
 from data.tokenisers import load_tokenizer
 
+# Token ids are byte values plus BOS/EOS/PAD, so every id fits in 16 bits
+# (<= 65535). UInt16 instead of Int64 quarters the on-disk and in-memory cost
+# of the token columns; datasets cast back to long at load time.
+TOKEN_DTYPE = pl.List(pl.UInt16)
+
 # Cache keyed by (tokeniser ref, kwargs) so a run that passes constructor
 # kwargs does not reuse a tokeniser built without them.
 _tokenisers: dict[tuple[str, str], Any] = {}
@@ -44,19 +49,19 @@ def main(
         return pl.Series(
             name=text.name + suffix,
             values=tokens,
-            dtype=pl.List(pl.Int64),
+            dtype=TOKEN_DTYPE,
         )
 
     for col in columns:
         lf = lf.with_columns(
             pl.col(col)
             .fill_null("")
-            .map_batches(tokenise_partition, return_dtype=pl.List(pl.Int64))
+            .map_batches(tokenise_partition, return_dtype=TOKEN_DTYPE)
             .alias(f"{col}{suffix}")
         )
         lf = lf.with_columns(
             pl.when(pl.col(col).is_null())
-            .then(pl.lit([], dtype=pl.List(pl.Int64)))
+            .then(pl.lit([], dtype=TOKEN_DTYPE))
             .otherwise(pl.col(f"{col}{suffix}"))
             .alias(f"{col}{suffix}")
         )

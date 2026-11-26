@@ -121,7 +121,7 @@ The `tokeniser=` and `embedder=` references are validated when the CLI parses
 the ops, so a malformed scheme or an unknown `builtin:` tokeniser name fails
 before the pipeline starts (no progress bar).
 
-`--op "tokenise:<cols>"` writes one `pl.List(pl.Int64)` column per source
+`--op "tokenise:<cols>"` writes one `pl.List(pl.UInt16)` column per source
 column, named `<col>_tokens` by default; `--op "embed:<cols>"` writes
 `<col>_embedding`. Pass `suffix=` inside the op to change the extension,
 e.g. `--op "tokenise:title,suffix=_tok"` writes `title_tok`. Constructor
