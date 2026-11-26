@@ -10,14 +10,21 @@ involved: it holds no model and no dataset.
 
 Contract notes:
 
-- RECONSTRUCT compares the model's argmax against the aligned target
-  ``y = x[offset:]`` (never ``x``). An offset target is the model's training
-  target, so it is the only correct "original".
+- ``target_offset`` is the training-target alignment (``y = x[target_offset:]``)
+  and defaults to ``dataset.config.offset``; it also decides the ``AUTO``
+  mode. RECONSTRUCT compares the model's argmax against that aligned target
+  (never ``x``), because the offset target is the model's training target and
+  the only correct "original".
+- ``n_prompt_tokens`` is the CONTINUATION prompt length and is independent of
+  the dataset offset: the prompt is ``x[:n_prompt_tokens]`` and the original is
+  ``x[n_prompt_tokens:]``, so both sides start at the same position whatever
+  the model was trained with.
 - Trailing padding is trimmed by the last real position (``target_mask``, or
   ``mask`` when absent), so a real token that happens to equal ``pad_id`` is
   preserved.
 - Generation is synchronous and read-only: ``torch.no_grad`` with the model's
-  previous training mode restored afterwards.
+  previous training mode restored afterwards. The continuation loop feeds the
+  running sequence unpadded, one example at a time.
 """
 
 from __future__ import annotations
@@ -42,8 +49,9 @@ logger = getLogger(__name__)
 class GenMode(StrEnum):
     """How a row is turned into a generated sequence.
 
-    ``AUTO`` picks ``RECONSTRUCT`` when the resolved offset is 0 (a plain
-    autoencoder) and ``CONTINUATION`` otherwise (an offset/next-token model).
+    ``AUTO`` picks ``RECONSTRUCT`` when the resolved target offset is 0 (a
+    plain autoencoder) and ``CONTINUATION`` otherwise (an offset/next-token
+    model). It never reads ``n_prompt_tokens``.
     """
 
     AUTO = "auto"
@@ -67,7 +75,9 @@ class ComparisonRow:
 class ShowcaseConfig(BaseModel):
     """Showcase settings carried on ``StrategyConfig.showcase``.
 
-    ``offset=None`` defers to ``dataset.config.offset``. ``seed`` fixes the
+    ``target_offset`` is the training-target alignment and defaults to
+    ``dataset.config.offset``. ``n_prompt_tokens`` is the continuation prompt
+    length, deliberately independent of the dataset offset. ``seed`` fixes the
     sampled panel so the same indices recur across runs over a reproducible
     dataset.
     """
@@ -77,7 +87,8 @@ class ShowcaseConfig(BaseModel):
     enabled: bool = True
     n_examples: int = 8
     mode: GenMode = GenMode.AUTO
-    offset: int | None = None
+    target_offset: int | None = None
+    n_prompt_tokens: int = 16
     max_new_tokens: int = 48
     seed: int = 0
     artifact_dir: str = "text-showcase"
@@ -109,19 +120,15 @@ def _dataset_config(dataset: Any) -> Any:
     return getattr(dataset, "config", None)
 
 
-def _resolve_offset(dataset: Any, offset: int | None) -> int:
-    if offset is not None:
-        return max(int(offset), 0)
+def _resolve_target_offset(dataset: Any, target_offset: int | None) -> int:
+    if target_offset is not None:
+        return max(int(target_offset), 0)
     return max(int(getattr(_dataset_config(dataset), "offset", 0)), 0)
 
 
-def _resolve_pad_id(dataset: Any) -> int:
-    return int(getattr(_dataset_config(dataset), "pad_token_id", 0))
-
-
-def _resolve_mode(mode: GenMode, offset: int) -> GenMode:
+def _resolve_mode(mode: GenMode, target_offset: int) -> GenMode:
     if mode is GenMode.AUTO:
-        return GenMode.RECONSTRUCT if offset == 0 else GenMode.CONTINUATION
+        return GenMode.RECONSTRUCT if target_offset == 0 else GenMode.CONTINUATION
     return mode
 
 
@@ -203,7 +210,7 @@ def _reconstruct(
     dataset: Any,
     index: int,
     *,
-    offset: int,
+    target_offset: int,
     epoch: int | None,
 ) -> ComparisonRow:
     batch = dataset[index]
@@ -213,7 +220,10 @@ def _reconstruct(
 
     mask = batch.mask.to(device)
     target_mask = _target_mask(batch).to(device)
-    prompt = _decode(tokenizer, _trim_to_real(batch.x.to(device)[:offset], mask[:offset]))
+    prompt = _decode(
+        tokenizer,
+        _trim_to_real(batch.x.to(device)[:target_offset], mask[:target_offset]),
+    )
     original = _decode(tokenizer, _trim_to_real(batch.y.to(device), target_mask))
     generated = _decode(tokenizer, _trim_to_real(preds, target_mask))
     return ComparisonRow(
@@ -233,34 +243,31 @@ def _continuation(
     dataset: Any,
     index: int,
     *,
-    offset: int,
+    n_prompt_tokens: int,
     max_new_tokens: int,
     epoch: int | None,
 ) -> ComparisonRow:
     batch = dataset[index]
     device = _model_device(model)
-    pad_id = _resolve_pad_id(dataset)
 
     x = batch.x.to(device)
     mask = batch.mask.to(device)
-    max_len = int(x.shape[0])
-    prompt_len = min(offset, max_len)
+    row_len = int(x.numel())
+    prompt_len = min(max(int(n_prompt_tokens), 0), row_len)
     seq = x[:prompt_len].clone()
     eos_id = getattr(tokenizer, "eos_token_id", None)
 
+    # Serial batch-of-one, no padding: the prompt is exactly the first
+    # ``n_prompt_tokens`` tokens and the running sequence grows one token at a
+    # time until it covers the original row, hits EOS, or reaches the cap.
     steps = 0
-    while prompt_len > 0 and steps < max_new_tokens and seq.numel() < max_len:
-        # Fixed-length input so a compiled model sees one graph shape; the
-        # running sequence occupies the leading real positions.
-        padded = torch.full((max_len,), pad_id, dtype=x.dtype, device=device)
-        padded[: seq.numel()] = seq
-        real = torch.zeros(max_len, dtype=torch.bool, device=device)
-        real[: seq.numel()] = True
+    while steps < max_new_tokens and seq.numel() < row_len:
+        real = torch.ones(seq.numel(), dtype=torch.bool, device=device)
         row_id = batch.id.reshape(1) if isinstance(batch.id, Tensor) else batch.id
         batched = TextSequenceBatch(
             id=row_id.to(device) if isinstance(row_id, Tensor) else row_id,
-            x=padded.reshape(1, -1),
-            y=padded.reshape(1, -1),
+            x=seq.reshape(1, -1),
+            y=seq.reshape(1, -1),
             mask=real.reshape(1, -1),
             target_mask=real.reshape(1, -1),
         )
@@ -273,9 +280,8 @@ def _continuation(
         )
         steps += 1
 
-    target_mask = _target_mask(batch).to(device)
     prompt = _decode(tokenizer, _trim_to_real(x[:prompt_len], mask[:prompt_len]))
-    original = _decode(tokenizer, _trim_to_real(batch.y.to(device), target_mask))
+    original = _decode(tokenizer, _trim_to_real(x[prompt_len:], mask[prompt_len:]))
     generated = _decode(tokenizer, seq[prompt_len:])
     return ComparisonRow(
         index=index,
@@ -295,17 +301,21 @@ def generate_from_rows(
     indices: Sequence[int],
     *,
     mode: GenMode,
-    offset: int | None = None,
+    target_offset: int | None = None,
+    n_prompt_tokens: int = 16,
     max_new_tokens: int = 48,
     epoch: int | None = None,
 ) -> list[ComparisonRow]:
     """Generate one :class:`ComparisonRow` per index, in order.
 
-    Rows are read straight from ``dataset[index]``. The model is switched to
-    eval mode and its previous training mode restored in a ``finally``.
+    Rows are read straight from ``dataset[index]``. ``target_offset`` aligns
+    the reconstruction target (defaulting to ``dataset.config.offset``);
+    ``n_prompt_tokens`` sets the continuation split and is independent of it.
+    The model is switched to eval mode and its previous training mode restored
+    in a ``finally``.
     """
-    resolved_offset = _resolve_offset(dataset, offset)
-    resolved_mode = _resolve_mode(GenMode(mode), resolved_offset)
+    resolved_target_offset = _resolve_target_offset(dataset, target_offset)
+    resolved_mode = _resolve_mode(GenMode(mode), resolved_target_offset)
     total = len(dataset)
 
     was_training = bool(getattr(model, "training", False))
@@ -324,7 +334,7 @@ def generate_from_rows(
                             tokenizer,
                             dataset,
                             index,
-                            offset=resolved_offset,
+                            n_prompt_tokens=n_prompt_tokens,
                             max_new_tokens=max_new_tokens,
                             epoch=epoch,
                         )
@@ -336,7 +346,7 @@ def generate_from_rows(
                             tokenizer,
                             dataset,
                             index,
-                            offset=resolved_offset,
+                            target_offset=resolved_target_offset,
                             epoch=epoch,
                         )
                     )

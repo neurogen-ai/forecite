@@ -170,16 +170,25 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             )
             return
         try:
-            indices = sample_indices(dataset, config.n_examples, seed=config.seed)
+            with_config = getattr(dataset, "with_config", None)
+            showcase_dataset = (
+                with_config(pad=False, truncate=False, silent=True)
+                if callable(with_config)
+                else dataset
+            )
+            indices = sample_indices(
+                showcase_dataset, config.n_examples, seed=config.seed
+            )
             if not indices:
                 return
             rows = generate_from_rows(
                 self.model,
                 self.tokenizer,
-                dataset,
+                showcase_dataset,
                 indices,
                 mode=config.mode,
-                offset=config.offset,
+                target_offset=config.target_offset,
+                n_prompt_tokens=config.n_prompt_tokens,
                 max_new_tokens=config.max_new_tokens,
                 epoch=epoch,
             )
