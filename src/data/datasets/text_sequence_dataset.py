@@ -12,7 +12,7 @@ import random
 from datetime import date, datetime
 from logging import getLogger
 from pathlib import Path
-from typing import Self, override
+from typing import Any, Self, override
 
 import polars as pl
 import torch
@@ -23,7 +23,12 @@ from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
     Dataset,
 )
 
-from data.datasets.ipc_cache import config_manifest, load_or_build, source_stamp
+from data.datasets.ipc_cache import (
+    POST_CACHE_FIELDS,
+    config_manifest,
+    load_or_build,
+    source_stamp,
+)
 from data.datasets.presence import assert_dataset_present
 from data.datasets.tensor_extract import tensor_extractor
 from data.datasets.truncation import (
@@ -59,6 +64,7 @@ class TextSequenceDatasetConfig(BaseModel):
     offset: int = 0
     name: str
     auto_remove: bool = False
+    silent: bool = False
     time_col: str | None = "publication_date"
     t_start: date | None = None
     t_end: date | None = None
@@ -108,6 +114,45 @@ def validate_special_token_dtype(
             f"(pl.Binary or pl.List(pl.Binary)) to avoid double special tokens; "
             f"got {dtype}"
         )
+
+
+CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
+    "truncate",
+    "truncate_method",
+    "silent",
+}
+
+
+def cache_manifest(
+    config: TextSequenceDatasetConfig,
+    *,
+    name: str,
+    dataset_class: str,
+    source: list[list[Any]],
+) -> dict[str, Any]:
+    """IPC manifest for :class:`TextSequenceDataset`.
+
+    ``truncate`` and ``truncate_method`` are excluded because only ``"drop"``
+    changes the cached frame: ``"truncate"`` and ``"random"`` keep every row
+    and truncate per item in ``__getitem__``. The effective behaviour is
+    recorded as ``drop_over_length`` instead, so a showcase copy built with
+    ``truncate=False`` fingerprints identically to the training dataset and
+    hits the same cache rather than rebuilding it. ``silent`` is a logging
+    flag and never shapes data. ``pad``/``pad_token_id`` are already excluded
+    by ``POST_CACHE_FIELDS``, so the ``pad=False`` copy also matches.
+    """
+    return config_manifest(
+        config,
+        exclude=CACHE_EXCLUDE,
+        extra={
+            "name": name,
+            "dataset_class": dataset_class,
+            "source": source,
+            "drop_over_length": bool(
+                config.truncate and config.truncate_method == "drop"
+            ),
+        },
+    )
 
 
 def offset_target(x: Tensor, *, offset: int, pad_token_id: int) -> Tensor:
@@ -250,6 +295,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 name=self.name,
                 col="x",
                 min_length=self.min_length,
+                silent=config.silent,
             )
 
             lf = apply_truncation_policy(
@@ -258,10 +304,14 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 limits={"x": self.max_len},
                 truncate=self.truncate,
                 method=config.truncate_method,
+                silent=config.silent,
             )
 
             if self.subsample is not None:
-                logger.info(f"{self.name}: taking {self.subsample} subsamples")
+                if not config.silent:
+                    logger.info(
+                        f"{self.name}: taking {self.subsample} subsamples"
+                    )
                 lf = lf.slice(0, self.subsample)
 
             return {stem: lf.select(column) for stem, column in parts.items()}
@@ -270,15 +320,14 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             name=self.name,
             columns=list(parts),
             build=build,
-            manifest=config_manifest(
+            manifest=cache_manifest(
                 config,
-                extra={
-                    "name": self.name,
-                    "dataset_class": type(self).__name__,
-                    "source": source_stamp(files),
-                },
+                name=self.name,
+                dataset_class=type(self).__name__,
+                source=source_stamp(files),
             ),
             auto_remove=config.auto_remove,
+            silent=config.silent,
         )
         self.df_x = frames["x"]
         self.df_id: pl.DataFrame | None = frames.get("id")
@@ -301,7 +350,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             if self.df_id is not None
             else None
         )
-        logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
+        if not config.silent:
+            logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
 
     def with_window(
         self,
@@ -312,6 +362,19 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         """Return a new dataset over the same source with updated time bounds."""
         new_config = self.config.model_copy(update={"t_start": t_start, "t_end": t_end})
         return type(self)(config=new_config, source=self.source)
+
+    def with_config(self, **updates: Any) -> Self:
+        """New dataset over the same source with config fields replaced.
+
+        The IPC cache is keyed on the manifest, so a copy that only changes
+        post-cache fields (``pad``, ``truncate``, ``silent``) reuses the
+        original cache instead of rebuilding it. The original dataset is left
+        untouched, so callers keep the training-time ``pad``/``truncate``
+        without re-reading the config.
+        """
+        return type(self)(
+            config=self.config.model_copy(update=updates), source=self.source
+        )
 
     def __len__(self) -> int:
         return len(self.df_x)

@@ -232,8 +232,13 @@ def describe_cache(path: Path) -> dict[str, Any]:
     }
 
 
-def _remove_cache(path: Path, name: str, reason: str) -> None:
-    """Log and delete an existing cache dir; called by both delete sites."""
+def _remove_cache(
+    path: Path, name: str, reason: str, *, silent: bool = False
+) -> None:
+    """Log and delete an existing cache dir; called by both delete sites.
+
+    ``silent`` suppresses the log line only; the directory is always removed.
+    """
     # Best-effort accounting: a part left truncated by an interrupted
     # ``sink_ipc`` must still be removable, since this branch exists to
     # absorb partial state.
@@ -246,11 +251,12 @@ def _remove_cache(path: Path, name: str, reason: str) -> None:
     except Exception as exc:
         rows = "unknown"
         parts = f"unreadable ({type(exc).__name__})"
-    logger.info(
-        f"{name}: cache deleted reason={reason} rows={rows} "
-        f"parts={parts} size={_human_bytes(_dir_size(path))} "
-        f"written_at={_written_at(path)}"
-    )
+    if not silent:
+        logger.info(
+            f"{name}: cache deleted reason={reason} rows={rows} "
+            f"parts={parts} size={_human_bytes(_dir_size(path))} "
+            f"written_at={_written_at(path)}"
+        )
     shutil.rmtree(path)
 
 
@@ -288,6 +294,7 @@ def load_or_build(
     build: Callable[[], Mapping[str, pl.LazyFrame]],
     manifest: Mapping[str, Any],
     auto_remove: bool,
+    silent: bool = False,
 ) -> dict[str, pl.DataFrame]:
     """Return a memory-mapped DataFrame per requested column group.
 
@@ -295,10 +302,14 @@ def load_or_build(
     file and a matching ``manifest.json`` exist and ``auto_remove`` is False.
     Otherwise (re)builds every part with ``sink_ipc``. ``build`` is only
     invoked when a rebuild is required, so no source work is done on a hit.
+
+    ``silent`` suppresses the cache created/hit/deleted log lines for callers
+    that do not want them in the log (the text-showcase dataset copy). Default
+    False keeps every existing caller unchanged.
     """
     path = hot_path(name)
     if path.exists() and auto_remove:
-        _remove_cache(path, name, reason="auto_remove")
+        _remove_cache(path, name, reason="auto_remove", silent=silent)
     complete = path.exists() and all(
         (path / f"{column}.ipc").exists() for column in columns
     )
@@ -306,7 +317,7 @@ def load_or_build(
         complete = False
     if not complete:
         if path.exists():
-            _remove_cache(path, name, reason="stale or incomplete")
+            _remove_cache(path, name, reason="stale or incomplete", silent=silent)
         parts = build()
         missing = set(columns) - set(parts)
         if missing:
@@ -316,17 +327,18 @@ def load_or_build(
         rows_written = _build(path, parts, manifest)
         # Every part is a column of the same frame, so they share a row count;
         # report that count once and the per-part breakdown alongside it.
-        logger.info(
-            f"{name}: cache created rows={next(iter(rows_written.values()), 0)} "
-            f"parts={rows_written} size={_human_bytes(_dir_size(path))} "
-            f"written_at={_written_at(path)}"
-        )
+        if not silent:
+            logger.info(
+                f"{name}: cache created rows={next(iter(rows_written.values()), 0)} "
+                f"parts={rows_written} size={_human_bytes(_dir_size(path))} "
+                f"written_at={_written_at(path)}"
+            )
 
     frames = {
         column: pl.read_ipc(path / f"{column}.ipc", memory_map=True)
         for column in columns
     }
-    if complete:
+    if complete and not silent:
         # Read the previous stamp before it is overwritten below.
         previous_read = _read_last_read(path)
         rows_read = {column: len(frame) for column, frame in frames.items()}

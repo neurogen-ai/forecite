@@ -52,6 +52,7 @@ def apply_min_length(
     name: str,
     col: str,
     min_length: int,
+    silent: bool = False,
 ) -> pl.LazyFrame:
     """Drop rows whose ``col`` row-length is below ``min_length``.
 
@@ -67,9 +68,10 @@ def apply_min_length(
     schema = lf.collect_schema()
     short = length_expr(col, schema[col]) < min_length
     n_short: int | None = lf.select(short.sum()).collect(engine="streaming").item()
-    logger.info(
-        f"{name}: dropping {n_short} rows shorter than {min_length} tokens in {col}"
-    )
+    if not silent:
+        logger.info(
+            f"{name}: dropping {n_short} rows shorter than {min_length} tokens in {col}"
+        )
     return lf.filter(~short)
 
 
@@ -80,6 +82,7 @@ def apply_truncation_policy(
     limits: Mapping[str, int],
     truncate: bool = True,
     method: TruncateMethod,
+    silent: bool = False,
 ) -> pl.LazyFrame:
     """Apply the truncation policy to ``lf`` and log affected row counts.
 
@@ -102,10 +105,12 @@ def apply_truncation_policy(
     n_over: int | None = lf.select(over.sum()).collect(engine="streaming").item()
 
     if method == "drop":
-        logger.info(f"{name}: dropping {n_over} rows exceeding {dict(limits)}")
+        if not silent:
+            logger.info(f"{name}: dropping {n_over} rows exceeding {dict(limits)}")
         return lf.filter(~over)
 
-    logger.info(
-        f"{name}: {n_over} rows exceed {dict(limits)} and will be truncated per item. Method: {method}"
-    )
+    if not silent:
+        logger.info(
+            f"{name}: {n_over} rows exceed {dict(limits)} and will be truncated per item. Method: {method}"
+        )
     return lf
