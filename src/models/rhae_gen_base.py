@@ -702,8 +702,6 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
         self.device = device
         self.dtype = dtype
         self._tokenizer: RHLMTokenizer | None = None
-        # Inference-output selection. These override the config defaults and
-        # drive the dynamic ``output_shape`` used to build the polars dtype.
         self.output: str = cfg.output if output is None else output
         self.n_cycles: int = len(cfg.block_widths)
         assert cfg.n_out == cfg.vocab_size, "Vocab size should == n_out"
@@ -778,23 +776,6 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
                 )
                 for _ in cfg.block_widths
             ]
-        )
-
-    @property
-    def output_shape(self) -> tuple[int, ...]:
-        """Stored-value shape for ``self.output`` and ``self.hidden_cutoff``.
-
-        Derived from the config (``d_model``, ``max_len``, ``block_widths``,
-        ``n_cycles``) without running the model, so the embedding pipeline can
-        build a static polars ``Array`` dtype before ``encode`` is called.
-        """
-        return output_shape_for(
-            output=self.output,
-            hidden_cutoff=self.hidden_cutoff,
-            n_cycles=self.cfg.n_cycles,
-            d_model=self.cfg.d_model,
-            max_len=self.cfg.max_len,
-            block_widths=self.cfg.block_widths,
         )
 
     def _encode(self, x: Tensor, masks: list[Tensor | None], i: int = 0) -> Tensor:
