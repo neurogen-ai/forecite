@@ -252,10 +252,12 @@ def test_continuation_stops_on_eos() -> None:
         dataset,
         [0],
         mode=GenMode.CONTINUATION,
+        n_prompt_tokens=1,
         max_new_tokens=5,
     )[0]
 
     assert row.prompt == "a"
+    assert row.original == "b c"
     assert row.generated == "b"
 
 
@@ -270,6 +272,7 @@ def test_continuation_respects_max_new_tokens() -> None:
         dataset,
         [0],
         mode=GenMode.CONTINUATION,
+        n_prompt_tokens=1,
         max_new_tokens=3,
     )[0]
 
@@ -287,6 +290,7 @@ def test_generation_restores_training_mode() -> None:
         dataset,
         [0],
         mode=GenMode.CONTINUATION,
+        n_prompt_tokens=1,
         max_new_tokens=1,
     )
     assert was_training.training is True
@@ -299,6 +303,7 @@ def test_generation_restores_training_mode() -> None:
         dataset,
         [0],
         mode=GenMode.CONTINUATION,
+        n_prompt_tokens=1,
         max_new_tokens=1,
     )
     assert was_eval.training is False
@@ -322,9 +327,45 @@ def test_auto_mode_picks_mode_from_offset() -> None:
         continuation_dataset,
         [0],
         mode=GenMode.AUTO,
+        n_prompt_tokens=1,
         max_new_tokens=1,
     )[0]
     assert continuation.mode == "continuation"
+
+
+def test_continuation_prompt_is_independent_of_dataset_offset() -> None:
+    """``n_prompt_tokens`` sets the split; the dataset offset does not."""
+    batch = _reconstruct_batch()  # x=[a,b,c,pad,pad]
+    model = ScriptedModel([2, 4])  # emits "b", then EOS
+
+    row_one = generate_from_rows(
+        model,
+        RawTokenizer(),
+        StubDataset([batch], offset=1),
+        [0],
+        mode=GenMode.CONTINUATION,
+        n_prompt_tokens=2,
+        max_new_tokens=5,
+    )[0]
+    model.calls = 0
+    row_zero = generate_from_rows(
+        model,
+        RawTokenizer(),
+        StubDataset([batch], offset=0),
+        [0],
+        mode=GenMode.CONTINUATION,
+        n_prompt_tokens=2,
+        max_new_tokens=5,
+    )[0]
+
+    assert row_one.prompt == "a b"
+    assert row_one.original == "c"
+    assert row_one.generated == "b"
+    assert (row_zero.prompt, row_zero.original, row_zero.generated) == (
+        row_one.prompt,
+        row_one.original,
+        row_one.generated,
+    )
 
 
 def test_sanitize_text_replaces_control_chars() -> None:
@@ -404,13 +445,13 @@ def test_showcase_config_subtree_is_never_logged() -> None:
     """A populated ShowcaseConfig must not trip the bare-key collision.
 
     Without the ``showcase`` entry in ``params._NEVER_LOG_KEYS`` the config's
-    ``offset`` and ``seed`` collide with the dataset offset and experiment
-    seed, and ``collect_scalars`` raises KeyError at run start.
+    ``seed`` collides with the experiment seed and ``collect_scalars`` raises
+    KeyError at run start.
     """
     from training.tracking.params import collect_scalars
 
     leaves = collect_scalars(
-        ("strategy", {"showcase": ShowcaseConfig(offset=1, seed=42)}),
+        ("strategy", {"showcase": ShowcaseConfig(target_offset=1, seed=42)}),
         ("train.dataset", {"offset": 0}),
         ("experiment_scalars", {"seed": 0}),
     )
@@ -418,6 +459,67 @@ def test_showcase_config_subtree_is_never_logged() -> None:
     assert not any(origin.startswith("strategy.showcase") for origin in leaves)
     assert "train.dataset.offset" in leaves
     assert "experiment_scalars.seed" in leaves
+
+
+def test_cache_manifest_ignores_per_item_truncation() -> None:
+    """``truncate``/``random`` and ``truncate=False`` share one cached frame.
+
+    Only ``method="drop"`` removes rows, so the showcase copy built with
+    ``truncate=False`` must fingerprint identically and hit the same cache.
+    """
+    from data.datasets.text_sequence_dataset import (
+        TextSequenceDatasetConfig,
+        cache_manifest,
+    )
+
+    common = {"name": "val", "dataset_class": "TextSequenceDataset", "source": []}
+    base = {"loc": "dummy", "name": "val", "x": ["a"], "max_len": 8, "pad_token_id": 0}
+
+    random_trunc = TextSequenceDatasetConfig(
+        **base, truncate=True, truncate_method="random"
+    )
+    no_trunc = TextSequenceDatasetConfig(**base, truncate=False)
+    drop_trunc = TextSequenceDatasetConfig(
+        **base, truncate=True, truncate_method="drop"
+    )
+
+    assert cache_manifest(random_trunc, **common) == cache_manifest(
+        no_trunc, **common
+    )
+    assert cache_manifest(random_trunc, **common) != cache_manifest(
+        drop_trunc, **common
+    )
+
+
+def test_with_config_returns_distinct_dataset(monkeypatch) -> None:
+    """``with_config`` copies the dataset and leaves the original untouched."""
+    from data.datasets.text_sequence_dataset import (
+        TextSequenceDataset,
+        TextSequenceDatasetConfig,
+    )
+
+    def fake_init(self, *, config, source):
+        self.config = config
+        self.source = source
+
+    monkeypatch.setattr(TextSequenceDataset, "__init__", fake_init)
+
+    original = object.__new__(TextSequenceDataset)
+    original.config = TextSequenceDatasetConfig(
+        loc="dummy", name="val", x=["a"], max_len=8, pad_token_id=0
+    )
+    original.source = object()
+
+    copy = original.with_config(pad=False, truncate=False, silent=True)
+
+    assert copy is not original
+    assert copy.config.pad is False
+    assert copy.config.truncate is False
+    assert copy.config.silent is True
+    assert copy.config.name == "val"
+    assert copy.source is original.source
+    assert original.config.pad is True
+    assert original.config.truncate is True
 
 
 class _EvalLoader:
