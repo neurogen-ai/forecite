@@ -14,6 +14,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from training.optimizers.specs import OptimizerSpec
 from training.schedulers import LRSchedulerSpec
 from training.tracking.base import MetricTracker
+from training.tracking.text_showcase import ShowcaseConfig
 
 T_Batch = TypeVar("T_Batch")
 
@@ -38,6 +39,8 @@ class Strategy(Protocol[T_Batch]):
     def validation_step(self, batch: T_Batch) -> float: ...
 
     def flush_metrics(self) -> None: ...
+
+    def showcase(self, *, dataset: Any, epoch: int | None = None) -> None: ...
 
     def close(self) -> None: ...
 
@@ -71,6 +74,10 @@ class StrategyConfig(BaseModel):
     examples_per_epoch: int
     accumulation_steps: int = 1
     mat_mul_precision: str = "high"
+    # Qualitative generated-text panel settings. ``None`` (the default) leaves
+    # existing runs and param collection unchanged; text strategies fall back
+    # to ``ShowcaseConfig()`` defaults.
+    showcase: ShowcaseConfig | None = None
 
 
 class BaseStrategy(ABC, Generic[T_Batch]):
@@ -145,6 +152,15 @@ class BaseStrategy(ABC, Generic[T_Batch]):
 
         Strategies that compute metrics on a background worker override this
         so the engine can drain them before ``report``/``clear``.
+        """
+        return
+
+    def showcase(self, *, dataset: Any, epoch: int | None = None) -> None:  # noqa: ARG002
+        """Stage a qualitative generated-text panel (default: nothing to do).
+
+        Text-sequence strategies override this to pull rows from ``dataset``
+        and buffer them for one artifact. Called by the engine at the end of
+        validation, before the tracker's corpus scoring.
         """
         return
 

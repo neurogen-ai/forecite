@@ -390,6 +390,12 @@ def run_eval_pipeline(
             if job.end_date is not None and current_t_start >= job.end_date:
                 break
 
+        # Flush strategy-owned artifacts (the text showcase accumulates rows
+        # across windows and renders once). The eval path never calls
+        # ``engine.fit``, so ``close`` must happen here or the artifact is
+        # dropped and the strategy is leaked.
+        exp.strategy.close()
+
     if job.clean_up:
         shutil.rmtree(temp_root / job.run_id, ignore_errors=True)
 

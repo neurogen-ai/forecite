@@ -1,7 +1,11 @@
 import math
 import sys
+import tempfile
+from logging import getLogger
+from pathlib import Path
 from typing import Protocol, TypeVar, cast
 
+import mlflow
 import torch
 from rouge_score import rouge_scorer
 from torch import Tensor
@@ -9,8 +13,17 @@ from torch import Tensor
 # from torchviz import make_dot
 from data.datasets.types import TextSequenceBatch
 from data.tokenisers import load_tokenizer
+from training.tracking.text_showcase import (
+    ComparisonRow,
+    ShowcaseConfig,
+    generate_from_rows,
+    render_comparison_html,
+    sample_indices,
+)
 
 from .base import BaseStrategy, StrategyConfig
+
+logger = getLogger(__name__)
 
 
 def make_hook(name):
@@ -85,6 +98,10 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         # it decodes and scores buffered predictions with.
         self.tracker.set_scorer(self.tokenizer, self.rouge)
 
+        # Qualitative generated-text panel settings; ``None`` means defaults.
+        self.showcase_config: ShowcaseConfig = config.showcase or ShowcaseConfig()
+        self._showcase_rows: list[ComparisonRow] = []
+
     def move_to_device(self, batch: TextSequenceBatch) -> TextSequenceBatch:
         """Move a NamedTuple batch to the strategy device via the CUDA stream."""
         batch_type = type(batch)
@@ -134,6 +151,79 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         self.tracker.buffer_predictions(
             prefix=prefix, preds=preds, targets=batch.y
         )
+
+    def showcase(self, *, dataset, epoch: int | None = None) -> None:
+        """Stage a comparison panel pulled straight from ``dataset`` rows.
+
+        Triggered by the engine at the end of validation, before the tracker's
+        corpus scoring (which can be slow on large validation sets). Rows are
+        buffered and rendered into one HTML artifact by :meth:`close`. Never
+        raises: a showcase failure must not fail the run.
+        """
+        config = self.showcase_config
+        if not config.enabled:
+            return
+        model_cfg = getattr(self.model, "cfg", None)
+        if getattr(model_cfg, "tokenizer_name", None) is None:
+            logger.warning(
+                "text showcase skipped: model declares no tokenizer_name"
+            )
+            return
+        try:
+            indices = sample_indices(dataset, config.n_examples, seed=config.seed)
+            if not indices:
+                return
+            rows = generate_from_rows(
+                self.model,
+                self.tokenizer,
+                dataset,
+                indices,
+                mode=config.mode,
+                offset=config.offset,
+                max_new_tokens=config.max_new_tokens,
+                epoch=epoch,
+            )
+            self._showcase_rows.extend(rows)
+        except Exception:
+            logger.exception(
+                "text showcase failed for epoch %s; continuing", epoch
+            )
+
+    def close(self) -> None:
+        """Flush the staged showcase artifact, then release resources."""
+        self._flush_showcase()
+        super().close()
+
+    def _flush_showcase(self) -> None:
+        """Render every staged row into one HTML artifact on the active run."""
+        rows = self._showcase_rows
+        if not rows:
+            return
+        try:
+            if mlflow.active_run() is None:
+                logger.warning(
+                    "No active MLflow run; dropping %d showcase rows", len(rows)
+                )
+                return
+            document = render_comparison_html(
+                rows,
+                title=f"{type(self.model).__name__} text showcase",
+                subtitle=(
+                    "Original is the aligned training target; generated is the "
+                    "model's output. Differences are tinted."
+                ),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "comparisons.html"
+                path.write_text(document, encoding="utf-8")
+                mlflow.log_artifact(
+                    str(path),
+                    artifact_path=self.showcase_config.artifact_dir,
+                )
+        except Exception:
+            logger.exception("failed to write text showcase artifact")
+        finally:
+            rows.clear()
 
     def training_step(self, batch: TextSequenceBatch) -> float:
         """One training step: forward, backward, optimizer step, logging."""

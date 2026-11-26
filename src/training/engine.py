@@ -176,6 +176,13 @@ class Engine[T_Batch: _HasBatchSize]:
 
         # Drain val metrics before the tracker reduces the epoch.
         strategy.flush_metrics()
+        # Stage the qualitative showcase panel before the tracker's corpus
+        # scoring, which can be slow on large validation sets. Generation is
+        # synchronous and cannot fail the run. ``getattr`` keeps test doubles
+        # without the hook working.
+        showcase = getattr(strategy, "showcase", None)
+        if callable(showcase):
+            showcase(dataset=loader.dataset, epoch=epoch)
         self.experiment.tracker.calc_metrics(prefix="val", step=epoch)
 
     def fit(self, *, start_epoch: int, run_id: str) -> dict[str, float] | None:
