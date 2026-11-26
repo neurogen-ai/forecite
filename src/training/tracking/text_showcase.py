@@ -24,7 +24,10 @@ Contract notes:
   preserved.
 - Generation is synchronous and read-only: ``torch.no_grad`` with the model's
   previous training mode restored afterwards. The continuation loop feeds the
-  running sequence unpadded, one example at a time.
+  running sequence unpadded, one example at a time. Block-aligned padding is
+  the model's inference job (``RHAEGenBase.forward`` pads internally at eval
+  time and returns shifted logits whose last position is the next token), so
+  the helper never re-pads a prompt.
 """
 
 from __future__ import annotations
@@ -225,6 +228,8 @@ def _reconstruct(
         _trim_to_real(batch.x.to(device)[:target_offset], mask[:target_offset]),
     )
     original = _decode(tokenizer, _trim_to_real(batch.y.to(device), target_mask))
+    # ``preds`` may carry one extra next-token position beyond the target span;
+    # trimming by the last real target position drops it.
     generated = _decode(tokenizer, _trim_to_real(preds, target_mask))
     return ComparisonRow(
         index=index,
@@ -271,7 +276,9 @@ def _continuation(
             mask=real.reshape(1, -1),
             target_mask=real.reshape(1, -1),
         )
-        next_logits = model.forward(batched).logits.detach()[0, seq.numel() - 1]
+        # Inference logits are shifted (position j predicts x[j +
+        # target_offset]); the last returned position is the next token.
+        next_logits = model.forward(batched).logits.detach()[0, -1]
         next_id = int(next_logits.argmax().item())
         if eos_id is not None and next_id == int(eos_id):
             break
