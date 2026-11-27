@@ -79,8 +79,19 @@ Start from `transformer_class.py` or `graph_embed_class.py`. The usual shape:
 
 ### Example skeleton
 
+`NumericsConfig` precision and reduction fields default to `None`, which leaves
+torch's own default in place; set a concrete value only when the run needs a
+non-default numeric contract. Autocast is off by default and, when enabled,
+targets `autocast_dtype` independently of the compute `dtype`.
+
 ```python
 experiment_name: str = "My-experiment-v1"
+
+NUMERICS = NumericsConfig(
+    dtype="bf16",
+    matmul_fp32_precision="tf32",
+    allow_bf16_reduced_precision_reduction=False,
+)
 
 def build(runtime, env):
     device, dtype = runtime.device, NUMERICS.torch_dtype

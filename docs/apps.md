@@ -220,13 +220,19 @@ that is not a file raises a parameter error. This is how `tune` feeds each
 temp config to its train launches; it can also be used directly for a one-off
 run against a hand-written config variant.
 
-Compute numerics (compute dtype, float32 matmul precision, and
-`allow_bf16_reduced_precision_reduction`) are experiment-level. Declare them as
-a `NumericsConfig` in the experiment's instance config; `train` has no
-`--dtype` option. An experiment that declares `NumericsConfig` uses that dtype
-for model, tracker, and eval, so a resumed run keeps the original numerics.
-fp16 ships with a warning, not an error: the training loop has no autocast or
-`GradScaler`.
+Compute numerics are experiment-level. Declare a `NumericsConfig` in the
+experiment's instance config; `train` has no `--dtype` option. It carries the
+compute dtype, the optional fp32 precision and reduced-precision reduction
+flags, and the autocast policy. Precision and reduction fields default to
+`None`, which leaves torch's own default in place; set a concrete value only
+when the run needs a non-default numeric contract. Autocast is off by default;
+set `autocast=True` (and optionally `autocast_dtype`) to autocast the forward
+and loss. An experiment that declares `NumericsConfig` uses that dtype for
+model, tracker, and eval, so a resumed run keeps the original numerics. fp16
+ships with a warning, not an error: the training loop has no `GradScaler`.
+Unset precision fields are logged as the param value `TORCH DEFAULT`, with
+`torch_version` logged alongside so the marker resolves against a concrete
+build.
 
 ### Early stopping
 

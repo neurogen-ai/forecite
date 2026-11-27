@@ -95,13 +95,15 @@ construction. The contract is the `Strategy` protocol in `base.py`
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
   strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
   stream, device, `examples_per_epoch`, `accumulation_steps` (default 1), and
-  `numerics` (`NumericsConfig`: compute dtype, float32 matmul precision, and
-  `allow_bf16_reduced_precision_reduction`). Runtime values like device are
-  injected; experiment-relevant values come from the experiment module.
+  `numerics` (`NumericsConfig`: compute dtype, optional fp32 precision and
+  reduced-precision reduction flags, and the autocast policy). Runtime values
+  like device are injected; experiment-relevant values come from the experiment
+  module.
 - **`BaseStrategy`** - shared machinery: applies the experiment's `NumericsConfig`
-  (float32 matmul precision and the bf16 reduced-precision reduction flag),
-  builds the optimizer/scheduler from specs, resets per-epoch counters in
-  `start_epoch`, moves nested batch objects to device non-blocking, and restores
+  (skipping unset precision fields so torch's defaults stay in place), exposes
+  `numerics_context()` for strategies to wrap their forward+loss, builds the
+  optimizer/scheduler from specs, resets per-epoch counters in `start_epoch`,
+  moves nested batch objects to device non-blocking, and restores
   optimizer/scheduler state on resume (accepting live objects or raw state dicts).
 - **`ClassificationStrategy`** - the concrete binary-classification strategy.
   Batch layout protocol: `(id, x, y, mask, weight)` tensors; model output must
@@ -110,9 +112,11 @@ construction. The contract is the `Strategy` protocol in `base.py`
 Its training step does: stash targets in the tracker, move batch to device under
 the CUDA stream, forward, compute loss, divide by `accumulation_steps`, backward,
 and take an optimizer step every `accumulation_steps` batches (or at the last
-partial step of the epoch). Loss and detached logits/probs go into the tracker;
-per-batch loss is also logged as `train_loss-batch`. Validation steps run under
-`torch.no_grad()` with `val_*` prefixes.
+partial step of the epoch). The forward and loss run inside
+`numerics_context()`, so autocast is explicitly disabled unless the run enables
+it. Loss and detached logits/probs go into the tracker; per-batch loss is also
+logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
+the same numerics context, with `val_*` prefixes.
 
 New task types mean new strategies: implement `BaseStrategy` for the batch/model
 protocol you need, following `classification.py`.
