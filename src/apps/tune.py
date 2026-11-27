@@ -343,8 +343,8 @@ def _passthrough(
     """The AD7 whitelist: exactly these train flags, nothing else.
 
     ``--runtime`` is forwarded when given so a sweep can dispatch its train
-    runs to Modal; ``--dtype`` and ``--compile`` stay cut (plan v2.6a /
-    proposal AD7).
+    runs to Modal; ``--compile`` stays cut (plan v2.6a / proposal AD7).
+    Numerics are experiment-level now, so there is no ``--dtype`` to forward.
     """
     args: list[str] = []
     args.append("--progress" if progress else "--no-progress")
