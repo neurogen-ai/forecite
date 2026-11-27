@@ -89,8 +89,8 @@ experiment_name: str = "My-experiment-v1"
 
 NUMERICS = NumericsConfig(
     dtype="bf16",
-    matmul_fp32_precision="tf32",
-    allow_bf16_reduced_precision_reduction=False,
+    # matmul_fp32_precision="tf32",
+    # allow_bf16_reduced_precision_reduction=False,
 )
 
 def build(runtime, env):

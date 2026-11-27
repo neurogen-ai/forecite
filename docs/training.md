@@ -94,11 +94,11 @@ construction. The contract is the `Strategy` protocol in `base.py`
 
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
   strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
-  stream, device, `examples_per_epoch`, `accumulation_steps` (default 1), and
-  `numerics` (`NumericsConfig`: compute dtype, optional fp32 precision and
-  reduced-precision reduction flags, and the autocast policy). Runtime values
-  like device are injected; experiment-relevant values come from the experiment
-  module.
+  stream, device, `examples_per_epoch`, `accumulation_steps` (default 1),
+  `showcase`, and `numerics` (`NumericsConfig`: compute dtype, optional fp32
+  precision and reduced-precision reduction flags, and the autocast policy).
+  Runtime values like device are injected; experiment-relevant values come from
+  the experiment module.
 - **`BaseStrategy`** - shared machinery: applies the experiment's `NumericsConfig`
   (skipping unset precision fields so torch's defaults stay in place), exposes
   `numerics_context()` for strategies to wrap their forward+loss, builds the

@@ -21,10 +21,11 @@ v2.4.1.md). This is the standing rule for any new dtype work.
   conv-specific value overrides the all-ops value for conv. A conv value that
   differs from the all-ops value logs a warning, as does an IEEE all-ops
   value with a TF32 conv value (the conv ops stay TF32).
-- Autocast is off by default. Strategies wrap only their forward and loss in
-  `numerics_context()`, which yields an explicitly autocast-disabled region
-  when `autocast=False`. An experiment can set `autocast=True` to autocast
-  to `autocast_dtype`, independent of the compute `dtype`; backward runs
+- Autocast is off by default. Strategies wrap their forward, loss, and any
+  showcase generation in `numerics_context()`, which yields an explicitly
+  autocast-disabled region when `autocast=False`. An experiment can set
+  `autocast=True` to autocast to `autocast_dtype`, independent of the compute
+  `dtype`; backward runs
   outside the region. `autocast_dtype="fp16"` warns because there is no
   GradScaler, and an autocast dtype that matches the compute dtype warns
   because autocast is likely a no-op.

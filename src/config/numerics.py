@@ -43,8 +43,10 @@ class NumericsConfig(BaseModel):
     """The numeric contract of a run: dtype, fp32 precision, reductions, autocast.
 
     The precision and reduction fields default to ``None``: ``apply`` then skips
-    the corresponding torch setter, leaving torch's own default in place. That
-    is behaviour-preserving until an experiment opts into a concrete value. Use
+    the corresponding torch setter, leaving torch's own default in place. For
+    matmul this is torch's default precision, which may differ from the previous
+    ``mat_mul_precision="high"`` default. An experiment opts into a different
+    contract by setting a concrete value. Use
     ``matmul_fp32_precision="bf16"`` plus
     ``allow_bf16_reduced_precision_reduction=False`` for full-precision bf16
     accumulation at some throughput cost.
