@@ -85,6 +85,7 @@ def test_suffix_rules_table_shape():
         "embed_dim",
         "batch_size",
         "examples",
+        "dtype",
         "name",
         "t_start",
         "t_end",

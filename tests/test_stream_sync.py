@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import torch
 
+from config.numerics import NumericsConfig
 import training.strategies.base  # noqa: F401 — breaks circular import
 from training.strategies.base import BaseStrategy
 from training.strategies.text_sequence import TextSequenceStrategy
@@ -70,6 +71,7 @@ def _stub_config(stream: object) -> SimpleNamespace:
         stream=stream,
         accumulation_steps=1,
         examples_per_epoch=1,
+        numerics=NumericsConfig(),
     )
 
 

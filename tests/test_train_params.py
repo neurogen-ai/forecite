@@ -349,6 +349,7 @@ def test_resolve_keys_is_pure_in_suffix_table_terms():
         "embed_dim",
         "batch_size",
         "examples",
+        "dtype",
         "name",
         "t_start",
         "t_end",
