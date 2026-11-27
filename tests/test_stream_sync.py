@@ -77,9 +77,11 @@ def _stub_config(stream: object) -> SimpleNamespace:
 
 def test_init_stores_underlying_stream_from_stream_context() -> None:
     h2d_stream = object()
-    strategy = _StubStrategy(_stub_config(torch.cuda.stream(h2d_stream)))
+    config = _stub_config(torch.cuda.stream(h2d_stream))
+    strategy = _StubStrategy(config)
 
     assert strategy._cuda_stream is h2d_stream
+    assert strategy.numerics is config.numerics
 
 
 def test_init_stores_none_for_nullcontext() -> None:

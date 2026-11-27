@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Generic, Protocol, TypeVar, cast, runtime_checkable
 
 import torch
@@ -92,6 +92,7 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         config.numerics.apply()
 
         self.config = config
+        self.numerics = config.numerics
         self.model = config.model
         self.loss_fn = config.loss_fn
         self.tracker = config.tracker
@@ -120,6 +121,18 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         """
         if self._cuda_stream is not None:
             torch.cuda.current_stream().wait_stream(self._cuda_stream)
+
+    def numerics_context(self) -> AbstractContextManager[None]:
+        """Return this run's autocast region for forward + loss.
+
+        ``NumericsConfig.autocast_context`` owns the policy: ``autocast=False``
+        yields an explicitly autocast-disabled region, ``autocast=True`` casts
+        to ``autocast_dtype``. The device type comes from ``self.device`` so
+        CPU and CUDA runs get the matching region. Strategies wrap only their
+        precision-sensitive forward/backward-adjacent region; the engine stays
+        numerics-agnostic.
+        """
+        return self.numerics.autocast_context(self.device.type)
 
     def configure_optimizers(self) -> tuple[Optimizer, LRScheduler]:
         """Build optimizer + scheduler from the injected specs (F4/J2)."""

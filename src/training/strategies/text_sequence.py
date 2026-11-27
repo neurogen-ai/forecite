@@ -187,17 +187,18 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             )
             if not indices:
                 return
-            rows = generate_from_rows(
-                self.model,
-                self.tokenizer,
-                showcase_dataset,
-                indices,
-                mode=config.mode,
-                target_offset=config.target_offset,
-                n_prompt_tokens=config.n_prompt_tokens,
-                max_new_tokens=config.max_new_tokens,
-                epoch=epoch,
-            )
+            with self.numerics_context():
+                rows = generate_from_rows(
+                    self.model,
+                    self.tokenizer,
+                    showcase_dataset,
+                    indices,
+                    mode=config.mode,
+                    target_offset=config.target_offset,
+                    n_prompt_tokens=config.n_prompt_tokens,
+                    max_new_tokens=config.max_new_tokens,
+                    epoch=epoch,
+                )
             self._showcase_rows.extend(rows)
         except Exception:
             logger.exception(
@@ -281,8 +282,9 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         #
         batch = self.move_to_device(batch)
 
-        out = cast(_ForwardOutput, self.model.forward(batch))
-        loss = self.loss_fn(out, batch)
+        with self.numerics_context():
+            out = cast(_ForwardOutput, self.model.forward(batch))
+            loss = self.loss_fn(out, batch)
         loss_cpu = loss.detach().clone()
 
         #        dot = make_dot(loss, params=dict(self.model.named_parameters()))
@@ -332,7 +334,7 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
 
         batch = self.move_to_device(batch)
 
-        with torch.no_grad():
+        with torch.no_grad(), self.numerics_context():
             out = cast(_ForwardOutput, self.model.forward(batch))
             loss = self.loss_fn(out, batch)
             loss_cpu = loss.detach().clone()

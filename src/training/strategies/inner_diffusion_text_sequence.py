@@ -95,12 +95,12 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
         batch = self.move_to_device(batch)
 
         times = self._sample_times()
-        out = cast(_DiffusionOutput, self.model.forward(batch, times))
-        ce_loss = self.loss_fn(out, batch)
+        with self.numerics_context():
+            out = cast(_DiffusionOutput, self.model.forward(batch, times))
+            ce_loss = self.loss_fn(out, batch)
+            diffusion_loss = getattr(out, "diffusion_loss", None)
+            loss = ce_loss if diffusion_loss is None else ce_loss + diffusion_loss
         ce_loss_cpu = ce_loss.detach().clone()
-
-        diffusion_loss = getattr(out, "diffusion_loss", None)
-        loss = ce_loss if diffusion_loss is None else ce_loss + diffusion_loss
         loss_cpu = loss.detach().clone()
 
         loss = loss / self.accumulation_steps
@@ -150,7 +150,7 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
 
         batch = self.move_to_device(batch)
 
-        with torch.no_grad():
+        with torch.no_grad(), self.numerics_context():
             out = cast(_DiffusionOutput, self.model.forward(batch))
             loss = self.loss_fn(out, batch)
             loss_cpu = loss.detach().clone()

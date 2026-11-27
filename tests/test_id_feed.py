@@ -10,6 +10,7 @@ from contextlib import nullcontext
 
 import torch
 
+from config.numerics import NumericsConfig
 from data.datasets.types import TokenBatch
 from strategies.classification import ClassificationStrategy
 
@@ -66,6 +67,7 @@ def _make_strategy() -> tuple[ClassificationStrategy, RecordingTracker]:
     """
     tracker = RecordingTracker()
     strategy = object.__new__(ClassificationStrategy)
+    strategy.numerics = NumericsConfig()
     strategy.model = StubModel(torch.zeros(2, 1))
     strategy.loss_fn = StubLoss()
     strategy.tracker = tracker

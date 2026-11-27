@@ -15,6 +15,7 @@ import torch
 
 import training.strategies.base  # noqa: F401 - breaks circular import
 import training.strategies.text_sequence as text_sequence_module
+from config.numerics import NumericsConfig
 from data.datasets.types import TextSequenceBatch
 from training.engine import Engine
 from training.strategies.text_sequence import TextSequenceStrategy
@@ -468,6 +469,8 @@ def test_render_escapes_html_and_marks_differences() -> None:
 
 def _make_strategy() -> TextSequenceStrategy:
     strategy = object.__new__(TextSequenceStrategy)
+    strategy.numerics = NumericsConfig()
+    strategy.device = torch.device("cpu")
     strategy.model = ZeroModel()
     strategy.tokenizer = RawTokenizer()
     strategy.showcase_config = ShowcaseConfig(

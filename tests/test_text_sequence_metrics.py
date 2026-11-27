@@ -13,6 +13,7 @@ import pytest
 import torch
 
 import training.strategies.base  # noqa: F401 — breaks circular import
+from config.numerics import NumericsConfig
 from data.datasets.types import TextSequenceBatch
 from training.strategies.text_sequence import TextSequenceStrategy
 from training.tracking import TextAutoencoderTracker
@@ -106,6 +107,7 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
     batch = _make_batch()
     tracker = RecordingTracker()
     strategy = object.__new__(TextSequenceStrategy)
+    strategy.numerics = NumericsConfig()
     strategy.model = StubModel(_make_logits(batch.y))
     strategy.loss_fn = StubLoss(loss_value)
     strategy.tracker = tracker

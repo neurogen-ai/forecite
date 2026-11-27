@@ -70,8 +70,9 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
         self._feed_ids(batch, "train_ids")
         batch = self.move_to_device(batch)
 
-        out = cast(_ForwardOutput, self.model.forward(batch))
-        loss = self.loss_fn(out, batch)
+        with self.numerics_context():
+            out = cast(_ForwardOutput, self.model.forward(batch))
+            loss = self.loss_fn(out, batch)
         loss_cpu = loss.detach().clone()
 
         loss = loss / self.accumulation_steps
@@ -118,7 +119,7 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
         self._feed_ids(batch, "val_ids")
         batch = self.move_to_device(batch)
 
-        with torch.no_grad():
+        with torch.no_grad(), self.numerics_context():
             out = cast(_ForwardOutput, self.model.forward(batch))
             loss = self.loss_fn(out, batch)
             loss_cpu = loss.detach().clone()
