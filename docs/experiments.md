@@ -44,7 +44,8 @@ Defined in `config/experiment.py`:
 
 Runtime concerns stay out of the module where possible. `build()` receives:
 
-- `RunContext` - `device`, `dtype`, `compile_mode`, `fullgraph`
+- `RunContext` - `device`, `compile_mode`, `fullgraph`, plus a transitional `dtype`
+  fallback for experiments not yet on `NumericsConfig`
 - `Env` - tracking URI, artifact location, and source config
 
 Dataset location is machine-level and arrives through `env.source`. Call
@@ -57,18 +58,19 @@ Start from `transformer_class.py` or `graph_embed_class.py`. The usual shape:
 
 1. **Module docstring** stating inputs, target, and any assumptions about the
    staged data (column names, tokeniser pad id).
-2. **Constants** for source name, columns, hyperparameters.
+2. **Constants** for source name, columns, hyperparameters, and the
+   `NumericsConfig`.
 3. **Datasets.** Build train/val configs with disjoint time windows
    (`t_start`/`t_end` on `publication_date`). Pass the config file's
    `SUBSAMPLE` through as `subsample=SUBSAMPLE` to scope the slice.
 4. **Model** via its `.config(...)` constructor, then instantiate with
-   `runtime.device` and `runtime.dtype`.
+   `runtime.device` and the declared dtype (`NUMERICS.torch_dtype`).
 5. **Loss + tracker**, matched to task type (e.g.
    `BinaryCrossEntropyLoss` + `BinaryClassificationTracker`).
 6. **Strategy.** `ClassificationStrategy` (or regression variants) wrapping a
    `StrategyConfig`: model, loss, tracker, `AdamWSpec`, scheduler spec, CUDA
    stream context (use `nullcontext()` on CPU), accumulation steps,
-   `examples_per_epoch=len(train_dataset)`.
+   `examples_per_epoch=len(train_dataset)`, and `numerics=NUMERICS`.
 7. **DataLoaders.** Plain `torch.utils.data.DataLoader`s.
 8. **Checkpoint processor.** Typically
    `MlflowCheckpointProcessor(artifact_loc=env.artifact_loc,
@@ -81,7 +83,7 @@ Start from `transformer_class.py` or `graph_embed_class.py`. The usual shape:
 experiment_name: str = "My-experiment-v1"
 
 def build(runtime, env):
-    device, dtype = runtime.device, runtime.dtype
+    device, dtype = runtime.device, NUMERICS.torch_dtype
     subsample = SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
@@ -103,7 +105,7 @@ def build(runtime, env):
         stream=stream_context, device=device,
         accumulation_steps=1,
         examples_per_epoch=len(train_ds),
-        mat_mul_precision="high",
+        numerics=NUMERICS,
     ))
 
     return Experiment(

@@ -145,8 +145,8 @@ strictly, and renders one temp instance config per cartesian-grid combination.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
 `--parent-id`). Launches are sequential. `--runtime`, `--gpu`, `--progress`,
-`--tracking-uri`, and `--artifact-loc` are forwarded to train; `--dtype` and
-`--compile` are deliberately not. The
+`--tracking-uri`, and `--artifact-loc` are forwarded to train; `--compile` is
+deliberately not. The
 early-stopping flags (`--early-stop`, `--early-stop-threshold`,
 `--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
 `--early-stop-parent-id`, `--early-stop-run-name`) are validated against the
@@ -220,12 +220,13 @@ that is not a file raises a parameter error. This is how `tune` feeds each
 temp config to its train launches; it can also be used directly for a one-off
 run against a hand-written config variant.
 
-`--dtype` selects the compute dtype for model parameters and the large
-retriever tensors: `bf16` (default), `fp32`, or `fp16`. fp16 ships with a
-warning — the training loop has no autocast or `GradScaler` — so prefer bf16.
-Eval always builds its context in fp32; a bf16 checkpoint loads with a silent
-upcast, so pass `--dtype bf16` again when resuming to keep the original
-numerics.
+Compute numerics (compute dtype, float32 matmul precision, and
+`allow_bf16_reduced_precision_reduction`) are experiment-level. Declare them as
+a `NumericsConfig` in the experiment's instance config; `train` has no
+`--dtype` option. An experiment that declares `NumericsConfig` uses that dtype
+for model, tracker, and eval, so a resumed run keeps the original numerics.
+fp16 ships with a warning, not an error: the training loop has no autocast or
+`GradScaler`.
 
 ### Early stopping
 

@@ -95,11 +95,13 @@ construction. The contract is the `Strategy` protocol in `base.py`
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
   strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
   stream, device, `examples_per_epoch`, `accumulation_steps` (default 1), and
-  `mat_mul_precision` (default "high"). Runtime values like device are injected;
-  experiment-relevant values come from the experiment module.
-- **`BaseStrategy`** - shared machinery: sets float32 matmul precision, builds the
-  optimizer/scheduler from specs, resets per-epoch counters in `start_epoch`,
-  moves nested batch objects to device non-blocking, and restores
+  `numerics` (`NumericsConfig`: compute dtype, float32 matmul precision, and
+  `allow_bf16_reduced_precision_reduction`). Runtime values like device are
+  injected; experiment-relevant values come from the experiment module.
+- **`BaseStrategy`** - shared machinery: applies the experiment's `NumericsConfig`
+  (float32 matmul precision and the bf16 reduced-precision reduction flag),
+  builds the optimizer/scheduler from specs, resets per-epoch counters in
+  `start_epoch`, moves nested batch objects to device non-blocking, and restores
   optimizer/scheduler state on resume (accepting live objects or raw state dicts).
 - **`ClassificationStrategy`** - the concrete binary-classification strategy.
   Batch layout protocol: `(id, x, y, mask, weight)` tensors; model output must
