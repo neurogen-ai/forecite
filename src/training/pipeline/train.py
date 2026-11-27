@@ -54,7 +54,10 @@ class TrainJob:
     start_epoch: int | None = None
     compile_mode: str = ""
     fullgraph: bool = False
-    dtype: str = "fp32"
+    # Transitional runtime fallback for experiments that still read
+    # ``runtime.dtype``; migrated experiments take dtype from their
+    # ``NumericsConfig``. Defaults to the previous ``--dtype`` default (bf16).
+    dtype: str = "bf16"
     load_id: str = ""
     load_epoch: int | None = None
     model_only: bool = False   # skip optimizer/scheduler restore on resume
