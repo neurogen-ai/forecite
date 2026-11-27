@@ -309,9 +309,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
 
             if self.subsample is not None:
                 if not config.silent:
-                    logger.info(
-                        f"{self.name}: taking {self.subsample} subsamples"
-                    )
+                    logger.info(f"{self.name}: taking {self.subsample} subsamples")
                 lf = lf.slice(0, self.subsample)
 
             return {stem: lf.select(column) for stem, column in parts.items()}
@@ -344,9 +342,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         )
         self.as_tensor = tensor_extractor(x_dtype)
         self.as_tensor_id = (
-            tensor_extractor(
-                self.df_id.lazy().collect_schema()[self.id_col]
-            )
+            tensor_extractor(self.df_id.lazy().collect_schema()[self.id_col])
             if self.df_id is not None
             else None
         )
