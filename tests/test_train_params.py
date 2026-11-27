@@ -249,6 +249,25 @@ def test_legacy_four_keys_fold_into_new_scheme():
     assert "model.class" not in keys
 
 
+def test_param_count_root_emits_captured_counts():
+    # Counts captured at experiment build ride the param_count root as
+    # bare leaves; the experiment owns resolution (e.g. embedder_attr).
+    exp = _make_exp(ModelWithConfig())
+    exp.param_counts = {
+        "n_params": 100,
+        "n_params_trainable": 90,
+        "n_params_no_embedder": 70,
+        "n_params_trainable_no_embedder": 60,
+    }
+    resolved = resolve_keys(
+        collect_scalars(*compose_train_params(exp, RunContextStub()))
+    )
+    assert resolved["n_params"] == "100"
+    assert resolved["n_params_trainable"] == "90"
+    assert resolved["n_params_no_embedder"] == "70"
+    assert resolved["n_params_trainable_no_embedder"] == "60"
+
+
 def test_ambiguous_leaf_duplication_and_legacy_examples():
     exp = _make_exp(ModelWithConfig())
     keys = _keys(exp)

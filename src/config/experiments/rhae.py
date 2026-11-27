@@ -67,6 +67,7 @@ def build(
         device=device,
         dtype=dtype,
     )
+    params = print_param_counts(model, embedder_attr="embed", label="RHAE")
 
     loss_fn = CrossEntropyLoss(n_classes=VOCAB_SIZE, ignore_index=PAD_TOKEN_ID)
     tracker = TextAutoencoderTracker(device=device, dtype=dtype)
@@ -132,4 +133,5 @@ def build(
         epochs=EPOCHS,
         eval_interval=EVAL_INTERVAL,
         checkpoint_interval=CHECKPOINT_INTERVAL,
+        param_counts=params,
     )

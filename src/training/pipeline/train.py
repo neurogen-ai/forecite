@@ -218,8 +218,9 @@ def compose_train_params(
 
     Reads only: experiment_name, model, tracker, train_loader, val_loader,
     checkpoints, epochs, eval_interval, checkpoint_interval, seed,
-    strategy.config, and the runtime passed in. New param sources are new
-    roots here; the walker and rename table absorb everything else.
+    param_counts, strategy.config, and the runtime passed in. New param
+    sources are new roots here; the walker and rename table absorb
+    everything else.
     """
     checkpoints = getattr(exp, "checkpoints", None)
     tracker = getattr(exp, "tracker", None)
@@ -311,6 +312,10 @@ def compose_train_params(
                 },
             )
         )
+    if param_counts := getattr(exp, "param_counts", None):
+        # Counts captured at experiment build (utils.param_count), logged
+        # as params so they match what the experiment printed.
+        roots.append(("param_count", param_counts))
     if (module_constants := _experiment_module_constants(exp)) is not None:
         roots.append(("module", module_constants))
     model_config = getattr(exp.model, "config", None)

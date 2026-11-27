@@ -35,3 +35,7 @@ class Experiment[T_Batch]:
     epochs: int
     eval_interval: int
     checkpoint_interval: int
+    # Parameter counts captured at model construction (see
+    # utils.param_count) so the train pipeline can log them as MLflow
+    # params without recounting the model.
+    param_counts: dict[str, int] | None = None
