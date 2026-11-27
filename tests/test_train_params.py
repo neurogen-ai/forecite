@@ -220,6 +220,8 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "dtype-numerics",
         "compile_mode",
         "fullgraph",
+        # unset numerics precision fields pull in the torch build they mean
+        "torch_version",
         # tracker component root: class name plus scalars
         "class",
         "export",
@@ -313,13 +315,16 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["weight_decay"] == "0.01"
     assert resolved["examples_per_epoch"] == "14853"
     assert resolved["accumulation_steps"] == "2"
-    # Unset precision fields log as "None" in this commit; the dedicated
-    # "TORCH DEFAULT" rendering lands in the param-logging commit.
-    assert resolved["matmul_fp32_precision"] == "None"
-    assert resolved["cudnn_fp32_precision"] == "None"
-    assert resolved["allow_bf16_reduced_precision_reduction"] == "None"
+    # Unset precision fields render as TORCH DEFAULT, and the torch build
+    # they resolve against is logged alongside them.
+    assert resolved["matmul_fp32_precision"] == "TORCH DEFAULT"
+    assert resolved["cudnn_fp32_precision"] == "TORCH DEFAULT"
+    assert resolved["cudnn_conv_fp32_precision"] == "TORCH DEFAULT"
+    assert resolved["allow_bf16_reduced_precision_reduction"] == "TORCH DEFAULT"
+    assert resolved["allow_fp16_reduced_precision_reduction"] == "TORCH DEFAULT"
     assert resolved["autocast"] == "False"
     assert resolved["autocast_dtype"] == "bf16"
+    assert resolved["torch_version"] == torch.__version__
     assert resolved["epochs"] == "12"  # scheduler spec field
     assert resolved["compile_mode"] == "max-autotune"
     assert resolved["milestones"] == "(6,)"  # container of scalars, repr form

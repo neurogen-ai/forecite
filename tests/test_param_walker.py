@@ -1,7 +1,9 @@
 """Unit tests for the scalar param walker (plans/implementation/v2.3.1.md,
 v2.3.1-param-walker commit 1). collect_scalars keeps str/int/float/bool,
-stringifies other objects as their class name with None as "None", and
-raises KeyError on unknown differing-value bare-key collisions.
+stringifies other objects as their class name with None as "None" (except
+unset numerics precision fields, which render as "TORCH DEFAULT" and pull
+in the torch version), and raises KeyError on unknown differing-value
+bare-key collisions.
 log_params_guarded truncates to the MLflow caps, no-ops identical values,
 and warns while keeping the original on changed values. MLflow is mocked;
 no server.
@@ -65,6 +67,42 @@ def test_none_stringifies_as_none():
     assert leaves["strategy.missing"] == Leaf(
         value="None", origin="strategy.missing"
     )
+
+
+def test_unset_numerics_precision_renders_torch_default_with_version():
+    import torch
+
+    # None on a numerics precision origin renders the marker instead of
+    # "None", and the torch build the default resolves against rides along.
+    leaves = collect_scalars(
+        (
+            "strategy.numerics",
+            {
+                "matmul_fp32_precision": None,
+                "cudnn_fp32_precision": None,
+                "cudnn_conv_fp32_precision": None,
+                "allow_bf16_reduced_precision_reduction": None,
+                "allow_fp16_reduced_precision_reduction": None,
+                "autocast": False,
+            },
+        )
+    )
+    for field in (
+        "matmul_fp32_precision",
+        "cudnn_fp32_precision",
+        "cudnn_conv_fp32_precision",
+        "allow_bf16_reduced_precision_reduction",
+        "allow_fp16_reduced_precision_reduction",
+    ):
+        assert leaves[f"strategy.numerics.{field}"].value == "TORCH DEFAULT"
+    assert leaves["runtime.torch_version"].value == torch.__version__
+
+
+def test_no_torch_version_without_a_torch_default_marker():
+    # A None leaf outside the numerics precision paths keeps the plain
+    # rendering and does not add the torch version leaf.
+    leaves = collect_scalars(("strategy", _Config()))
+    assert "runtime.torch_version" not in leaves
 
 
 def test_torch_device_and_dtype_stringify_as_values():

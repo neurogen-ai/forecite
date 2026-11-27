@@ -48,6 +48,22 @@ _TRUNCATION_MARKER = "[truncated]"
 # with the dataset offset and experiment seed and would raise at run start.
 _NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc", "showcase"})
 
+# Unset NumericsConfig precision fields mean "leave torch's defaults in
+# place". They render as TORCH DEFAULT rather than None so a run's numeric
+# contract is auditable without reading the config source; collect_scalars
+# pairs the marker with the torch version the defaults resolve against.
+# Origin paths match compose_train_params' ("strategy", strategy.config)
+# root.
+_TORCH_DEFAULT_PATHS = frozenset(
+    {
+        "strategy.numerics.matmul_fp32_precision",
+        "strategy.numerics.cudnn_fp32_precision",
+        "strategy.numerics.cudnn_conv_fp32_precision",
+        "strategy.numerics.allow_bf16_reduced_precision_reduction",
+        "strategy.numerics.allow_fp16_reduced_precision_reduction",
+    }
+)
+
 _SCALAR_TYPES = (bool, int, float, str)
 
 
@@ -105,7 +121,11 @@ def _visit(obj: object, path: tuple[str, ...], leaves: dict[str, Leaf]) -> None:
     if path and path[-1] in _NEVER_LOG_KEYS:
         return
     if obj is None:
-        _add_leaf(leaves, "None", path)
+        # Unset numerics precision fields render as a marker instead of
+        # "None"; every other None leaf keeps the plain rendering.
+        origin = ".".join(path)
+        value = "TORCH DEFAULT" if origin in _TORCH_DEFAULT_PATHS else "None"
+        _add_leaf(leaves, value, path)
     elif isinstance(obj, _SCALAR_TYPES):
         _add_leaf(leaves, obj, path)
     elif isinstance(obj, Mapping):
@@ -158,9 +178,12 @@ def collect_scalars(*roots: tuple[str, object]) -> dict[str, Leaf]:
     str/int/float/bool leaves; shorten allow-listed torch scalars
     (dtype -> "bfloat16", device -> "cuda:0") and containers of scalars
     via repr(); stringify other objects as their class name, with None as
-    "None". Raise KeyError naming the colliding paths when two bare leaves
-    carry different values, except for bare keys named in SUFFIX_RULES,
-    which resolve_keys disambiguates.
+    "None". Unset NumericsConfig precision fields render as "TORCH DEFAULT"
+    instead, and when any such marker is present a "runtime.torch_version"
+    leaf carrying torch.__version__ is added so the marker resolves against
+    a concrete build. Raise KeyError naming the colliding paths when two
+    bare leaves carry different values, except for bare keys named in
+    SUFFIX_RULES, which resolve_keys disambiguates.
 
     The returned dict is keyed by full origin path, so a tabled leaf may
     appear under several origins with differing values.
@@ -168,6 +191,12 @@ def collect_scalars(*roots: tuple[str, object]) -> dict[str, Leaf]:
     leaves: dict[str, Leaf] = {}
     for name, obj in roots:
         _visit(obj, (name,), leaves)
+    if any(leaf.value == "TORCH DEFAULT" for leaf in leaves.values()):
+        # The marker is only meaningful against a concrete torch build. A
+        # runtime root that already carries torch_version wins; nothing
+        # declares one today.
+        if "runtime.torch_version" not in leaves:
+            _add_leaf(leaves, torch.__version__, ("runtime", "torch_version"))
     return leaves
 
 
