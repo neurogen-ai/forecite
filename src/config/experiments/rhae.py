@@ -33,7 +33,7 @@ def build(
 ) -> Experiment[TextSequenceBatch]:
     """Build the retrieval-forecast experiment."""
     device = runtime.device
-    dtype = runtime.dtype
+    dtype = NUMERICS.torch_dtype
 
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
@@ -89,6 +89,7 @@ def build(
             device=device,
             accumulation_steps=ACC_STEPS,
             examples_per_epoch=len(train_sampler),
+            numerics=NUMERICS,
         )
     )
 
