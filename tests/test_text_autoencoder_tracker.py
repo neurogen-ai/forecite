@@ -152,3 +152,61 @@ def test_infinite_perplexity_survives_report() -> None:
     report = tracker.report(progress_bar=None, epoch=0)
 
     assert report["train_perplexity"] == float("inf")
+
+
+def _make_tracker_without_corpus_metrics() -> TextAutoencoderTracker:
+    tracker = TextAutoencoderTracker(
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        corpus_metrics=False,
+    )
+    tracker.set_scorer(_FakeTokenizer(), _FakeRouge())
+    return tracker
+
+
+def test_corpus_metrics_enabled_by_default() -> None:
+    """The constructor default is on, so flipping it must be deliberate."""
+    tracker = TextAutoencoderTracker(
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+
+    assert tracker.corpus_metrics is True
+
+
+def test_corpus_metrics_disabled_skips_buffering() -> None:
+    """``corpus_metrics=False`` retains nothing for epoch-end scoring."""
+    tracker = _make_tracker_without_corpus_metrics()
+
+    _buffer_val_batch(tracker)
+
+    assert tracker._token_buffer == []
+    assert tracker._target_buffer == []
+
+
+def test_corpus_metrics_disabled_still_logs_cheap_scalars() -> None:
+    """Disabling corpus metrics must not gate the tracker's scalar path."""
+    tracker = _make_tracker_without_corpus_metrics()
+    tracker.log_metric("val_perplexity", 2.5, 10)
+    tracker.log_metric("val_token_accuracy", 0.9, 10)
+
+    report = tracker.report(progress_bar=None, epoch=0)
+
+    assert report["val_perplexity"] == pytest.approx(2.5)
+    assert report["val_token_accuracy"] == pytest.approx(0.9)
+    assert "val_rouge1_f1" not in report
+    assert "val_bleu" not in report
+
+
+def test_corpus_metrics_disabled_calc_is_noop_even_with_buffer() -> None:
+    """The calc guard holds even if a buffer is populated behind the flag."""
+    tracker = _make_tracker_without_corpus_metrics()
+    tracker._token_buffer.append(torch.tensor([[1, 2]]))
+    tracker._target_buffer.append(torch.tensor([[1, 3]]))
+
+    tracker.calc_metrics(prefix="val", step=0)
+
+    assert tracker.metric_store == {}
+    # The early return precedes the buffer clear, so nothing was scored.
+    assert len(tracker._token_buffer) == 1
+    assert len(tracker._target_buffer) == 1

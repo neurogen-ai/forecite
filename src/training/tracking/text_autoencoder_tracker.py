@@ -35,6 +35,10 @@ class TextAutoencoderTracker(MetricTracker):
     validation predictions are buffered through :meth:`buffer_predictions` and
     reduced to corpus ROUGE/BLEU by :meth:`calc_metrics`. Training metrics are
     the strategy's own and never reach the buffers.
+
+    ``corpus_metrics=False`` disables the val-only corpus buffer and scoring:
+    ROUGE/BLEU are the tracker's only expensive metrics, so this is the switch
+    for runs that do not need them.
     """
 
     store_names: ClassVar[tuple[str, ...]] = ()
@@ -44,15 +48,24 @@ class TextAutoencoderTracker(MetricTracker):
         *,
         device: torch.device,
         dtype: torch.dtype,
+        corpus_metrics: bool = True,
         export: bool = False,
         export_loc: Path | None = None,
     ) -> None:
+        """Build the tracker; ``corpus_metrics=False`` disables ROUGE/BLEU.
+
+        The flag gates the tracker's only expensive metrics. With it off,
+        validation predictions are never buffered and ``calc_metrics`` never
+        decodes or scores the corpus. The cheap scalars logged through
+        ``log_metric`` are unaffected.
+        """
         super().__init__(
             device=device,
             dtype=dtype,
             export=export,
             export_loc=export_loc,
         )
+        self.corpus_metrics = corpus_metrics
         # Validation predictions awaiting epoch-end corpus scoring. Training
         # predictions are never appended (see ``buffer_predictions``).
         self._token_buffer: list[Tensor] = []
@@ -77,9 +90,12 @@ class TextAutoencoderTracker(MetricTracker):
         """Buffer one batch's predictions for epoch-end corpus scoring.
 
         Hardcoded validation-only: training text metrics are the strategy's
-        own (perplexity and token accuracy) and are never buffered here.
+        own (perplexity and token accuracy) and are never buffered here. A
+        ``corpus_metrics=False`` tracker retains nothing.
         """
         if prefix != "val":
+            return
+        if not self.corpus_metrics:
             return
         self._token_buffer.append(preds.detach().cpu())
         self._target_buffer.append(targets.detach().cpu())
@@ -102,9 +118,12 @@ class TextAutoencoderTracker(MetricTracker):
 
         Hardcoded validation-only. The buffers are dropped after scoring; the
         metric store is left intact so ``report`` can still aggregate the
-        scalars logged here.
+        scalars logged here. A ``corpus_metrics=False`` tracker skips scoring
+        even if buffers were somehow populated.
         """
         if prefix != "val":
+            return
+        if not self.corpus_metrics:
             return
         if not self._token_buffer or not self._target_buffer:
             return
