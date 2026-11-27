@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import torch
 
+from config.numerics import NumericsConfig
 from training.pipeline.train import _is_config_instance, compose_train_params
 from training.tracking import collect_scalars, log_params_guarded, resolve_keys
 from training.tracking.param_keys import SUFFIX_RULES
@@ -56,7 +57,7 @@ class StrategyConfigStub:
     scheduler_spec: SchedulerSpecStub = field(default_factory=SchedulerSpecStub)
     examples_per_epoch: int = 14853
     accumulation_steps: int = 2
-    mat_mul_precision: str = "high"
+    numerics: NumericsConfig = field(default_factory=NumericsConfig)
 
 
 @dataclass
@@ -216,6 +217,7 @@ def test_legacy_four_keys_fold_into_new_scheme():
         # dtype is ambiguous across runtime/tracker/numerics, so it is tabled
         "dtype-runtime",
         "dtype-tracker",
+        "dtype-numerics",
         "compile_mode",
         "fullgraph",
         # tracker component root: class name plus scalars
@@ -239,7 +241,13 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "milestones",
         "examples_per_epoch",
         "accumulation_steps",
-        "mat_mul_precision",
+        "matmul_fp32_precision",
+        "cudnn_fp32_precision",
+        "cudnn_conv_fp32_precision",
+        "allow_bf16_reduced_precision_reduction",
+        "allow_fp16_reduced_precision_reduction",
+        "autocast",
+        "autocast_dtype",
         # model root
         "embed_dim",
         "embed_dim-embedder",
@@ -305,7 +313,13 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["weight_decay"] == "0.01"
     assert resolved["examples_per_epoch"] == "14853"
     assert resolved["accumulation_steps"] == "2"
-    assert resolved["mat_mul_precision"] == "high"
+    # Unset precision fields log as "None" in this commit; the dedicated
+    # "TORCH DEFAULT" rendering lands in the param-logging commit.
+    assert resolved["matmul_fp32_precision"] == "None"
+    assert resolved["cudnn_fp32_precision"] == "None"
+    assert resolved["allow_bf16_reduced_precision_reduction"] == "None"
+    assert resolved["autocast"] == "False"
+    assert resolved["autocast_dtype"] == "bf16"
     assert resolved["epochs"] == "12"  # scheduler spec field
     assert resolved["compile_mode"] == "max-autotune"
     assert resolved["milestones"] == "(6,)"  # container of scalars, repr form
@@ -316,6 +330,7 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["dtype"] == "bfloat16"
     assert resolved["dtype-runtime"] == "bfloat16"
     assert resolved["dtype-tracker"] == "bfloat16"
+    assert resolved["dtype-numerics"] == "bf16"
     # Live objects stringified as class names, surviving without raising.
     assert resolved["model"] == "MODEL-LIVE"
 

@@ -143,7 +143,7 @@ if __name__ == '__main__':
     for i, idx in enumerate(eos_idxs):
         x[i, -1] = config.eos_token
         #x[i, idx+1:] = 0
-    torch.set_float32_matmul_precision('highest')
+    torch.backends.cuda.matmul.fp32_precision = 'ieee'
 
     test = 'new'
     run_profile = False 

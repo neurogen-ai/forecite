@@ -34,6 +34,7 @@ from torch.utils.data import DataLoader
 
 from config.env import Env
 from config.experiment import Experiment
+from config.numerics import NumericsConfig
 from config.runtime import RunContext
 from data.datasets.retrieval_dataset import (
     RetrievalDataset,
@@ -206,6 +207,11 @@ def assemble_experiment(
             device=runtime.device,
             accumulation_steps=spec.accumulation_steps,
             examples_per_epoch=len(parts.train_dataset),
+            # Preserve the pre-fine-grained default: the family variants used
+            # the old NumericsConfig() default of mat_mul_precision="high",
+            # which maps to TF32. Declaring it explicitly keeps their numerics
+            # frozen while the NumericsConfig default becomes torch's own.
+            numerics=NumericsConfig(matmul_fp32_precision="tf32"),
         )
     )
 

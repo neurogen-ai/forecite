@@ -191,7 +191,7 @@ def _capture(module_name: str, env: Env) -> dict[str, Any]:
             "device": str(strategy.device),
             "accumulation_steps": strategy.accumulation_steps,
             "examples_per_epoch": strategy.examples_per_epoch,
-            "mat_mul_precision": strategy.mat_mul_precision,
+            "matmul_fp32_precision": strategy.numerics.matmul_fp32_precision,
             "optimizer_spec": _atom(strategy.optimizer_spec),
             "scheduler_spec": _atom(strategy.scheduler_spec),
             "loss_fn": type(strategy.loss_fn).__name__,

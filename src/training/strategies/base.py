@@ -80,11 +80,6 @@ class StrategyConfig(BaseModel):
     # to ``ShowcaseConfig()`` defaults.
     showcase: ShowcaseConfig | None = None
 
-    @property
-    def mat_mul_precision(self) -> str:
-        """Back-compat view; prefer ``numerics.mat_mul_precision``."""
-        return self.numerics.mat_mul_precision
-
 
 class BaseStrategy(ABC, Generic[T_Batch]):
     """Shared strategy machinery: counters, device placement, accumulation,
