@@ -167,7 +167,11 @@ class FakeMlflow:
         self.artifacts: list[tuple[str, str]] = []
 
     def active_run(self):
-        return object() if self.active else None
+        if not self.active:
+            return None
+        return SimpleNamespace(
+            info=SimpleNamespace(experiment_id="7", run_id="run-xyz")
+        )
 
     def log_artifact(self, path, artifact_path: str = "") -> None:
         self.artifacts.append(
@@ -473,13 +477,14 @@ def _make_strategy() -> TextSequenceStrategy:
     return strategy
 
 
-def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch) -> None:
+def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch, tmp_path) -> None:
     strategy = _make_strategy()
     dataset = StubDataset(
         [_reconstruct_batch() for _ in range(4)], offset=1
     )
     fake = FakeMlflow()
     monkeypatch.setattr(text_sequence_module, "mlflow", fake)
+    monkeypatch.setattr(text_sequence_module, "_LOCAL_ARTIFACT_ROOT", tmp_path)
 
     strategy.showcase(dataset=dataset, epoch=1)
     strategy.showcase(dataset=dataset, epoch=2)
@@ -493,12 +498,24 @@ def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch) -> None:
     assert "<!doctype html>" in content
     assert strategy._showcase_rows == []
 
+    local = (
+        tmp_path
+        / "7"
+        / "run-xyz"
+        / "artifacts"
+        / "text-showcase"
+        / "comparisons.html"
+    )
+    assert local.is_file()
+    assert local.read_text(encoding="utf-8") == content
 
-def test_strategy_drops_rows_without_active_run(monkeypatch) -> None:
+
+def test_strategy_drops_rows_without_active_run(monkeypatch, tmp_path) -> None:
     strategy = _make_strategy()
     dataset = StubDataset([_reconstruct_batch()], offset=1)
     fake = FakeMlflow(active=False)
     monkeypatch.setattr(text_sequence_module, "mlflow", fake)
+    monkeypatch.setattr(text_sequence_module, "_LOCAL_ARTIFACT_ROOT", tmp_path)
 
     strategy.showcase(dataset=dataset, epoch=1)
     strategy.close()

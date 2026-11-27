@@ -1,6 +1,5 @@
 import math
 import sys
-import tempfile
 from logging import getLogger
 from pathlib import Path
 from typing import Protocol, TypeVar, cast
@@ -24,6 +23,11 @@ from training.tracking.text_showcase import (
 from .base import BaseStrategy, StrategyConfig
 
 logger = getLogger(__name__)
+
+# Local mirror of the MLflow run artifact directory. The showcase HTML is
+# written here before upload so it can be opened while a run is still going and
+# survives an upload failure.
+_LOCAL_ARTIFACT_ROOT = Path("./.temp/mlartifacts")
 
 
 def make_hook(name):
@@ -204,12 +208,21 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         super().close()
 
     def _flush_showcase(self) -> None:
-        """Render every staged row into one HTML artifact on the active run."""
+        """Render every staged row into one HTML artifact on the active run.
+
+        The document is first written to a persistent local copy that mirrors
+        the run artifact directory
+        (``_LOCAL_ARTIFACT_ROOT/<experiment_id>/<run_id>/artifacts/
+        <artifact_dir>/comparisons.html``), then uploaded. Writing before the
+        upload keeps the file on disk while the run is still going and leaves it
+        in place even if ``log_artifact`` fails.
+        """
         rows = self._showcase_rows
         if not rows:
             return
         try:
-            if mlflow.active_run() is None:
+            run = mlflow.active_run()
+            if run is None:
                 logger.warning(
                     "No active MLflow run; dropping %d showcase rows", len(rows)
                 )
@@ -222,13 +235,21 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
                     "model's output. Differences are tinted."
                 ),
             )
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "comparisons.html"
-                path.write_text(document, encoding="utf-8")
-                mlflow.log_artifact(
-                    str(path),
-                    artifact_path=self.showcase_config.artifact_dir,
-                )
+            path = (
+                _LOCAL_ARTIFACT_ROOT
+                / str(run.info.experiment_id)
+                / str(run.info.run_id)
+                / "artifacts"
+                / self.showcase_config.artifact_dir
+                / "comparisons.html"
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(document, encoding="utf-8")
+            logger.info("text showcase artifact written to %s", path)
+            mlflow.log_artifact(
+                str(path),
+                artifact_path=self.showcase_config.artifact_dir,
+            )
         except Exception:
             logger.exception("failed to write text showcase artifact")
         finally:
