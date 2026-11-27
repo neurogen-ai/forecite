@@ -9,12 +9,15 @@ and ``apply`` import it in their bodies.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
     import torch
+
+logger = logging.getLogger(__name__)
 
 DtypeName = Literal["fp32", "bf16", "fp16"]
 MatMulPrecisionName = Literal["highest", "high", "medium"]
@@ -51,6 +54,11 @@ class NumericsConfig(BaseModel):
         """Set the process-global torch numerics this config owns."""
         import torch
 
+        if self.dtype == "fp16":
+            logger.warning(
+                "fp16 requested but the training loop has no GradScaler; "
+                "gradients may underflow. Consider bf16 instead."
+            )
         torch.set_float32_matmul_precision(self.mat_mul_precision)
         torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = (
             self.allow_bf16_reduced_precision_reduction
