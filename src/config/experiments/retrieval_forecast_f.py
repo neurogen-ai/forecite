@@ -256,7 +256,6 @@ def build(
                 if train_sampler is not None
                 else len(train_dataset)
             ),
-            mat_mul_precision="high",
         )
     )
 

@@ -63,7 +63,6 @@ def test_stream_sync_is_noop_without_cuda_stream() -> None:
 
 def _stub_config(stream: object) -> SimpleNamespace:
     return SimpleNamespace(
-        mat_mul_precision="high",
         model=torch.nn.Linear(2, 2),
         loss_fn=torch.nn.MSELoss(),
         tracker=object(),

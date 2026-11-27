@@ -188,7 +188,6 @@ def build(
             device=device,
             accumulation_steps=1,
             examples_per_epoch=len(train_dataset),
-            mat_mul_precision="high",
         )
     )
 

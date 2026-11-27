@@ -18,6 +18,10 @@ SUFFIX_RULES: dict[str, tuple[str, ...]] = {
     "embed_dim": ("embedder", "forecaster"),
     "batch_size": ("train", "val"),
     "examples": ("train", "val"),
+    # dtype appears on the runtime context, the tracker, and the strategy's
+    # NumericsConfig. Migrated experiments can declare a compute dtype that
+    # differs from the runtime fallback, so the bare key alone is ambiguous.
+    "dtype": ("runtime", "tracker", "numerics"),
     # Registered with the full-graph root growth (v2.5.0-param-roots): the
     # dataset-config and DataLoader roots carry these ambiguous leaves, and
     # the rows must exist before those roots land or the walker's collision

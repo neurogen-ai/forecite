@@ -213,6 +213,9 @@ def test_legacy_four_keys_fold_into_new_scheme():
         # runtime root
         "device",
         "dtype",
+        # dtype is ambiguous across runtime/tracker/numerics, so it is tabled
+        "dtype-runtime",
+        "dtype-tracker",
         "compile_mode",
         "fullgraph",
         # tracker component root: class name plus scalars
@@ -307,9 +310,12 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["compile_mode"] == "max-autotune"
     assert resolved["milestones"] == "(6,)"  # container of scalars, repr form
     # torch runtime scalars record their resolved value via the allow-list
-    # branch: dtype shortens to its bare name, device passes through.
+    # branch: dtype shortens to its bare name, device passes through. The
+    # tabled dtype leaves disambiguate runtime vs tracker origins.
     assert resolved["device"] == "cpu"
     assert resolved["dtype"] == "bfloat16"
+    assert resolved["dtype-runtime"] == "bfloat16"
+    assert resolved["dtype-tracker"] == "bfloat16"
     # Live objects stringified as class names, surviving without raising.
     assert resolved["model"] == "MODEL-LIVE"
 

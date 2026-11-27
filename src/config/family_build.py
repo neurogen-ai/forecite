@@ -206,7 +206,6 @@ def assemble_experiment(
             device=runtime.device,
             accumulation_steps=spec.accumulation_steps,
             examples_per_epoch=len(parts.train_dataset),
-            mat_mul_precision="high",
         )
     )
 

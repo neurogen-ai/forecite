@@ -11,6 +11,7 @@ from torch.cuda import StreamContext
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 
+from config.numerics import NumericsConfig
 from training.optimizers.specs import OptimizerSpec
 from training.schedulers import LRSchedulerSpec
 from training.tracking.base import MetricTracker
@@ -25,7 +26,7 @@ class Strategy(Protocol[T_Batch]):
 
     The engine drives training/validation by calling these hooks.  Strategies
     own optimizer/scheduler construction, device placement, the per-batch step,
-    and any setup such as ``torch.set_float32_matmul_precision`` (J10).
+    and any setup such as applying the experiment's ``NumericsConfig`` (J10).
     """
 
     def configure_optimizers(self) -> tuple[Optimizer, LRScheduler]: ...
@@ -58,8 +59,8 @@ class StrategyConfig(BaseModel):
     """Keyword-only configuration shared by all strategies.
 
     Runtime concerns such as ``device`` and ``stream`` are injected by the
-    caller; experiment-relevant values (optimizer/schedulers specs,
-    ``mat_mul_precision``) are declared here.
+    caller; experiment-relevant values (optimizer/schedulers specs, the
+    ``numerics`` contract) are declared here.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
@@ -73,11 +74,16 @@ class StrategyConfig(BaseModel):
     device: torch.device  # type: ignore[reportMissingTypeArgument]
     examples_per_epoch: int
     accumulation_steps: int = 1
-    mat_mul_precision: str = "high"
+    numerics: NumericsConfig = NumericsConfig()
     # Qualitative generated-text panel settings. ``None`` (the default) leaves
     # existing runs and param collection unchanged; text strategies fall back
     # to ``ShowcaseConfig()`` defaults.
     showcase: ShowcaseConfig | None = None
+
+    @property
+    def mat_mul_precision(self) -> str:
+        """Back-compat view; prefer ``numerics.mat_mul_precision``."""
+        return self.numerics.mat_mul_precision
 
 
 class BaseStrategy(ABC, Generic[T_Batch]):
@@ -88,7 +94,7 @@ class BaseStrategy(ABC, Generic[T_Batch]):
     config = StrategyConfig
 
     def __init__(self, config: StrategyConfig) -> None:
-        torch.set_float32_matmul_precision(config.mat_mul_precision)
+        config.numerics.apply()
 
         self.config = config
         self.model = config.model
