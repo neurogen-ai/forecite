@@ -477,7 +477,7 @@ def _make_strategy() -> TextSequenceStrategy:
     return strategy
 
 
-def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch, tmp_path) -> None:
+def test_strategy_logs_one_artifact_per_epoch(monkeypatch, tmp_path) -> None:
     strategy = _make_strategy()
     dataset = StubDataset(
         [_reconstruct_batch() for _ in range(4)], offset=1
@@ -488,26 +488,39 @@ def test_strategy_stages_rows_then_logs_one_artifact(monkeypatch, tmp_path) -> N
 
     strategy.showcase(dataset=dataset, epoch=1)
     strategy.showcase(dataset=dataset, epoch=2)
-    assert len(strategy._showcase_rows) == 4
-
-    strategy.close()
-
-    assert len(fake.artifacts) == 1
-    artifact_path, content = fake.artifacts[0]
-    assert artifact_path == "text-showcase"
-    assert "<!doctype html>" in content
     assert strategy._showcase_rows == []
 
-    local = (
+    # close() is a defensive flush; the two epochs already flushed their own
+    # artifacts, so it must not add a third.
+    strategy.close()
+
+    assert len(fake.artifacts) == 2
+    first_path, first_content = fake.artifacts[0]
+    second_path, second_content = fake.artifacts[1]
+    assert first_path == second_path == "text-showcase"
+    assert "<!doctype html>" in first_content
+    assert "<!doctype html>" in second_content
+
+    first_local = (
         tmp_path
         / "7"
         / "run-xyz"
         / "artifacts"
         / "text-showcase"
-        / "comparisons.html"
+        / "comparisons-epoch1.html"
     )
-    assert local.is_file()
-    assert local.read_text(encoding="utf-8") == content
+    second_local = (
+        tmp_path
+        / "7"
+        / "run-xyz"
+        / "artifacts"
+        / "text-showcase"
+        / "comparisons-epoch2.html"
+    )
+    assert first_local.is_file()
+    assert second_local.is_file()
+    assert first_local.read_text(encoding="utf-8") == first_content
+    assert second_local.read_text(encoding="utf-8") == second_content
 
 
 def test_strategy_drops_rows_without_active_run(monkeypatch, tmp_path) -> None:

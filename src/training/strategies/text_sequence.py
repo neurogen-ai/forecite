@@ -157,12 +157,14 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         )
 
     def showcase(self, *, dataset, epoch: int | None = None) -> None:
-        """Stage a comparison panel pulled straight from ``dataset`` rows.
+        """Render one comparison panel for ``epoch`` and upload it.
 
         Triggered by the engine at the end of validation, before the tracker's
-        corpus scoring (which can be slow on large validation sets). Rows are
-        buffered and rendered into one HTML artifact by :meth:`close`. Never
-        raises: a showcase failure must not fail the run.
+        corpus scoring (which can be slow on large validation sets). Each call
+        generates its own rows and immediately flushes an HTML artifact named
+        for ``epoch``, so repeated evals produce one artifact each instead of
+        overwriting a single file. Never raises: a showcase failure must not
+        fail the run.
         """
         config = self.showcase_config
         if not config.enabled:
@@ -201,21 +203,29 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             logger.exception(
                 "text showcase failed for epoch %s; continuing", epoch
             )
+            return
+        self._flush_showcase(epoch=epoch)
 
     def close(self) -> None:
-        """Flush the staged showcase artifact, then release resources."""
+        """Defensively flush any staged rows, then release resources.
+
+        :meth:`showcase` now flushes per epoch, so this is normally a no-op
+        flush; it still covers callers that stage rows without flushing.
+        """
         self._flush_showcase()
         super().close()
 
-    def _flush_showcase(self) -> None:
-        """Render every staged row into one HTML artifact on the active run.
+    def _flush_showcase(self, *, epoch: int | None = None) -> None:
+        """Render the staged rows into one HTML artifact on the active run.
 
         The document is first written to a persistent local copy that mirrors
         the run artifact directory
         (``_LOCAL_ARTIFACT_ROOT/<experiment_id>/<run_id>/artifacts/
-        <artifact_dir>/comparisons.html``), then uploaded. Writing before the
-        upload keeps the file on disk while the run is still going and leaves it
-        in place even if ``log_artifact`` fails.
+        <artifact_dir>/comparisons-epoch<epoch>.html``, or ``comparisons.html``
+        when ``epoch`` is None), then uploaded. The epoch in the name keeps one
+        artifact per eval epoch instead of overwriting one file. Writing before
+        the upload keeps the file on disk while the run is still going and
+        leaves it in place even if ``log_artifact`` fails.
         """
         rows = self._showcase_rows
         if not rows:
@@ -235,13 +245,18 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
                     "model's output. Differences are tinted."
                 ),
             )
+            filename = (
+                f"comparisons-epoch{epoch}.html"
+                if epoch is not None
+                else "comparisons.html"
+            )
             path = (
                 _LOCAL_ARTIFACT_ROOT
                 / str(run.info.experiment_id)
                 / str(run.info.run_id)
                 / "artifacts"
                 / self.showcase_config.artifact_dir
-                / "comparisons.html"
+                / filename
             )
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(document, encoding="utf-8")
