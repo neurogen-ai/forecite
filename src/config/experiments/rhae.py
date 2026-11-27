@@ -70,7 +70,9 @@ def build(
     params = print_param_counts(model, embedder_attr="embed", label="RHAE")
 
     loss_fn = CrossEntropyLoss(n_classes=VOCAB_SIZE, ignore_index=PAD_TOKEN_ID)
-    tracker = TextAutoencoderTracker(device=device, dtype=dtype)
+    tracker = TextAutoencoderTracker(
+        device=device, dtype=dtype, corpus_metrics=CORPUS_METRICS
+    )
 
     if device.type == "cuda":
         stream = torch.cuda.Stream()
