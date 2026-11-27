@@ -16,10 +16,12 @@ from .loader import (
 
 if TYPE_CHECKING:
     from .experiment import Experiment
+    from .numerics import NumericsConfig
     from .runtime import RunContext
 
 __all__ = [
     "Experiment",
+    "NumericsConfig",
     "RunContext",
     "available_experiments",
     "load_experiment",
@@ -33,6 +35,10 @@ def __getattr__(name: str) -> Any:
         from .experiment import Experiment
 
         return Experiment
+    if name == "NumericsConfig":
+        from .numerics import NumericsConfig
+
+        return NumericsConfig
     if name == "RunContext":
         from .runtime import RunContext
 
