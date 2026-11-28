@@ -74,3 +74,16 @@ def test_source_opt_override(env: Env, tmp_path: Path) -> None:
         source_volume=None,
     )
     assert backend.get_source("foo").resolve() == other / "foo"
+
+
+def test_shortcut_help_names_the_namespaced_source_opt_form() -> None:
+    """Flat ``base_dir=``/``volume=`` keys never reach the backend config."""
+    from neurogen.apps.source_args import (
+        source_base_dir_arg,
+        source_opt_arg,
+        source_volume_arg,
+    )
+
+    assert "local.base_dir=" in source_base_dir_arg().help
+    assert "modal.volume=" in source_volume_arg().help
+    assert "backend.key=value" in source_opt_arg().help

@@ -24,7 +24,7 @@ def source_opt_arg():
     return typer.Option(
         [],
         "--source-opt",
-        help="Backend-specific option as key=value (can be repeated)",
+        help="Backend-specific option as backend.key=value (can be repeated)",
     )
 
 
@@ -32,7 +32,7 @@ def source_base_dir_arg():
     return typer.Option(
         None,
         "--source-base-dir",
-        help="Shortcut for --source-backend local --source-opt base_dir=...",
+        help="Shortcut for --source-backend local --source-opt local.base_dir=...",
     )
 
 
@@ -40,7 +40,7 @@ def source_volume_arg():
     return typer.Option(
         None,
         "--source-volume",
-        help="Shortcut for --source-backend modal --source-opt volume=...",
+        help="Shortcut for --source-backend modal --source-opt modal.volume=...",
     )
 
 
