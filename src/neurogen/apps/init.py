@@ -86,15 +86,15 @@ A [neurogen](https://pypi.org/project/neurogen/) project.
 ## Run the example
 
 ```console
-pip install -e ".[cpu]"
+pip install "neurogen[cpu]"
 neurogen train -e example --name demo --no-gpu
 ```
 
-`neurogen` discovers this project from the `neurogen.toml` marker (or the
-`[tool.neurogen]` table) in this directory or any parent, adds the project root
-to `sys.path`, and imports `__PACKAGE__.experiments.example` directly. No
-editable install of the project is required, and no plugin registry is
-involved: add a module under `__PACKAGE__/models/` and import it.
+No editable install of this project is needed: `neurogen` discovers it from the
+`neurogen.toml` marker (or the `[tool.neurogen]` table) in this directory or any
+parent, adds the project root to `sys.path`, and imports
+`__PACKAGE__.experiments.example` directly. No plugin registry is involved
+either: add a module under `__PACKAGE__/models/` and import it.
 
 `--project /path/to/project` overrides discovery.
 """

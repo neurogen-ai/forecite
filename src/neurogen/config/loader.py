@@ -253,22 +253,25 @@ def experiment_config_path(name: str) -> Path:
     return _EXPERIMENT_CONFIGS_DIR / f"{name}.py"
 
 
-def read_experiment_config(name: str) -> bytes:
-    """Return the instance config bytes for an experiment module stem.
-
-    Every experiment module unconditionally imports
-    ``neurogen.config.experiment_configs.<stem>``, so a missing file cannot build. The
-    trigger reads these bytes and ships them in the job payload, so a run can
-    override the baked public default without rebuilding the image.
-    """
-    path = experiment_config_path(name)
+def _read_config_file(path: Path, name: str) -> bytes:
     if not path.is_file():
         raise ValueError(
             f"No instance config for experiment {name!r} at {path}. "
-            "Every experiment imports neurogen.config.experiment_configs.<stem>; "
-            "create the file next to the experiment module."
+            "Every experiment imports its config module; create the file next "
+            "to the experiment module."
         )
     return path.read_bytes()
+
+
+def read_experiment_config(name: str) -> bytes:
+    """Return the builtin instance config bytes for an experiment module stem.
+
+    Every builtin experiment module imports
+    ``neurogen.config.experiment_configs.<stem>``, so a missing file cannot
+    build. The trigger reads these bytes and ships them in the job payload, so
+    a run can override the baked public default without rebuilding the image.
+    """
+    return _read_config_file(experiment_config_path(name), name)
 
 
 def read_config_bytes(ref: ExperimentRef) -> bytes | None:
@@ -279,13 +282,7 @@ def read_config_bytes(ref: ExperimentRef) -> bytes | None:
     """
     if ref.config_path is None:
         return None
-    if not ref.config_path.is_file():
-        raise ValueError(
-            f"No instance config for experiment {ref.name!r} at "
-            f"{ref.config_path}. Every experiment imports its config module; "
-            "create the file next to the experiment module."
-        )
-    return ref.config_path.read_bytes()
+    return _read_config_file(ref.config_path, ref.name)
 
 
 def experiment_ref_from_ctx(obj: object, override: str | None = None) -> ExperimentRef:
@@ -299,6 +296,11 @@ def experiment_ref_from_ctx(obj: object, override: str | None = None) -> Experim
     spec = override
     if spec is None and isinstance(obj, dict):
         spec = obj.get("experiment_spec")
+        if spec is None and obj.get("experiment_name"):
+            # A subcommand invoked with a bare ``obj={"experiment_name": ...}``
+            # (tests, or a caller that skipped the root callback) names a
+            # builtin stem.
+            return builtin_experiment(obj["experiment_name"])
     if spec is None:
         raise ValueError(
             "No experiment selected. Use --experiment/-e or set 'experiment' "
