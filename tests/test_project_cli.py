@@ -209,6 +209,50 @@ def test_eval_cli_carries_the_builtin_config_identity(
     assert job.config_override is not None
 
 
+def test_config_file_rejected_for_inline_config_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project experiment with inline config has no module to pin, so
+    ``--config-file`` fails loudly rather than being ignored."""
+    (tmp_path / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\n', encoding="utf-8"
+    )
+    experiments = tmp_path / "demo" / "experiments"
+    experiments.mkdir(parents=True)
+    (tmp_path / "demo" / "__init__.py").write_text("", encoding="utf-8")
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    (experiments / "inline.py").write_text(
+        'experiment_name = "inline"\n\n\ndef build(runtime, env):\n    raise NotImplementedError\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "neurogen.runtime.factory.build_runtime",
+        lambda name, env: _CapturingRuntime(),
+    )
+    cfg = tmp_path / "override.py"
+    cfg.write_text("X = 1\n", encoding="utf-8")
+
+    result = runner.invoke(
+        main.app,
+        [
+            "--project",
+            str(tmp_path),
+            "-e",
+            "inline",
+            "train",
+            "--name",
+            "probe",
+            "--config-file",
+            str(cfg),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "inline config" in result.output
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
+
+
 def test_tune_child_re_resolves_the_same_config_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -196,6 +196,14 @@ def main(
         raise typer.BadParameter(str(exc)) from exc
     experiment_name: str = ref.name
 
+    if config_file is not None and ref.config_module is None:
+        # An explicit override needs a module to pin; an inline-config
+        # experiment has none, so fail loudly rather than ignore the flag.
+        raise typer.BadParameter(
+            f"--config-file needs an experiment that imports a config "
+            f"module; {ref.module!r} has inline config"
+        )
+
     # The Modal image no longer bakes instance configs, so the trigger always
     # carries them in the job payload: an explicit --config-file when given,
     # otherwise the experiment's base config read from the checkout. An
