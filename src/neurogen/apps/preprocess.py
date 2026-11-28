@@ -231,7 +231,7 @@ def main(
 
     Worked example:
 
-        forecite preprocess <origin> --op "clean:title" --lowercase \
+        neurogen preprocess <origin> --op "clean:title" --lowercase \
             --trim-min-chars 20 --op "dropna:title" \
             --op "embed:text,abstract,embedder=modernbert-base" \
             --embedder-kwargs 'device=cpu'

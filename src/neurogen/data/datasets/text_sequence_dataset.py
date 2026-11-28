@@ -187,7 +187,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
     def __init__(
         self,
         *,
-        config: TextTokenDatasetConfig,
+        config: TextSequenceDatasetConfig,
         source: DataSource,
     ) -> None:
         super().__init__()
@@ -246,8 +246,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # reproducible; filesystem glob order is not guaranteed.
         files = sorted(Path(self.data_path).glob("*.par*"))
 
-        # Stem -> source column for each cached ``.ipc`` file (see
-        # TextTokenDataset for the same layout).
+        # Stem -> source column for each cached ``.ipc`` file.
         parts: dict[str, str] = {"x": "x"}
         if self.return_id:
             parts["id"] = self.id_col
