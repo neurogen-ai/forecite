@@ -53,15 +53,21 @@ _NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc", "showcase"})
 # contract is auditable without reading the config source; collect_scalars
 # pairs the marker with the torch version the defaults resolve against.
 # Origin paths match compose_train_params' ("strategy", strategy.config)
-# root.
+# root, plus the experiment module's harvested ``NUMERICS`` constant (AD8),
+# which carries the same instance under ``module.NUMERICS``. Both origins
+# must render the marker or the differing values raise as a bare-key
+# collision in ``_add_leaf``.
+_NUMERICS_FIELDS = (
+    "matmul_fp32_precision",
+    "cudnn_fp32_precision",
+    "cudnn_conv_fp32_precision",
+    "allow_bf16_reduced_precision_reduction",
+    "allow_fp16_reduced_precision_reduction",
+)
 _TORCH_DEFAULT_PATHS = frozenset(
-    {
-        "strategy.numerics.matmul_fp32_precision",
-        "strategy.numerics.cudnn_fp32_precision",
-        "strategy.numerics.cudnn_conv_fp32_precision",
-        "strategy.numerics.allow_bf16_reduced_precision_reduction",
-        "strategy.numerics.allow_fp16_reduced_precision_reduction",
-    }
+    f"{root}.{field}"
+    for root in ("strategy.numerics", "module.NUMERICS")
+    for field in _NUMERICS_FIELDS
 )
 
 _SCALAR_TYPES = (bool, int, float, str)
