@@ -9,6 +9,12 @@ from logging import getLogger
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+# Triton reads this at import time, so set it before ``import modal`` (which
+# may pull in torch/triton). 0 adopts the Triton 3.10 default (FP fusion
+# disabled) and silences the 3.9 backward-compatibility warning; use 1 to keep
+# fusion enabled instead.
+os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "0")
+
 import modal
 
 from neurogen import __version__
