@@ -47,6 +47,9 @@ class EngineerJob:
     n_partitions: int = 64
     dry_run: bool = False
     runtime_name: str = "local"
+    # ``neurogen.__version__`` of the dispatching client; the container refuses
+    # a mismatch (runtime.modal_env.assert_container_version).
+    neurogen_version: str = ""
 
 
 def run_dbscan_on_chunk(df_chunk: pl.DataFrame) -> pl.DataFrame:

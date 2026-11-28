@@ -75,6 +75,12 @@ class TrainJob:
     config_module: str | None = None
     run_id: str = ""
     early_stop: EarlyStopConfig | None = None  # reference-run early stopping
+    # ``neurogen.__version__`` of the dispatching client; the container refuses
+    # a mismatch (runtime.modal_env.assert_container_version).
+    neurogen_version: str = ""
+    # ``config.loader.ExperimentRef.builtin``: False means local project code,
+    # which the builtin-only Modal image does not carry (D7).
+    builtin: bool = False
 
 
 def _load_experiment_with_override(

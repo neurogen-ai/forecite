@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import modal
 
+from neurogen import __version__
 from neurogen.config.credentials import dotenv_path
 from neurogen.config.env import (
     Env,
@@ -25,6 +26,9 @@ from neurogen.data.preprocess.model_ref import parse_model_ref
 from neurogen.data.sources.base import DataSource
 from neurogen.runtime.base import RunResult, Runtime, TextEmbedder
 from neurogen.runtime.modal_env import (
+    MODAL_WHEEL_ENV_VAR,
+    assert_builtin_experiment,
+    assert_container_version,
     assert_no_paths,
     container_env,
     remote_tracking_uri,
@@ -349,6 +353,7 @@ class ModalTrainingGPU:
     def train(self, job: TrainJob) -> RunResult:
         from neurogen.training.pipeline.train import run_train_pipeline
 
+        assert_container_version(job.neurogen_version)
         logger.info("ModalTrainingGPU.train: starting train job")
         return run_train_pipeline(replace(job, env=restore_env(job.env)))
 
@@ -356,6 +361,7 @@ class ModalTrainingGPU:
     def eval(self, job: EvalJob) -> RunResult:
         from neurogen.training.pipeline.eval import run_eval_pipeline
 
+        assert_container_version(job.neurogen_version)
         logger.info("ModalTrainingGPU.eval: starting eval job")
         return run_eval_pipeline(replace(job, env=restore_env(job.env)))
 
@@ -408,6 +414,7 @@ def run_preprocess_remote(job: PreprocessJob) -> DataSource:
         getattr(job.origin, "name", job.origin),
         getattr(job.destination, "name", job.destination),
     )
+    assert_container_version(job.neurogen_version)
     logger.debug(
         "run_preprocess_remote: step tags=%r",
         [getattr(s, "tag", type(s).__name__) for s in job.steps],
@@ -435,6 +442,7 @@ def run_describe_remote(job: DescribeJob) -> None:
         "run_describe_remote: starting describe job source=%r",
         getattr(job.source, "name", job.source),
     )
+    assert_container_version(job.neurogen_version)
     from neurogen.data.pipeline.describe import run_describe_pipeline
 
     run_describe_pipeline(job)
@@ -454,6 +462,7 @@ def run_engineer_remote(job: EngineerJob) -> DataSource:
         getattr(job.origin, "name", job.origin),
         getattr(job.output, "name", job.output),
     )
+    assert_container_version(job.neurogen_version)
     from neurogen.data.pipeline.engineer import run_engineer_pipeline
 
     result = run_engineer_pipeline(job)
@@ -488,6 +497,7 @@ class ModalRuntime:
             "ModalRuntime.run_preprocess: dispatching job to Modal project %r",
             self._project,
         )
+        job = replace(job, neurogen_version=__version__)
         with modal.enable_output():
             fn = modal.Function.from_name(MODAL_APP_NAME, "run_preprocess_remote")
             result = fn.remote(job)
@@ -499,6 +509,7 @@ class ModalRuntime:
             "ModalRuntime.run_describe: dispatching job to Modal project %r",
             self._project,
         )
+        job = replace(job, neurogen_version=__version__)
         with modal.enable_output():
             fn = modal.Function.from_name(MODAL_APP_NAME, "run_describe_remote")
             fn.remote(job)
@@ -509,6 +520,7 @@ class ModalRuntime:
             "ModalRuntime.run_engineer: dispatching job to Modal project %r",
             self._project,
         )
+        job = replace(job, neurogen_version=__version__)
         with modal.enable_output():
             fn = modal.Function.from_name(MODAL_APP_NAME, "run_engineer_remote")
             result = fn.remote(job)
@@ -524,6 +536,7 @@ class ModalRuntime:
         """
         from neurogen.runtime.run_lifecycle import create_run
 
+        assert_builtin_experiment(job.experiment_name, job.builtin)
         cfg = modal_runtime_config(self._env, require_checkpoint_volume=True)
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
@@ -541,6 +554,7 @@ class ModalRuntime:
             env=wire_env(container_env(job.env, cfg, tracking_uri)),
             run_id=run_id,
             compile_mode=job.compile_mode,
+            neurogen_version=__version__,
         )
         assert_no_paths(container_job)
 
@@ -572,6 +586,7 @@ class ModalRuntime:
         """Create the eval run client-side, then spawn a remote eval container."""
         from neurogen.runtime.run_lifecycle import create_run
 
+        assert_builtin_experiment(job.module_name, job.builtin)
         cfg = modal_runtime_config(self._env, require_checkpoint_volume=True)
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
@@ -593,6 +608,7 @@ class ModalRuntime:
             job,
             env=wire_env(container_env(job.env, cfg, tracking_uri)),
             eval_run_id=eval_run_id,
+            neurogen_version=__version__,
         )
         assert_no_paths(container_job)
 

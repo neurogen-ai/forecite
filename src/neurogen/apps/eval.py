@@ -116,6 +116,7 @@ def main(
         prefix=prefix,
         module_name=module_name,
         config_module=ref.config_module,
+        builtin=ref.builtin,
         experiment_name=experiment,
         dry_run=dry_run,
         gpu=gpu,

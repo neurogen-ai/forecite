@@ -93,6 +93,12 @@ class EvalJob:
     # ``config_override`` seam pins it. ``None`` for an inline-config experiment.
     config_module: str | None = None
     env: Env
+    # ``neurogen.__version__`` of the dispatching client; the container refuses
+    # a mismatch (runtime.modal_env.assert_container_version).
+    neurogen_version: str = ""
+    # ``config.loader.ExperimentRef.builtin``: False means local project code,
+    # which the builtin-only Modal image does not carry (D7).
+    builtin: bool = False
 
 
 def _validate(job: EvalJob) -> _DateTimeVals:

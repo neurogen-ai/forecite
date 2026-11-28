@@ -77,6 +77,9 @@ class PreprocessJob:
     max_threads: int = 8
     runtime_name: str = "local"
     params: dict[str, Any] = field(default_factory=dict)
+    # ``neurogen.__version__`` of the dispatching client; the container refuses
+    # a mismatch (runtime.modal_env.assert_container_version).
+    neurogen_version: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible dict; DataSource fields stay as objects."""

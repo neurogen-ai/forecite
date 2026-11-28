@@ -255,6 +255,7 @@ def main(
         experiment_name=experiment_name,
         experiment_source=ref.source.read_bytes(),
         config_module=ref.config_module,
+        builtin=ref.builtin,
         run_name=run_name,
         run_suffix=run_suffix,
         parent_id=parent_id,

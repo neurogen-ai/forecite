@@ -84,6 +84,9 @@ class DescribeJob:
     filter_expr: str | None = None
     sample: int = 10
     char_limit: int = 500
+    # ``neurogen.__version__`` of the dispatching client; the container refuses
+    # a mismatch (runtime.modal_env.assert_container_version).
+    neurogen_version: str = ""
 
 
 def run_describe_pipeline(job: DescribeJob) -> None:

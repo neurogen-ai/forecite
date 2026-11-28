@@ -1,4 +1,4 @@
-"""Helpers for deriving a Modal container Env from a job Env.
+"""Helpers for the Modal wire contract: job payloads and container Env.
 
 Split out of ``runtime.modal_runtime`` so these pure functions can be tested
 without importing the optional ``modal`` package.
@@ -13,6 +13,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from neurogen.config.env import Env, ModalRuntimeConfig
+
+#: Environment variable carrying the absolute path of the locally built
+#: neurogen wheel into the Modal image build. ``neurogen deploy`` bakes it into
+#: the generated shim app; ``runtime.modal_runtime`` reads it at import.
+MODAL_WHEEL_ENV_VAR = "NEUROGEN_MODAL_WHEEL"
 
 
 def remote_tracking_uri(env: Env, cfg: ModalRuntimeConfig) -> str:
@@ -73,6 +78,45 @@ def wire_env(env: Env) -> Env:
 def restore_env(env: Env) -> Env:
     """Rebuild the ``artifact_loc`` ``Path`` that :func:`wire_env` stringified."""
     return replace(env, artifact_loc=Path(env.artifact_loc))
+
+
+def assert_container_version(client_version: str) -> None:
+    """Fail fast when the container runs a different neurogen than the client.
+
+    Every remote job payload carries the dispatching client's
+    ``neurogen.__version__``. The image installs the wheel that client built,
+    so a mismatch means the deployed app is stale; the two sides can then
+    disagree on the job dataclass shape or on pipeline behaviour, and the
+    failure would otherwise surface as an opaque deserialization or attribute
+    error deep inside the container.
+    """
+    from neurogen import __version__
+
+    if client_version != __version__:
+        raise RuntimeError(
+            f"Modal container runs neurogen {__version__!r} but the job was "
+            f"dispatched by neurogen {client_version or '<unstamped>'!r}. "
+            "Redeploy with `neurogen deploy` so the image installs the "
+            "client's wheel."
+        )
+
+
+def assert_builtin_experiment(experiment_name: str, builtin: bool) -> None:
+    """Reject a local project experiment before a Modal dispatch (D7).
+
+    Modal 1.0 runs builtins only: the image installs the neurogen wheel and
+    carries no user project, so an experiment that imports project code cannot
+    run in a container. This is a boundary, not a plugin registry or an
+    allowlist: ``config.loader.ExperimentRef.builtin`` already records whether
+    the resolved experiment came from the package or from a project.
+    """
+    if builtin:
+        return
+    raise ValueError(
+        f"Modal runs builtin experiments only in 1.0 (D7); {experiment_name!r} "
+        "is a local project experiment, whose code is not in the image. Run it "
+        "with --runtime local, or run a builtin as `neurogen:<name>`."
+    )
 
 
 def assert_no_paths(obj: Any, *, _path: str = "payload") -> None:
