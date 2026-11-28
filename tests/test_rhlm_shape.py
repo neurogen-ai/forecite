@@ -1,7 +1,8 @@
 """Torch-free tests for RHLM output-shape math.
 
-``src/models/rhlm_shape.py`` is standalone, so load it by path; importing it as
-``models.rhlm_shape`` would execute the heavy ``models`` package __init__.
+``src/neurogen/models/rhlm_shape.py`` is standalone, so load it by path;
+importing it as ``neurogen.models.rhlm_shape`` would execute the heavy
+``models`` package __init__.
 """
 
 from __future__ import annotations

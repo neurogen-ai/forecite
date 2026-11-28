@@ -1,8 +1,9 @@
 """Torch-free tests for the RHLM tokenizer wrapper.
 
-``src/models/rhlm_tokenizer.py`` is import-light on its own, but importing it
-as ``models.rhlm_tokenizer`` executes the heavy ``models`` package __init__.
-Load the file directly so the wrapper can be tested without torch.
+``src/neurogen/models/rhlm_tokenizer.py`` is import-light on its own, but
+importing it as ``neurogen.models.rhlm_tokenizer`` executes the heavy
+``models`` package __init__. Load the file directly so the wrapper can be
+tested without torch.
 """
 
 from __future__ import annotations

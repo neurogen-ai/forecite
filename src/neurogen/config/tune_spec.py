@@ -1,8 +1,8 @@
 """The sweep-spec library for the tune app.
 
-A sweep spec (``src/config/tune.py``, gitignored like the instance configs
-it points at) declares, per experiment, which base-config variables to sweep
-in one of two forms:
+A sweep spec (``src/neurogen/config/tune.py``, gitignored like the instance
+configs it points at) declares, per experiment, which base-config variables to
+sweep in one of two forms:
 
 - **dict of lists** (``{"_LR": [1e-3, 1e-4], ...}``): the grid is the
   cartesian product of the values, in declaration order.

@@ -2,7 +2,7 @@
 
 Usage::
 
-    python -m utils.build_helper
+    python -m neurogen.utils.build_helper
 
 Scans the component packages declared in ``COMPONENT_PACKAGES`` for classes
 decorated with ``@component`` and rewrites the auto-generated block between

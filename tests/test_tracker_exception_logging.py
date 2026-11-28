@@ -1,9 +1,9 @@
 """v2.3.1: tracking-package exception handlers log tracebacks with context.
 
 Every bare ``logger.error(e)`` / ``logger.error(str(e))`` site in
-``src/training/tracking/`` must be a ``logger.exception("<context string>")``
-call, so swallowed failures carry a traceback and name their site. Two
-guards:
+``src/neurogen/training/tracking/`` must be a
+``logger.exception("<context string>")`` call, so swallowed failures carry a
+traceback and name their site. Two guards:
 
 1. a ``caplog`` test on one representative site (a raising MAE metric in
    ``RegregressionTracker.calc_metrics``) asserting ``exc_info`` is

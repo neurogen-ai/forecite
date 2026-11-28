@@ -1,10 +1,10 @@
 """Experiment-level torch-CUDA numerics: dtype, fp32 precision, reductions, autocast.
 
 Single source of truth for the numeric contract of a run. Declared per
-experiment in the gitignored ``config/experiment_configs/<stem>.py`` module,
-carried on ``StrategyConfig``, and applied by ``BaseStrategy``. Torch stays off
-this module's import path (docs/design/lazy-import-boundary.md): ``torch_dtype``,
-``autocast_context`` and ``apply`` import it in their bodies.
+experiment in the gitignored ``neurogen/config/experiment_configs/<stem>.py``
+module, carried on ``StrategyConfig``, and applied by ``BaseStrategy``. Torch
+stays off this module's import path (docs/design/lazy-import-boundary.md):
+``torch_dtype``, ``autocast_context`` and ``apply`` import it in their bodies.
 
 The five precision/reduction fields default to ``None``, which means "leave the
 process-global torch default in place": ``apply`` skips the setter entirely.

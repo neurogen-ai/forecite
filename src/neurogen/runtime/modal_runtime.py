@@ -646,7 +646,7 @@ def _resolve_output_shape(model_name: str) -> tuple[int, ...]:
 
     raise ValueError(
         f"Unknown output shape for {model_name!r}. "
-        "Add it to EMBEDDERS in src/data/preprocess/embed_registry.py."
+        "Add it to EMBEDDERS in src/neurogen/data/preprocess/embed_registry.py."
     )
 
 

@@ -92,8 +92,8 @@ def main(
 
     # The Modal image no longer bakes instance configs, so the trigger carries
     # the training experiment's base config in the job payload. Eval resolves
-    # the downloaded experiment artifact's config.experiment_configs import
-    # against it inside the container.
+    # the downloaded experiment artifact's
+    # ``neurogen.config.experiment_configs`` import against it in the container.
     config_override: bytes | None = None
     if module_name:
         try:

@@ -1,6 +1,6 @@
 """The tune app: grid sweeps over experiment config values (v2.6a).
 
-A sweep is declared in ``src/config/tune.py`` as either a dict of lists
+A sweep is declared in ``src/neurogen/config/tune.py`` as either a dict of lists
 (one cartesian product) or a list of dicts of lists (each dict's cartesian
 product, concatenated in list order; stages never cross-multiply).
 

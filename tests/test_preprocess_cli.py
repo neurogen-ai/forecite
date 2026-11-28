@@ -14,12 +14,12 @@ import typer
 from typer.testing import CliRunner
 
 # The shipped CLI registers ``preprocess.main`` directly on the root app
-# (src/main.py); replicate that so ORIGIN parsing behaves the same.
+# (src/neurogen/cli.py); replicate that so ORIGIN parsing behaves the same.
 _root = typer.Typer(pretty_exceptions_enable=False)
 _root.command(name="preprocess")(preprocess_main)
 
 
-@_root.command(name="_other")  # ensures the root parses as a group, as in src/main.py
+@_root.command(name="_other")  # ensures the root parses as a group, as in neurogen.cli
 def _other() -> None:
     raise NotImplementedError
 app = _root
