@@ -67,9 +67,7 @@ def build(
         device=device,
         dtype=dtype,
     )
-    params = print_param_counts(
-        model, embedder_attr="embed", label="RHAEGenBase"
-    )
+    params = print_param_counts(model, embedder_attr="embed", label="RHAEGenBase")
 
     loss_fn = CrossEntropyLoss(n_classes=VOCAB_SIZE, ignore_index=PAD_TOKEN_ID)
     tracker = TextAutoencoderTracker(
@@ -97,8 +95,8 @@ def build(
             showcase=ShowcaseConfig(
                 n_examples=8,
                 mode=GenMode.CONTINUATION,
-                n_prompt_tokens=32,
-                max_new_tokens=128,
+                n_prompt_tokens=1024,
+                max_new_tokens=512,
                 seed=seed,
             ),
         )
