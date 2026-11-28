@@ -32,6 +32,9 @@ MAX_LEN = 128
 # Matches the builtin single-byte-level tokenizer: 256 byte ids plus BOS/EOS/PAD.
 PAD_TOKEN_ID = 258
 VOCAB_SIZE = 259
+# Shared by the dataset config and the model config so the param walker sees
+# one ``tokenizer_name`` value, not two conflicting bare keys.
+TOKENISER_NAME = "builtin:single_byte_level"
 
 BATCH_SIZE_TRAIN = 2
 BATCH_SIZE_VAL = 2
@@ -80,6 +83,7 @@ base_dataset_kwargs = {
     "id_col": "id",
     "return_id": True,
     "return_date": False,
+    "tokenizer_name": TOKENISER_NAME,
 }
 
 MODEL_CONFIG = RHLMConfig(
@@ -101,7 +105,7 @@ MODEL_CONFIG = RHLMConfig(
     vocab_size=VOCAB_SIZE,
     n_out=VOCAB_SIZE,
     pad_id=PAD_TOKEN_ID,
-    tokenizer_name="builtin:single_byte_level",
+    tokenizer_name=TOKENISER_NAME,
 )
 
 OPTIMIZER_SPEC = AdamWSpec(lr=LR, weight_decay=WEIGHT_DECAY)
