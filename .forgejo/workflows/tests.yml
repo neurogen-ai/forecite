@@ -1,11 +1,16 @@
 # Run the test suite on every push to main and on pull requests.
 #
 # The `ci` label routes this job to the Forgejo runner whose image is
-# node:20-bookworm (Debian 12, no preinstalled Python 3.13). Dependencies
-# therefore go through uv, which provisions a standalone CPython 3.13
-# itself (requires-python = ">=3.13,<3.14" in pyproject.toml) and installs
-# the CPU torch extra from the pinned PyTorch index. pytest resolves src/
-# via [tool.pytest.ini_options] pythonpath in pyproject.toml.
+# node:20-bookworm (Debian 12, no preinstalled Python). Dependencies therefore
+# go through uv, which provisions a standalone CPython itself
+# (requires-python = ">=3.12,<3.14" in pyproject.toml) and installs the CPU
+# torch extra from the pinned PyTorch index. pytest resolves src/ via
+# [tool.pytest.ini_options] pythonpath in pyproject.toml.
+#
+# The matrix covers both supported interpreters. After the suite, a second
+# phase builds the wheel, installs it into a clean venv, and runs the CLI from
+# outside the source tree, so the smoke exercises the artifact a user installs,
+# not the checkout.
 
 name: tests
 
@@ -16,11 +21,16 @@ on:
 
 jobs:
   pytest:
-    name: pytest (cpu extra)
+    name: pytest (cpu extra, Python ${{ matrix.python-version }})
     runs-on: ci
 
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
     env:
-      UV_PYTHON: "3.13"
+      UV_PYTHON: ${{ matrix.python-version }}
       TOKENIZERS_PARALLELISM: "false"
 
     steps:
@@ -41,3 +51,18 @@ jobs:
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           uv run --no-sync pytest tests/ -q --color=no
+
+      - name: Build the wheel
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv build --wheel --out-dir dist
+
+      - name: Install the wheel in a clean venv and smoke the CLI (outside the source tree)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv venv --python "$UV_PYTHON" /tmp/neurogen-smoke
+          uv pip install --python /tmp/neurogen-smoke/bin/python dist/*.whl
+          cd /tmp
+          /tmp/neurogen-smoke/bin/neurogen --help
+          /tmp/neurogen-smoke/bin/python -m neurogen --help
+          /tmp/neurogen-smoke/bin/python -c "import importlib.metadata as m, neurogen; assert neurogen.__version__ == m.version('neurogen'), (neurogen.__version__, m.version('neurogen'))"

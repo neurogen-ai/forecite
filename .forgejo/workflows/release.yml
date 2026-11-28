@@ -1,0 +1,70 @@
+# Publish neurogen to PyPI when a release tag is pushed.
+#
+# Guards before publishing (plans/releases/1.0.0.md section 9): the full test
+# suite runs, and the pushed tag must be exactly "v" + the version in
+# pyproject.toml. Only then are the sdist and wheel built and uploaded with
+# twine. Authentication is the PYPI_API_TOKEN Forgejo secret, because Forgejo
+# cannot use PyPI trusted publishing.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    name: test, guard, build, publish
+    runs-on: ci
+
+    env:
+      UV_PYTHON: "3.13"
+      TOKENIZERS_PARALLELISM: "false"
+
+    steps:
+      - name: Check out repository
+        uses: https://data.forgejo.org/actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch release tags
+        run: git fetch --tags --force --prune
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Sync dependencies (cpu extra + dev and release groups)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --extra cpu --group dev --group release
+
+      - name: Run tests
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-sync pytest tests/ -q --color=no
+
+      - name: Guard the tag against the declared version
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-sync python scripts/check_release_version.py tag "${{ github.ref_name }}"
+
+      - name: Build the sdist and wheel
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv build
+
+      - name: Check the artifacts
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          ls -l dist
+          uv run --no-sync twine check dist/*
+
+      - name: Publish to PyPI with twine
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-sync twine upload --non-interactive dist/*
