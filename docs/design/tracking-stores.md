@@ -1,6 +1,6 @@
 # Tracking stores: the gather boundary and the feed rule
 
-Settled in the v2.3.1 process (plans/proposals/v2.3.1-mlflow-logging-fix.md;
+Settled in the v2.3.1 process (plans/legacy/proposals/v2.3.1-mlflow-logging-fix.md;
 the first ratification's release doc was withdrawn for amendment and
 re-ratified the same day; these decisions stand throughout).
 These rules outlive the patch

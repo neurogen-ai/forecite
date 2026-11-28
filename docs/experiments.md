@@ -1,7 +1,7 @@
 # Experiments
 
 An experiment module is a single self-contained Python file in
-`src/config/experiments/` that declares the full object graph for a run:
+`src/neurogen/experiments/` that declares the full object graph for a run:
 datasets, model, loss, optimizer, scheduler, strategy, tracker, DataLoaders,
 and checkpoint processor. There is no hidden global config; everything a run
 needs is built in one place, so `train`, `eval`, and MLflow all see the same
@@ -10,7 +10,7 @@ setup.
 ## Contract
 
 A valid experiment module must define two module-level names (enforced by
-`config.loader.load_experiment`):
+`neurogen.config.loader.load_experiment`):
 
 - `experiment_name: str` - the MLflow experiment name
 - `build(runtime, env) -> Experiment` - constructs and returns
@@ -24,7 +24,7 @@ It may optionally declare a third:
   `Experiment`'s `seed` field so the loader can verify the wiring.
 
 The file name (without `.py`) is what you pass to `--experiment` or set as
-`experiment` in `config/config.toml`. Resolution order: CLI flag > config.toml >
+`experiment` in the project `config.toml`. Resolution order: CLI flag > config.toml >
 error listing available experiments.
 
 ## The Experiment dataclass
@@ -54,7 +54,8 @@ dataset by name; the dataset *name* itself stays in the experiment file.
 
 ## Writing an experiment
 
-Start from `transformer_class.py` or `graph_embed_class.py`. The usual shape:
+Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
+`rhae_gen_base.py`, or `rhlm.py`). The usual shape:
 
 1. **Module docstring** stating inputs, target, and any assumptions about the
    staged data (column names, tokeniser pad id).
@@ -135,12 +136,16 @@ def build(runtime, env):
 
 ## Existing examples
 
-- `transformer_class.py` - binary classifier ("cited at least once") over
-  tokenised title/abstract text using `TextTokenDataset` and `TransformerClass`.
-- `graph_embed_class.py` - same target over embedded text plus citation-graph
-  neighbours, using `GraphDataset` + `GraphFormater` and `EmbedGraphClass`.
-  Shows class weights (`weights=torch.tensor([1.07, 0.93])`), filters on list
-  columns, and meta/category columns.
+The builtin examples live in `src/neurogen/experiments/` and are reachable as
+`neurogen:<name>`. Each builds a `TextSequenceDataset` over the staged text and
+a `TextSequenceStrategy`, so they run with no project once a source is staged.
+
+- `rhae.py` - recurrent hierarchical autoencoder (`RHAE`) experiment.
+- `rhae_gen_base.py` - the generative-base variant (`RHAEGenBase`).
+- `rhlm.py` - text language-model experiment (`RH_LM`) over tokenised text.
+
+Each experiment pairs with a shipped default config in
+`src/neurogen/config/experiment_configs/`; copy one into a project to edit it.
 
 ## Eval and experiment files
 
@@ -155,7 +160,7 @@ copy.
 
 ## Checklist for a new experiment
 
-- [ ] File in `src/config/experiments/`, unique stem, defines `experiment_name` and `build()`
+- [ ] File in `src/neurogen/experiments/`, unique stem, defines `experiment_name` and `build()`
 - [ ] Train/val windows don't overlap; val window matches how you plan to use eval
 - [ ] `SUBSAMPLE` passed into dataset configs
 - [ ] Pad token id / embedding dims match the preprocessed source

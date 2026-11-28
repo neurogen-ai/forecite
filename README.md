@@ -1,213 +1,179 @@
-# Forecite
+# neurogen
 
-Welcome to forecite, a CLI-based machine learning framework for
-forecasting outcomes from text corpora. It began life as a citation-impact
-predictor, but nothing in the pipeline is specific to academic papers:
-embed a text dataset, track it across time windows, train, and evaluate.
-I built this as a hands-on environment to experiment with NLP forecasting,
-while extending my practical knowledge of
-Python, software engineering, and deep learning.
+`neurogen` is a CLI-based machine learning framework for forecasting outcomes
+from text corpora over time. It began life as a citation-impact predictor, but
+nothing in the pipeline is specific to academic papers: embed a text dataset,
+track it across time windows, train, and evaluate.
 
-The core training loop and data pre-processing are driven entirely by the
-CLI and integrate directly with MLflow to track experiments and compare
-iterations efficiently. Since v2.0 it is a hybrid local/cloud system:
-each experiment is a single self-contained Python module that instantiates its
-own models, datasets, samplers, plain torch DataLoaders, strategy, tracker, and
-checkpoint processor, and every app runs either locally or on Modal GPUs with
-one `--runtime` flag.
+The core training loop and data pre-processing are driven entirely by the CLI
+and integrate with MLflow to track experiments. Each experiment is a single
+self-contained Python module that instantiates its own models, datasets,
+samplers, DataLoaders, strategy, tracker, and checkpoint processor, and every
+app runs either locally or on Modal GPUs with one `--runtime` flag.
 
-# 1. Tech stack and key features
-## 1.1 Key features
+## Install
 
-**Modular experiment architecture.** Self-contained experiment modules under `src/config/experiments/` declare the full object graph for a run. The CLI selects the experiment and delegates the epoch and batch loop to a generic Engine.
+`neurogen` installs as one top-level package with a `neurogen` console script.
+PyTorch is not a core dependency; it arrives through one of the mutually
+exclusive `cpu`, `cuda126`, or `cuda130` extras.
 
-**Local or cloud execution.** One `Runtime` interface dispatches every job. Train and evaluate locally, or spawn headless GPU jobs on Modal (`--runtime modal`) against volume-backed data. Checkpoints and metrics land in the same MLflow runs either way.
-
-**Data pipeline.** A pre-processing CLI and custom PyTorch Datasets and DataLoaders form the ETL pipeline. Preprocess supports ordered clean, tokenise, embed, and byte-encoding steps.
-
-**Dataset cache.** Columnar datasets write Arrow IPC caches keyed by their config, so repeated runs skip the rebuild. The `cache` command lists, builds, and removes them.
-
-**Early stopping.** `train` watches one or more metrics and stops when a reference baseline stops improving, with per-metric thresholds, patience, and baseline modes.
-
-## 1.2 Tech stack
-
-* **Core.** Python 3.13 and PyTorch.
-* **MLOps.** MLflow for tracking, Modal for deployment, scikit-learn for metrics.
-* **Data.** Polars for predicate-pushdown loading and multi-worker serving.
-* **Validation.** Pydantic for typed config schemas.
-* **Tooling.** Typer for the CLI and Rich for logging.
-
-# 2. Roadmap
-
-The full version-by-version breakdown lives in [ROADMAP.md](ROADMAP.md), and
-shipped releases are itemised in [CHANGELOG.md](CHANGELOG.md). In brief:
-
-* **Shipped (v0.2 to v2.6.0):** the project grew from a pre-processing and
-  dataloader prototype through the v1.x experiment-architecture and
-  runtime-abstraction releases into the current hybrid system. v2.0 brought
-  training and evaluation on Modal GPUs, v2.1 rebuilt preprocessing on ordered
-  step specs, v2.3 added the retrieval-forecast model and vector store dataset,
-  v2.4 expanded query search, v2.5 sped up the CLI and moved instance values
-  into per-experiment config files, and v2.6 added early stopping, the dataset
-  IPC cache, byte encoding, and describe sampling.
-* **Active next** (per [`plans/releases/README.md`](plans/releases/README.md)):
-  2.7 production hardening, 2.8 distributed training, and 2.9 remote progress
-  tracking are drafted or not yet started.
-
-# 3. Project structure
-```text
-forecite/
-├── config/
-│   └── config.toml             # experiment name + [env] machine settings
-├── plans/                      # implementation plans
-├── src/
-│   ├── main.py                 # root Typer app: --experiment/-e selection
-│   ├── apps/                   # typer CLI argument parsing (train, eval, preprocess, describe, engineer, tune, cache)
-│   ├── builders/               # app-side chrome (progress bars)
-│   ├── config/
-│   │   ├── experiments/        # one self-contained experiment module per experiment
-│   │   ├── loader.py           # experiment module resolution/loading
-│   │   ├── runtime.py          # RunContext (device/dtype/compile)
-│   │   └── env.py              # Env dataclass loaded from config.toml
-│   ├── runtime/                # execution backends for local/Modal jobs
-│   │   ├── base.py             # Runtime + TextEmbedder protocols
-│   │   ├── local.py            # LocalRuntime
-│   │   ├── modal_runtime.py    # volumes, GPU embedder, remote job dispatch
-│   │   └── factory.py          # build_runtime()
-│   ├── data/
-│   │   ├── datasets/           # PyTorch datasets
-│   │   ├── formaters/          # per-row value transforms
-│   │   ├── samplers/           # samplers for PyTorch Datasets
-│   │   ├── sources/            # DataSource protocol + local/modal backends
-│   │   ├── preprocess/         # clean/tokenise and stage dataset selections
-│   │   └── pipeline/           # runtime-agnostic describe/engineer jobs
-│   ├── models/                 # PyTorch modules with Pydantic config schemas
-│   └── training/
-│       ├── engine.py           # owns the epoch/batch loop
-│       ├── strategies/         # train/val step logic + configure_optimizers
-│       ├── optimizers/         # optimizer specs
-│       ├── schedulers.py       # LR scheduler specs
-│       ├── losses/             # loss functions
-│       ├── tracking/           # metric tracking, calculation, and MLflow logging
-│       ├── checkpointing/      # local/MLflow/S3 checkpoint processors
-│       └── callbacks/          # early stopping
-├── utils/
-│   ├── registry.py             # @component marker decorator
-│   └── build_helper.py         # regenerates package __init__.py auto blocks
-└── forecite                       # CLI entry point (pyproject.toml script)
+```console
+pip install neurogen            # CLI only; no torch
+pip install "neurogen[cpu]"     # CPU PyTorch
 ```
 
-# 4. Quick start
-* Clone the repository and install the package with a torch extra. Torch is
-**not** a core dependency. It arrives via one of the mutually exclusive
-`cpu` / `cuda126` / `cuda130` extras, which `pyproject.toml` wires to the
-matching PyTorch wheel indexes for uv. The `forecite` command is
-created automatically from the console-script entry point.
+`pip` ignores `[tool.uv.sources]`, so select the PyTorch build with its index
+explicitly:
 
-**CUDA (NVIDIA GPU):**
-```bash
-git clone https://github.com/Felix-Noble/forecite.git
-cd forecite
-uv sync --extra cuda126   # CUDA 12.6 wheels; use --extra cuda130 for CUDA 13.0
-uv run forecite train -s smoke --gpu
-```
-
-**CPU-only:**
-```bash
-git clone https://github.com/Felix-Noble/forecite.git
-cd forecite
-uv sync --extra cpu
-uv run forecite train -s smoke --no-gpu
-```
-
-**pip equivalents.** pip ignores `[tool.uv.sources]`, so point it at the
-PyTorch index explicitly:
-```bash
-# CUDA 12.6
-pip install torch --index-url https://download.pytorch.org/whl/cu126
-pip install '.[cuda126]'
+```console
 # CPU
 pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install '.[cpu]'
+pip install "neurogen[cpu]"
+
+# CUDA 12.6 (use cuda130 and the whl/cu130 index for CUDA 13.0)
+pip install torch --index-url https://download.pytorch.org/whl/cu126
+pip install "neurogen[cuda126]"
 ```
 
-> For development, `uv sync --extra cpu`, or your GPU extra of choice,
-> installs the project editable. Add the `dev` dependency group for pytest
-> with `uv sync --extra cpu --group dev`.
+With [uv](https://docs.astral.sh/uv/), the extras resolve the matching index
+for you:
 
-* Configure `config/config.toml` with your machine settings:
-```toml
-experiment = "graph_embed_class"
-
-[env]
-tracking_uri = "http://127.0.0.1:5000"
-artifact_loc = "/path/to/experiment-tracking/artifacts"
-
-[source]
-default = "local"
-
-[source.local]
-base_dir = "/path/to/staged/data"
-
-[runtime]
-default = "local"
+```console
+uv add "neurogen[cpu]"            # or [cuda126] / [cuda130]
 ```
 
-* Run the MLflow tracking server. MLflow is installed with the package, so
-the project venv already has it:
-```bash
-mlflow server
+Python 3.12 and 3.13 are supported (`requires-python = ">=3.12,<3.14"`).
+
+## Quick start
+
+Create a project, then train its generated example for one local step:
+
+```console
+neurogen init demo
+cd demo
+neurogen train -e example --name demo --no-gpu
 ```
 
-* Start a training run on CPU using the experiment selected in `config.toml`:
-```bash
-forecite train -s smoke --no-gpu
+`neurogen init [NAME]` writes a real importable package and refuses to
+overwrite existing files unless `--force` is passed. It runs no `git init` and
+no `pip install`. The generated layout is:
+
+```text
+demo/
+├── neurogen.toml               # project marker and manifest
+├── pyproject.toml              # project name, dependencies, [tool.neurogen]
+├── config.toml                 # [env], [source], and [runtime] defaults
+├── .gitignore
+├── README.md
+└── demo/
+    ├── __init__.py
+    ├── experiments/example.py  # the importable example experiment
+    ├── models/tiny.py
+    ├── datasets/tiny.py
+    ├── strategies/__init__.py
+    └── tokenisers/__init__.py
 ```
 
-* Or select an experiment explicitly on the CLI:
-```bash
-forecite --experiment graph_embed_class train -s smoke --no-gpu
+## Local runs and direct imports
+
+A project declares itself with a `neurogen.toml` marker or a `[tool.neurogen]`
+table in `pyproject.toml`. The CLI walks up from the working directory to find
+one, prepends the project root to `sys.path`, and imports the experiment
+directly as `<package>.experiments.<name>`. There is no plugin registry and no
+editable install: drop a module under `demo/models/` and import it from an
+experiment module.
+
+`--project PATH` overrides discovery. `-e`/`--experiment` accepts four forms:
+
+| Input | Resolution |
+|---|---|
+| `name` | `<project package>.experiments.name` |
+| `pkg.mod.name` | that dotted module |
+| `neurogen:name` | a builtin experiment in `neurogen.experiments` |
+| `path/to/file.py` | load from the file path |
+
+Builtin experiments run with no project at all:
+
+```console
+neurogen -e neurogen:rhlm train -s smoke --no-gpu
 ```
 
-* Evaluate a checkpoint over sliding one-year windows. Exports land on the
-  eval run as `exports/<year>` MLflow artifacts:
-```bash
-forecite eval -id <run-id> -e <epoch> -s 1990-01-01 -i 1 --dry-run --no-gpu
-```
+Dependencies declared in the project `pyproject.toml` are yours to install;
+third-party packages already in the environment are importable because the CLI
+runs in that environment.
 
-* Resume any run from its MLflow checkpoint, including runs trained on Modal:
-```bash
-forecite train -s resume --load-id <run-id> --load-epoch <n> --no-gpu
-```
+## Builtins
 
-### On Modal
+Builtin models, datasets, strategies, tokenisers, losses, and experiments ship
+with the package and resolve from it. `neurogen init` copies a minimal example
+into the project for editing; the builtin set itself does not change in 1.0.
 
-Install the optional extra alongside a torch extra, then fill in the
-`[runtime.modal]` section of `config/config.toml`: project, volumes, GPUs,
-and timeout. See `config/config.example.toml`. Then preprocess, train, and
-evaluate on Modal GPUs with one flag:
-```bash
-# one-time: authenticate Modal locally
+## Deploy to Modal
+
+`neurogen deploy` builds a builtin-only Modal image from a locally built
+`neurogen` wheel and shells out to the Modal CLI. Install the optional extra
+and authenticate once:
+
+```console
+pip install "neurogen[modal]"    # or: uv add "neurogen[modal]"
 modal token new
-
-pip install '.[modal]'   # or: uv sync --extra cuda126 --extra modal
-
-# deploy the Modal app. Preprocess, describe, and engineer dispatch to the
-# deployed app by name; train/eval spawn ephemeral jobs.
-modal deploy src/runtime/modal_runtime.py
-
-forecite preprocess --runtime modal --source-backend modal   # stage data onto the Modal volume
-forecite --experiment graph_embed_class train -s smoke --runtime modal
-forecite eval -id <modal-run-id> -e <epoch> -s 1990-01-01 -i 1 --dry-run --runtime modal
+neurogen deploy
 ```
-The modal runtime only supports the modal *source* backend, so preprocess
-must pass `--source-backend modal`, or `--source-volume <name>`, unless
-`[source].default` in `config.toml` is already `"modal"`.
-Re-deploy after changing `src/` or `config/`. The deploy bakes the current
-source tree and config into the container image, and preprocess, describe, and
-engineer dispatch to the deployed app by name (`forecite-data`).
-Train jobs are spawned fire-and-forget: the CLI prints the MLflow run id and
-Modal FunctionCall id and returns immediately. Block until done with
-`modal FunctionCall.from_id(<id>).get()`, or watch the run in the MLflow UI.
-Checkpoints stream into the same run either way, so cross-runtime resume needs
-no extra steps.
+
+Preprocess, describe, and engineer dispatch to the deployed app by name; train
+and eval spawn ephemeral jobs. Train jobs are spawned fire-and-forget: the CLI
+prints the MLflow run id and Modal FunctionCall id and returns immediately.
+Block until done with `modal FunctionCall.from_id(<id>).get()`, or watch the run
+in the MLflow UI.
+
+The image carries the builtin framework and pinned torch only. Packaging a
+**user project** into the image is not part of 1.0; that is the subject of the
+[1.1 proposal](plans/releases/1.1.md). A project experiment still runs locally
+(`--runtime local`). Re-deploy after changing `neurogen` itself; a project code
+change does not reach the builtin image. `--wheel PATH` installs a prebuilt
+`neurogen` wheel instead of building one from the checkout.
+
+## Repository layout
+
+```text
+neurogen/
+├── pyproject.toml
+├── config/
+│   └── config.example.toml     # example machine settings
+├── src/
+│   └── neurogen/
+│       ├── cli.py              # root Typer app
+│       ├── api.py              # public protocol hub
+│       ├── __init__.py         # lazy __getattr__, __version__
+│       ├── __main__.py         # python -m neurogen
+│       ├── apps/               # Typer CLI apps (train, eval, preprocess, ...)
+│       ├── builders/
+│       ├── config/             # schemas, loader, env/runtime config
+│       ├── data/               # sources, pipelines, datasets, samplers
+│       ├── experiments/        # builtin experiments (neurogen:<name>)
+│       ├── models/
+│       ├── runtime/            # local and Modal backends
+│       ├── training/           # engine, strategies, losses, tracking
+│       └── utils/
+├── plans/
+│   ├── legacy/                 # archived pre-1.0 plans
+│   └── releases/               # 1.0.0.md (this release) and 1.1.md
+└── tests/
+```
+
+## Tech stack
+
+- **Core.** Python 3.12-3.13 and PyTorch.
+- **MLOps.** MLflow for tracking, Modal for GPUs, scikit-learn for metrics.
+- **Data.** Polars for predicate-pushdown loading and multi-worker serving.
+- **Validation.** Pydantic for typed config schemas.
+- **Tooling.** Typer for the CLI and Rich for logging.
+
+## Documentation
+
+- [ROADMAP.md](ROADMAP.md) — the post-1.0 line.
+- [CHANGELOG.md](CHANGELOG.md) — releases, starting at 1.0.0.
+- [docs/](docs/index.md) — apps, experiments, data pipeline, and training
+  internals.
+- [plans/releases/1.0.0.md](plans/releases/1.0.0.md) — this release's plan.
+- [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-1.0 history.

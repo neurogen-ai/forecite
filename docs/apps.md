@@ -1,14 +1,14 @@
 # CLI apps
 
-`src/apps/` holds the Typer applications mounted by `src/main.py`. Each app is a
+`src/neurogen/apps/` holds the Typer applications mounted by `src/neurogen/cli.py`. Each app is a
 thin layer: it parses flags, resolves the environment, builds a job object,
 and delegates to `runtime.run_train(...)` / `runtime.run_eval(...)`. The app
 never branches on the runtime; the `Runtime` implementation owns execution.
 
-All apps are invoked as subcommands of `python -m src.main`, e.g.
-`python -m src.main train --name my-run --experiment transformer_class`.
-The root command resolves the experiment name from `--experiment` or
-`config/config.toml`.
+All apps are invoked as subcommands of `neurogen`, e.g.
+`neurogen train --name my-run -e neurogen:rhlm`.
+The root command resolves the experiment name from `--experiment` or the
+project `config.toml`.
 
 ## Shared options (`source_args.py`)
 
@@ -62,30 +62,30 @@ Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
 `--no-drop-quality`. See docs/data-pipeline.md for exact semantics and the
 old-level → flags mapping.
 
-Examples (all verified against `forecite preprocess --help`):
+Examples (all verified against `neurogen preprocess --help`):
 
 ```bash
 # Quality/language clean only (equivalent to old level 1)
-forecite preprocess my-dataset --op "clean:text"
+neurogen preprocess my-dataset --op "clean:text"
 
 # Clean + lowercase + trim short rows, drop rows null in title (old level 2+3 intent)
-forecite preprocess my-dataset \
+neurogen preprocess my-dataset \
     --op "clean:title" --lowercase --trim-min-chars 20 --trim-max-sigma 3 \
     --op "dropna:title"
 
 # Clean two columns with per-op params: first clean lowercases, second doesn't
-forecite preprocess my-dataset \
+neurogen preprocess my-dataset \
     --op "clean:title" --lowercase --op "clean:abstract"
 
 # Tokenise then embed on GPU via Modal
-forecite preprocess my-dataset --runtime modal \
+neurogen preprocess my-dataset --runtime modal \
     --op "clean:text" --trim-min-chars 20 \
     --op "tokenise:text,tokeniser=whitespace" \
     --op "embed:text,abstract,embedder=modernbert-base" \
     --embedder-kwargs 'device=cpu'
 
 # Custom derived-column names; kwargs apply to every matching op
-forecite preprocess my-dataset \
+neurogen preprocess my-dataset \
     --op "tokenise:title,abstract,suffix=_tok" \
     --op "embed:title,abstract,suffix=_vec,embedder=hf:modernbert-base" \
     --embedder-kwargs 'device=cuda,batch_size=16'
@@ -139,7 +139,7 @@ Input comes from `--input-path` or `--input-dataset`; output defaults to
 ## tune
 
 Grid sweeps over experiment config values. The app reads a per-experiment
-sweep spec from the gitignored `src/config/tune.py` (`SWEEPS` mapping config
+sweep spec from the tracked `src/neurogen/config/tune.py` (`SWEEPS` mapping config
 variable name to the values to sweep, in declaration order), validates it
 strictly, and renders one temp instance config per cartesian-grid combination.
 Each combination launches the real `train` CLI as a subprocess under a tune
@@ -211,8 +211,8 @@ through the experiment's configured processor (local, MLflow store, or S3).
 `--runtime` to select the execution backend (overrides `[runtime].default`).
 
 `--config-file <path>` runs the experiment against a caller-selected instance
-config instead of the gitignored base config under
-`config/experiment_configs/`. The file's bytes are carried on the `TrainJob`,
+config instead of the tracked base config under
+`src/neurogen/config/experiment_configs/`. The file's bytes are carried on the `TrainJob`,
 exec-and-pinned in place of the base config module for the run (so the
 experiment file's hardcoded config import resolves to them), and logged onto
 the run as the `config_override.py` artifact next to `experiment.py`. A path
@@ -269,7 +269,7 @@ untouched.
 
 ### Modal config
 
-`[runtime.modal]` in `config/config.toml` holds every Modal setting. The data
+`[runtime.modal]` in the project `config.toml` holds every Modal setting. The data
 apps use `project`, `gpu`, `python_version`, and `embedder_batch_size`. Train
 and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
 `staged_volume`, `checkpoint_volume`, and the optional `tracking_uri` override

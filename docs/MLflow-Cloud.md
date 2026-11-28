@@ -1,7 +1,7 @@
-# MLflow in the Cloud for citation-forecast
+# MLflow in the Cloud for neurogen
 
 This guide sets up a **single-person, ~$10/month MLflow stack** for running
-citation-forecast training and evaluation on Modal, while keeping your local
+neurogen training and evaluation on Modal, while keeping your local
 workflow intact.
 
 ## Why this stack?
@@ -107,7 +107,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libpq-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# Pin to the same version used by citation-forecast (see pyproject.toml)
+# Pin to the same version used by neurogen (see pyproject.toml)
 ARG MLFLOW_VERSION=3.9.0
 RUN pip install --no-cache-dir \
     mlflow==${MLFLOW_VERSION} \
@@ -264,8 +264,9 @@ CF-Access-Client-Id: <client-id>
 CF-Access-Client-Secret: <client-secret>
 ```
 
-`runtime/mlflow_cf_access.py` attaches them to every MLflow tracking request.
-MLflow basic auth is disabled for now (`config/credentials.py`); Cloudflare
+`src/neurogen/runtime/mlflow_cf_access.py` attaches them to every MLflow
+tracking request.
+MLflow basic auth is disabled for now (`src/neurogen/config/credentials.py`); Cloudflare
 Access is the gate.
 
 ---
@@ -303,9 +304,9 @@ email you allowed in Step 8b, then you should see the MLflow UI.
 
 ---
 
-## Step 10 — Configure citation-forecast
+## Step 10 — Configure neurogen
 
-In your local repo, edit `config/config.toml`:
+In your project, edit `config.toml`:
 
 ```toml
 [env]
@@ -335,11 +336,11 @@ modal secret create mlflow-creds \
 ```
 
 For local runs, put the same `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`
-in the gitignored repo-root `.env`; `config/credentials.py` loads it and
-`runtime/mlflow_cf_access.py` sends the headers.
+in the gitignored repo-root `.env`; `src/neurogen/config/credentials.py` loads it and
+`src/neurogen/runtime/mlflow_cf_access.py` sends the headers.
 
 MLflow's own basic auth (`MLFLOW_TRACKING_USERNAME` / `MLFLOW_TRACKING_PASSWORD`)
-is disabled for now: `config.credentials.disable_mlflow_basic_auth()` scrubs
+is disabled for now: `neurogen.config.credentials.disable_mlflow_basic_auth()` scrubs
 those variables even if a stale secret still carries them, so Cloudflare Access
 is the only client-side gate. Re-enabling basic auth is a one-line change
 there.
@@ -367,7 +368,7 @@ secrets = ["mlflow-creds"]
 Run a local training smoke test:
 
 ```bash
-citef train -s smoke --no-gpu
+neurogen train -s smoke --no-gpu
 ```
 
 Check the MLflow UI. You should see a new run under the experiment, and the
@@ -378,7 +379,7 @@ checkpoint should appear in your R2 bucket.
 Run a Modal training smoke test (after plan 2.0 is implemented):
 
 ```bash
-citef --experiment graph_embed_class train -s smoke --runtime modal
+neurogen -e neurogen:rhlm train -s smoke --runtime modal
 ```
 
 The spawned job should log metrics to the same MLflow server, and checkpoints

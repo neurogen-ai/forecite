@@ -1,6 +1,6 @@
 # Data pipeline
 
-`src/data/` covers everything between raw parquet files and model-ready
+`src/neurogen/data/` covers everything between raw parquet files and model-ready
 batches: sources (where data lives), the preprocess and engineer pipelines
 (batch ETL), datasets and samplers (per-example serving), and formaters
 (per-row value transforms).
@@ -159,8 +159,8 @@ keep working. The schemes are:
   (`models.py`); the constructed object must satisfy `TextEmbedder`.
 - `tf:name` - accepted by the parser; the loader is not implemented yet.
 
-The local registry is populated from the `[models]` table in
-`config/config.toml` (template in `config/config.example.toml`). Each entry
+The local registry is populated from the `[models]` table in the project
+`config.toml` (template in `config/config.example.toml`). Each entry
 names a model and its four paths:
 
 ```toml

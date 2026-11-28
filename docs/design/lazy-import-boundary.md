@@ -47,6 +47,6 @@ inventory pass before deferring greps for `environ[`, `filterwarnings`,
 `tests/test_cli_import_weight.py` pins the end state with subprocess
 `sys.modules` assertions: `import main` is light, Modal client modules are
 torch- and training-free, the two side effects survive, and no module outside
-`src/runtime/` reads config at import time. New code that breaks these
+`src/neurogen/runtime/` reads config at import time. New code that breaks these
 assertions fails the suite; new heavyweight modules need their own light
 metadata split first.

@@ -1,64 +1,38 @@
 # Roadmap
 
-Forward-looking plans for forecite, in planned execution order. Completed
-versions live in [CHANGELOG.md](CHANGELOG.md); the authoritative
-shipped-vs-pending status table is
-[`plans/releases/README.md`](plans/releases/README.md), and each entry below
-links its full plan doc there.
+Forward-looking plans for `neurogen`, in planned execution order. Shipped
+releases are itemised in [CHANGELOG.md](CHANGELOG.md), and the pre-1.0 roadmap
+table is archived at
+[`plans/legacy/releases/README.md`](plans/legacy/releases/README.md).
 
-Near term: v2.6.0 shipped 2026-11-25 ([release record](plans/releases/v2.6.0.md)).
-The next release is v2.7 production hardening ([plan 2.7](plans/releases/2.7.md)).
+## 1.0.0 — first public release
 
-<details>
-<summary><b>v2.x: Cloud runtime maturity &amp; production readiness</b></summary>
+Shipped. `neurogen` installs from PyPI as one top-level package with a
+`neurogen` console script, on Python 3.12 and 3.13.
 
-> <details>
-> <summary><b>v2.6: Early stopping, dataset cache, byte encoding, and describe sampling</b></summary>
->
-> - Describe lists every column at INFO, prints a random row sample (`--sample`/`-n`, `--char-limit`/`-cl`), and parses comma-separated or repeated `--column`
-> - Preprocess leaves license filtering off by default and adds `--assign-id` dataset-wide row numbering
-> - Byte-encoding op writes `pl.Binary` columns; dtype-aware tensor extractors and byte-length truncation read them
-> - Shared Arrow IPC cache for columnar datasets, with a config-derived manifest, lifecycle logging, and a `cache` list/build/remove command
-> - Engine-owned early stopping with repeatable per-metric specs, baseline modes and `align_to_best` selectors, auto-parent, and retroactive patience
-> - Training and tracking speed-ups: NaN check on the logged loss scalar, H2D stream wait, incremental best-metric tags, ROUGE and BLEU at epoch boundaries
-> - Local single-byte-level tokenizer and the RHAE recurrent hierarchical autoencoder
-> - Modal training runs with `max_containers=1`
-> - The Modal runtime tidy-up drafted as 2.6 was dissolved into the v2.5.0 consolidation
-> - Status: shipped 2026-11-25 ([release record](plans/releases/v2.6.0.md))
->
-> </details>
->
-> <details>
-> <summary><b>v2.7: Production deployment hardening</b></summary>
->
-> - CI smoke tests (typecheck + tests per PR) with no Modal credentials
-> - Central Modal image builder; pin deployed images via `[runtime.modal].image_tag`; deploy script + tag-based CI deploys
-> - Secrets management: config carries secret *names* only, values never enter `config.toml`
-> - `status` CLI command to follow spawned jobs by id, with dispatch retry on transient failure
-> - Versioned data volumes; incremental preprocess runs over new raw partitions only
-> - Opt-in scheduled retrain and web endpoints (severable cut point if the release slips)
-> - Docs sweep and plan closeout
-> - Status: not started
->
-> </details>
->
-> <details>
-> <summary><b>v2.8: Distributed GPU training &amp; eval</b></summary>
->
-> - Multi-GPU with one knob: `--gpus 2` locally, `train_gpu = "A10G:4"` on Modal
-> - `world_size`/`rank` flow through `RunContext`; experiment files unchanged
-> - DDP wrap with rank-0-only checkpoints, MLflow logging, and progress; epoch-boundary all-gather of metric stores
-> - Single-process (`--gpus 1`) behaviour stays bit-for-bit identical
-> - Status: not started; multi-node clusters are an explicit non-goal (v3.0 candidate)
->
-> </details>
->
-> <details>
-> <summary><b>v2.9: Remote progress tracking</b></summary>
->
-> - `Reporter` interface replaces the `progress=None` guards: spawned Modal runs batch progress updates and flush them to MLflow, so long detached train/eval runs are followable while executing
-> - Status: plan file reconstructed after the original was lost (2026-06-05): review before executing
->
-> </details>
+- `neurogen init` generates a structured, importable project with a
+  `neurogen.toml` marker.
+- Local runs reach builtin and user components by direct Python import: no
+  plugin registry and no editable install.
+- `neurogen deploy` builds a builtin-only Modal image from a locally built
+  wheel.
+- Forgejo Actions runs a 3.12/3.13 CPU test matrix, an installed-wheel smoke, a
+  version-bump guard on every pull request and main push, and a tag-triggered
+  PyPI release workflow.
 
-</details>
+Known limits at 1.0: there are no security guardrails, and **custom project
+code does not run on Modal** — the deployed image carries the builtins only.
+Full details are in [`plans/releases/1.0.0.md`](plans/releases/1.0.0.md).
+
+## 1.1 — custom code on Modal images
+
+Proposed, not implemented. The 1.1 proposal ships the user project into the
+deployed image so an experiment with custom models, datasets, strategies, and
+tokenisers runs remotely, not just locally. `neurogen deploy` would build the
+project wheel alongside the framework wheel, resolve its dependencies from the
+project lock file, layer the image so code edits skip the dependency install,
+and assert the in-container versions match the client. `--with-project` would
+opt in; plain `neurogen deploy` stays builtin-only.
+
+The tradeoffs, alternatives, and open decisions are in the proposal:
+[`plans/releases/1.1.md`](plans/releases/1.1.md).

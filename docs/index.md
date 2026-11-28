@@ -1,68 +1,77 @@
-# Forecite
+# neurogen
 
-A CLI-driven ML pipeline that forecasts academic impact from paper metadata.
-Built as a hands-on project for experimenting with NLP forecasting and deep
+A CLI-driven ML pipeline that forecasts outcomes from text corpora over time.
+Built as a hands-on environment for experimenting with NLP forecasting and deep
 learning engineering.
 
 ## What it does
 
-The pipeline takes academic paper data (text, citations, graph structure),
-preprocesses and embeds it, then trains models to predict future citation
-counts. Experiments are tracked with MLflow; inference can be served on Modal's
+The pipeline takes text data, preprocesses and embeds it, tracks it across time
+windows, then trains and evaluates models to predict future outcomes.
+Experiments are tracked with MLflow; builtin jobs can be dispatched to Modal's
 serverless GPUs.
 
 ## How a run works
 
-1. Pick an experiment module with `--experiment` (or set it in `config/config.toml`).
-   Experiment modules live in `src/config/experiments/` and declare the full
-   object graph for a run: model, datasets, samplers, DataLoader, loss,
-   strategy, tracker, and checkpoint processor, all validated by Pydantic.
-2. The CLI (`src/main.py`) resolves the experiment and dispatches to a Typer subcommand:
+1. Pick an experiment module with `--experiment` (or set it in the project
+   `config.toml`). Experiment modules live in `src/neurogen/experiments/`
+   (builtin) or in a project package under `<package>/experiments/`, and
+   declare the full object graph for a run: model, datasets, samplers,
+   DataLoader, loss, strategy, tracker, and checkpoint processor, all validated
+   by Pydantic. See [docs/experiments.md](experiments.md).
+2. The CLI (`src/neurogen/cli.py`) resolves the experiment and dispatches to a
+   Typer subcommand:
    - `preprocess` - clean, tokenise, embed, byte-encode the raw data
    - `describe` - dataset statistics and a random row sample
    - `engineer` - feature engineering pipeline
-   - `eval` - config-driven evaluation, temporal scrubbing, JSON export for graphs
-   - `train` - build everything from the experiment module and hand off to the generic Engine, with optional early stopping
+   - `eval` - config-driven evaluation over sliding windows, JSON export
+   - `train` - build everything from the experiment module and hand off to the
+     generic Engine, with optional early stopping
    - `tune` - grid sweeps over experiment config values
    - `cache` - list, build, and remove dataset IPC caches
-3. The Engine (`src/training/engine.py`) runs the epoch/batch loop, calling into
-   trackers, checkpointing backends, and callbacks.
+3. The Engine (`src/neurogen/training/engine.py`) runs the epoch/batch loop,
+   calling into trackers, checkpointing backends, and callbacks.
+
+Curated public names are exported from `neurogen.api` and, lazily, from
+`neurogen`. Everything else, including the training internals and the model
+files, is internal and may move in a minor release.
 
 ## Layout
 
-- `src/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache)
-- `src/builders/` - factory helpers for progress bars and run components
-- `src/config/` - Pydantic schemas, experiment modules, env/runtime config, loader
-- `src/data/`
-  - `datasets/` - custom PyTorch datasets (token, ordinal, binary, graph variants)
+- `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, init, deploy)
+- `src/neurogen/builders/` - factory helpers for progress bars and run components
+- `src/neurogen/config/` - Pydantic schemas, env/runtime config, loader, and the shipped default experiment configs
+- `src/neurogen/data/`
+  - `datasets/` - custom PyTorch datasets and the Arrow IPC cache
   - `sources/` - pluggable data sources (local filesystem, Modal volume)
-  - `samplers/` - binned and portion-based samplers for imbalanced targets
-  - `preprocess/` - cleaning, tokenisation, HuggingFace/Modal embedding
-  - `pipeline/`, `formaters/` - feature engineering and formatting
-- `src/models/` - model implementations: transformer classifiers/LMs, MLPs,
-  RNNs, graph models, heteroscedastic regression heads
-- `src/training/` - the Engine plus losses, optimizers, schedulers, strategies,
-  metric trackers, and checkpointing (local, MLflow store, S3)
-- `src/runtime/` - local vs Modal execution backends
-- `src/utils/` - logging, root-dir resolution, parquet export, registries
+  - `samplers/` - binned and portion-based samplers
+  - `preprocess/` - cleaning, tokenisation, embedding steps
+  - `pipeline/`, `formaters/` - describe/engineer jobs and value formatting
+- `src/neurogen/experiments/` - the builtin experiments reachable as `neurogen:<name>`
+- `src/neurogen/models/` - model implementations
+- `src/neurogen/training/` - the Engine plus losses, optimizers, schedulers, strategies, metric trackers, and checkpointing
+- `src/neurogen/runtime/` - local vs Modal execution backends
+- `src/neurogen/utils/` - logging, package-root resolution, parquet export, component scanning
 - `tests/` - test suite
 
 ## Tech stack
 
-- Python 3.13, PyTorch
-- MLflow for experiment tracking, Modal for serverless GPU inference
+- Python 3.12-3.13, PyTorch
+- MLflow for experiment tracking, Modal for serverless GPU jobs
 - Polars for loading (predicate pushdown) and multi-worker serving
 - Pydantic for config validation
 - Typer + Rich for the CLI
 
 ## Docs
 
-- `docs/apps.md` - the CLI apps: train, eval, preprocess, describe, engineer
-- `docs/training.md` - the Engine loop, strategies, losses, optimizers/schedulers, trackers
-- `docs/data-pipeline.md` - sources, preprocessing, datasets, samplers, formaters
-- `docs/experiments.md` - writing experiment modules: contract, `Experiment` dataclass, worked examples
+- [apps.md](apps.md) - the CLI apps: train, eval, preprocess, describe, engineer
+- [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
+- [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
+- [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
 
 ## Further reading
 
-- `README.md` - feature highlights and version-by-version roadmap
-- `plans/` - per-release planning notes and change overviews
+- [`README.md`](../README.md) - install, quick start, and the repository layout
+- [`ROADMAP.md`](../ROADMAP.md) - the post-1.0 line
+- [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 1.0.0
+- [`plans/releases/1.0.0.md`](../plans/releases/1.0.0.md) - this release's plan
