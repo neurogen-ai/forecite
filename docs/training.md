@@ -305,7 +305,30 @@ remote job is dispatched.
 
 Each training strategy checks `math.isfinite(loss_cpu_item)` on the loss it
 already materialises for logging, so the check adds no extra device sync, and a
-non-finite loss raises `RuntimeError("Loss is NaN, training collapsed")`.
+non-finite loss raises `RuntimeError("Loss is NaN, training collapsed")`. The
+check runs immediately after `backward` and before the accumulation-boundary
+`optimizer.step()`/`zero_grad()`, so a poisoned update is never applied and the
+accumulated gradients are still attached to the parameters while the
+diagnostics run.
+
+Before raising, the strategy emits a report through
+`training.diagnostics.NaNInspector`:
+
+- **Weights and accumulated gradients** (`p.grad`) are always probed, at no
+  cost on the hot path: they are read from `named_parameters()` only once a
+  non-finite loss is detected. The report lists every parameter/module with its
+  NaN/Inf counts, sum, and absmax, non-finite rows first, so the module that
+  first diverged is visible.
+- **Activations** are opt-in. `--diagnose-nan` (carried on
+  `TrainJob.diagnose_nan`, handed to `StrategyConfig.nan_diagnostics`) installs a
+  forward hook on every module; each hook keeps 0-dim summary tensors on the
+  device and never calls `.item()`, so capture adds no host sync to the step,
+  only the per-step forward-hook reductions. Because module hooks force graph
+  breaks under `torch.compile`, a diagnostics run is forced uncompiled.
+
+The rendered report is logged at ERROR level and written to
+`logs/nan_report_<utc>.txt` (best effort; a write failure never masks the
+original error).
 
 ## Adding a component
 
