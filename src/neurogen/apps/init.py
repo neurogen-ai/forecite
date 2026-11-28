@@ -184,7 +184,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TextSequenceBatch]:
                 milestones=(0,),
                 warmup_start_factor=1e-4,
                 eta_min=1e-5,
-                epochs=EPOCHS,
+                interval=EPOCHS,
             ),
             stream=nullcontext(),
             device=device,

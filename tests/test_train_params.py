@@ -26,7 +26,7 @@ class OptimizerSpecStub:
 
 @dataclass
 class SchedulerSpecStub:
-    epochs: int = 12
+    interval: int = 12
     warmup_start_factor: float = 0.1
     eta_min: float = 1e-6
     milestones: tuple[int, ...] = (6,)
@@ -140,7 +140,7 @@ def _make_exp(model, examples: int = 42):
     return SimpleNamespace(
         experiment_name="graph_embed_class",
         seed=None,
-        epochs=12,  # matches scheduler_spec.epochs, as the real graph keeps
+        epochs=12,  # matches schedule length; the scheduler spec holds interval
         model=model,
         train_loader=_make_loader(8, shuffle=True),
         val_loader=_make_loader(16, shuffle=False),
@@ -238,6 +238,7 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "lr",
         "weight_decay",
         "epochs",
+        "interval",
         "warmup_start_factor",
         "eta_min",
         "milestones",
@@ -325,7 +326,8 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["autocast"] == "False"
     assert resolved["autocast_dtype"] == "bf16"
     assert resolved["torch_version"] == torch.__version__
-    assert resolved["epochs"] == "12"  # scheduler spec field
+    assert resolved["epochs"] == "12"  # experiment root field
+    assert resolved["interval"] == "12"  # scheduler spec field
     assert resolved["compile_mode"] == "max-autotune"
     assert resolved["milestones"] == "(6,)"  # container of scalars, repr form
     # torch runtime scalars record their resolved value via the allow-list
