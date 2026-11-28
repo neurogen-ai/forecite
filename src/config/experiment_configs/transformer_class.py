@@ -56,5 +56,5 @@ SCHEDULER_SPEC = WarmupCosineSpec(
     milestones=(0,),
     warmup_start_factor=1e-5,
     eta_min=1e-6,
-    epochs=_EPOCHS,
+    interval=_EPOCHS,
 )

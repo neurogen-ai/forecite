@@ -15,7 +15,6 @@ classifier target column is ``Y_COL``; the experiment passes it and
 from datetime import date
 
 import polars as pl
-
 from models.rhlm_class import RHLMClassConfig
 from training.optimizers.specs import AdamWSpec
 from training.schedulers import WarmupCosineSpec
@@ -108,5 +107,5 @@ SCHEDULER_SPEC = WarmupCosineSpec(
     milestones=(0,),
     warmup_start_factor=1e-4,
     eta_min=LR * ETA_MIN_SCALE,
-    epochs=EPOCHS,
+    interval=EPOCHS,
 )
