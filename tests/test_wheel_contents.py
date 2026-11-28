@@ -190,8 +190,10 @@ def test_clean_export_wheel_ships_public_configs_and_imports_builtins(
         for module in PUBLIC_CONFIG_MODULES:
             assert module in names, f"public config missing from clean wheel: {module}"
             # The artifact must carry exactly the tracked public defaults, not a
-            # locally seeded private copy.
-            assert z.read(module) == (REPO_ROOT / module).read_bytes(), (
+            # locally seeded private copy. ``module`` is wheel-relative; the
+            # tracked file lives under ``src/``.
+            tracked = REPO_ROOT / "src" / module
+            assert z.read(module) == tracked.read_bytes(), (
                 f"{module} in the wheel differs from the tracked file"
             )
         extracted = tmp_path / "wheel"
