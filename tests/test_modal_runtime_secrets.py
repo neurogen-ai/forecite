@@ -72,7 +72,9 @@ def test_image_env_bakes_the_spec(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mr, "_SECRET_SPEC", _spec())
     env = mr._image_env()
     assert json.loads(env[mr._SECRET_SPEC_ENV_VAR]) == _spec()
-    assert env["PYTHONPATH"] == "/root/src"
+    # The image installs the neurogen wheel into site-packages, so no checkout
+    # is copied and nothing needs a PYTHONPATH.
+    assert "PYTHONPATH" not in env
 
 
 def test_build_secrets_arity_is_spec_driven_without_dotenv(

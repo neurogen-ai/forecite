@@ -146,32 +146,73 @@ _SECRET_SPEC: list[dict[str, Any]] = (
 
 
 def _image_env() -> dict[str, str]:
-    """Environment baked into the shared preprocessing image.
+    """Environment baked into the shared image.
 
-    ``PYTHONPATH`` makes the flat ``src`` layout importable. The secret spec is
-    the deterministic copy the container reads back to rebuild the training
-    container's secret handles; secret values never enter the image.
+    Only the secret spec: the image installs the neurogen wheel into
+    site-packages, so no ``PYTHONPATH`` is needed and no checkout is copied.
+    The secret spec is the deterministic copy the container reads back to
+    rebuild the training container's secret handles; secret values never enter
+    the image.
     """
     return {
-        "PYTHONPATH": "/root/src",
         _SECRET_SPEC_ENV_VAR: json.dumps(_SECRET_SPEC),
     }
 
 
-# Training shares the preprocessing image: pyproject deps + src layout.
-# The root config/ is not baked, and the per-experiment configs under
-# src/neurogen/config/experiment_configs/ are excluded from the src layer
-# below. Modal's add_local_dir does not honor .gitignore (ignore defaults to
-# []), so the exclusion is explicit: without it, editing any config would
-# change the src layer hash and rebuild the image. The configs ride the job
-# payload instead, and __init__.py is kept so the
-# neurogen.config.experiment_configs package still resolves.
-# src/neurogen/experiments/, src/neurogen/models/, and src/neurogen/training/
-# stay baked: run_eval_pipeline AST-reads the experiment modules in-container,
-# and the rest is framework code. The client still reads [runtime.modal] for
-# the decorators below; the container import falls back to
-# ModalRuntimeConfig defaults.
+# CUDA torch pinned from the PyTorch cu124 index first, so the neurogen wheel
+# install below sees torch already satisfied (pip skips the wheel's optional
+# torch) and does not pull an unpinned PyPI build. pip ignores [tool.uv.*], so
+# the uv index config in pyproject.toml cannot be relied on for the image
+# build. _WHEEL_DIR is the container directory the local wheel is copied into
+# before it is installed.
+_TORCH_PIN = "torch==2.6.0+cu124"
+_TORCH_INDEX_URL = "https://download.pytorch.org/whl/cu124"
+_WHEEL_DIR = "/root/wheels"
 
+
+def modal_wheel_path() -> Path | None:
+    """Return the local neurogen wheel the image must install, or ``None``.
+
+    ``neurogen deploy`` writes the wheel's absolute path into the generated
+    shim as :data:`MODAL_WHEEL_ENV_VAR` before importing this module. The
+    variable is a *build-time* input: a Modal container re-imports this module
+    without it and reuses the already-built image, so ``None`` here is normal
+    in-container and only means "no wheel layer" for a direct ``modal deploy``
+    of this module.
+    """
+    raw = os.environ.get(MODAL_WHEEL_ENV_VAR)
+    if not raw:
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def build_preprocess_image(wheel: Path | None = None) -> modal.Image:
+    """Return the shared image: base + pinned torch + the local neurogen wheel.
+
+    The wheel carries every runtime dependency, so there is no
+    ``pip_install_from_pyproject`` step and no ``src/`` copy: the image holds
+    framework code only and never a user project (D7). ``pip_install`` resolves
+    its arguments inside the build container, so the wheel is copied in with
+    ``add_local_file(copy=True)`` first. Modal resolves a *relative* local path
+    against the process working directory, not the app file, so the wheel path
+    is passed absolute.
+    """
+    image = modal.Image.debian_slim(python_version=_PYTHON_VERSION).pip_install(
+        _TORCH_PIN,
+        extra_index_url=_TORCH_INDEX_URL,
+    )
+    if wheel is not None:
+        remote = f"{_WHEEL_DIR}/{wheel.name}"
+        image = image.add_local_file(str(wheel), remote, copy=True)
+        image = image.pip_install(remote)
+    return image.env(_image_env())
+
+
+# Training shares the preprocessing image. The image no longer copies ``src/``
+# or ``config/``: the container imports neurogen from the installed wheel and
+# per-run config travels in the job payload. Only the client reads
+# [runtime.modal] for the decorators below; the container import falls back to
+# ModalRuntimeConfig defaults.
 logger.debug(
     "Modal runtime config: gpu=%r python_version=%r embedder_batch_size=%r "
     "checkpoint_volume=%r train_gpu=%r timeout=%r",
@@ -183,31 +224,9 @@ logger.debug(
     _TRAIN_TIMEOUT,
 )
 
-preprocess_image = (
-    modal.Image.debian_slim(python_version=_PYTHON_VERSION)
-    # CUDA torch pinned from the PyTorch cu124 index first, so the subsequent
-    # pip_install_from_pyproject sees torch already satisfied (pip skips the
-    # [project.dependencies] entry) and does not pull an unpinned PyPI build.
-    # pip ignores [tool.uv.*], so the uv index config below cannot be relied
-    # on for the image build.
-    .pip_install(
-        "torch==2.6.0+cu124",
-        extra_index_url="https://download.pytorch.org/whl/cu124",
-    )
-    .pip_install_from_pyproject("pyproject.toml")
-    .add_local_file("pyproject.toml", "/root/pyproject.toml", copy=True)
-    .add_local_dir(
-        "src",
-        remote_path="/root/src",
-        copy=True,
-        ignore=[
-            "neurogen/config/experiment_configs/*",
-            "!neurogen/config/experiment_configs/__init__.py",
-        ],
-    )
-    .env(_image_env())
-)
-
+# Base plus pinned torch plus the locally built neurogen wheel (see
+# ``build_preprocess_image``).
+preprocess_image = build_preprocess_image(modal_wheel_path())
 # Shared by the preprocess, describe, and engineer remote functions.
 MODAL_APP_NAME = "forecite-data"
 
