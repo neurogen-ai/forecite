@@ -103,6 +103,10 @@ def test_generated_package_imports_without_install(
 ) -> None:
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     root = tmp_path / "demo"
+    # Another module may have imported a same-named package; start clean.
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
     monkeypatch.syspath_prepend(str(root))
     try:
         package = importlib.import_module("demo")
@@ -113,8 +117,9 @@ def test_generated_package_imports_without_install(
         assert model.TinyConfig(vocab_size=8).pad_id == 258
         assert dataset.TinyTextDataset(name="train").name == "train"
     finally:
-        for name in ("demo.models.tiny", "demo.datasets.tiny", "demo"):
-            sys.modules.pop(name, None)
+        for name in list(sys.modules):
+            if name == "demo" or name.startswith("demo."):
+                sys.modules.pop(name, None)
 
 
 def test_second_init_without_force_writes_nothing(

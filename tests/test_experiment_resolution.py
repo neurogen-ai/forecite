@@ -22,6 +22,16 @@ from neurogen.config.loader import (
 )
 from neurogen.project import Project, load_project
 
+
+@pytest.fixture(autouse=True)
+def _purge_demo_modules() -> None:
+    """Resolving a project experiment imports its package; drop it after."""
+    yield
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
+
+
 MARKER = '[project]\npackage = "demo"\nexperiments = "demo.experiments"\n'
 PROJECT_EXPERIMENT = '''\
 """A project experiment with inline config (no config module)."""
