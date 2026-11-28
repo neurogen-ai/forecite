@@ -33,12 +33,22 @@ def test_package_discovery_is_only_neurogen() -> None:
         f"non-neurogen top-level packages discovered: "
         f"{sorted({p for p in packages if not p.startswith('neurogen')})}"
     )
+    # Every subpackage directory must carry an ``__init__.py`` so
+    # ``find_packages`` ships it; a missing marker silently drops it from the
+    # wheel (data/samplers did).
+    assert "neurogen.data.samplers" in packages
 
 
 def _build_wheel(tmp_path: Path) -> Path:
     # Match the python-build frontend specifically; an unrelated ``build``
     # package may be present transitively and would satisfy a bare import.
-    if importlib.util.find_spec("build.__main__") is None:
+    # ``find_spec`` raises (rather than returning None) when the parent
+    # package is absent, so treat both as "frontend unavailable".
+    try:
+        build_frontend = importlib.util.find_spec("build.__main__")
+    except ModuleNotFoundError:
+        build_frontend = None
+    if build_frontend is None:
         pytest.skip("python-build frontend not installed")
     out = tmp_path / "dist"
     result = subprocess.run(
@@ -64,6 +74,10 @@ def test_built_wheel_contains_one_top_level_package(tmp_path: Path) -> None:
         assert "neurogen/py.typed" in names
         assert "neurogen/api.py" in names
         assert "neurogen/__main__.py" in names
+        # The lazily re-exported samplers must ship even though
+        # ``neurogen.data`` imports them on demand.
+        assert "neurogen/data/samplers/__init__.py" in names
+        assert "neurogen/data/samplers/portion_sampler.py" in names
         entry_files = [n for n in names if n.endswith("entry_points.txt")]
         assert entry_files, "no entry_points.txt in wheel"
         entry_points = z.read(entry_files[0]).decode()
