@@ -4,16 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["neurogen*"]
+
+[tool.setuptools.package-data]
+neurogen = ["py.typed"]
 
 [project.scripts]
-forecite = "main:app"
+neurogen = "neurogen.cli:app"
 
 [project]
-name = 'forecite'
+name = 'neurogen'
 description = 'Forecast outcomes from text corpora over time, with NLP'
 
-version = '2.6.0'
-requires-python = '>=3.13,<3.14'
+version = '1.0.0'
+requires-python = '>=3.12,<3.14'
 
 readme = "README.md"
 license = "Apache-2.0"
@@ -40,6 +44,7 @@ cuda130 = ["torch>=2.14"]
 
 [dependency-groups]
 dev = ["pytest>=8.2"]
+release = ["build>=1.2", "twine>=6.0"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
