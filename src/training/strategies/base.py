@@ -2,6 +2,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
+from datetime import datetime, timezone
 from logging import getLogger
 from typing import Any, Generic, Protocol, TypeVar, cast, runtime_checkable
 
@@ -228,13 +229,40 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         """
         if math.isfinite(loss_cpu_item):
             return
+        report_text: str | None = None
         try:
-            self.nan_inspector.report(
+            report_text = self.nan_inspector.report(
                 loss=loss_cpu_item, step=self._total_steps_i
             )
         except Exception:
             logger.exception("NaN diagnostics failed")
+        if report_text is not None:
+            self._log_nan_report_artifact(report_text)
         raise RuntimeError("Loss is NaN, training collapsed")
+
+    def _log_nan_report_artifact(self, report_text: str) -> None:
+        """Attach the NaN report to the active MLflow run.
+
+        The local ``logs/`` copy does not survive an ephemeral venue such as a
+        Modal container, so the report is also uploaded as a run artifact. A
+        missing run or an upload failure is logged, never raised: the caller
+        must still observe the original ``RuntimeError``.
+        """
+        try:
+            import mlflow
+
+            if mlflow.active_run() is None:
+                logger.warning("No active MLflow run; NaN report not uploaded")
+                return
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            step = self._total_steps_i
+            step_label = step if step is not None else "unknown"
+            mlflow.log_text(
+                report_text,
+                f"diagnostics/nan_report_step{step_label}_{stamp}.txt",
+            )
+        except Exception:
+            logger.exception("failed to upload NaN report artifact")
 
     def close(self) -> None:
         """Release strategy-owned resources (default: nothing to release)."""

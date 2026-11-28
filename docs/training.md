@@ -326,9 +326,12 @@ Before raising, the strategy emits a report through
   only the per-step forward-hook reductions. Because module hooks force graph
   breaks under `torch.compile`, a diagnostics run is forced uncompiled.
 
-The rendered report is logged at ERROR level and written to
-`logs/nan_report_<utc>.txt` (best effort; a write failure never masks the
-original error).
+The rendered report is logged at ERROR level, written to
+`logs/nan_report_<utc>.txt` locally, and uploaded to the active MLflow run as
+`diagnostics/nan_report_step<step>_<utc>.txt`. The upload is what makes the
+report survive an ephemeral venue such as a Modal container, where the
+container filesystem is discarded. All three sinks are best effort: a missing
+run or a write/upload failure is logged and never masks the original error.
 
 ## Adding a component
 

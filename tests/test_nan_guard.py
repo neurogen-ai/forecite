@@ -108,6 +108,62 @@ def test_close_removes_hooks() -> None:
     assert strategy.nan_inspector.removes == 1
 
 
+def test_guard_uploads_report_artifact(monkeypatch) -> None:
+    import mlflow
+
+    calls: dict[str, str] = {}
+    monkeypatch.setattr(mlflow, "active_run", lambda: object())
+    monkeypatch.setattr(
+        mlflow,
+        "log_text",
+        lambda text, artifact_file: calls.update(
+            text=text, artifact_file=artifact_file
+        ),
+    )
+    strategy = _strategy()
+
+    with pytest.raises(RuntimeError, match="Loss is NaN, training collapsed"):
+        strategy.guard_finite_loss(float("nan"))
+
+    assert calls["text"] == "report"
+    assert calls["artifact_file"].startswith("diagnostics/nan_report_step7_")
+    assert calls["artifact_file"].endswith(".txt")
+
+
+def test_guard_skips_artifact_upload_without_active_run(monkeypatch) -> None:
+    import mlflow
+
+    uploaded: list[object] = []
+
+    def _record(*args: object) -> None:
+        uploaded.append(args)
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    monkeypatch.setattr(mlflow, "log_text", _record)
+    strategy = _strategy()
+
+    with pytest.raises(RuntimeError, match="Loss is NaN, training collapsed"):
+        strategy.guard_finite_loss(float("nan"))
+
+    assert uploaded == []
+
+
+def test_guard_survives_artifact_upload_failure(monkeypatch) -> None:
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: object())
+
+    def _boom(text: str, artifact_file: str) -> None:
+        raise RuntimeError("upload boom")
+
+    monkeypatch.setattr(mlflow, "log_text", _boom)
+    strategy = _strategy()
+
+    # The upload failure must not replace the training-collapse error.
+    with pytest.raises(RuntimeError, match="Loss is NaN, training collapsed"):
+        strategy.guard_finite_loss(float("nan"))
+
+
 class _NaNLogitsModel(nn.Module):
     """Linear model whose output is forced non-finite while weights stay finite.
 
