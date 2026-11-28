@@ -40,7 +40,10 @@ def main(
     ),
 ) -> None:
     """Root callback: resolve the project and experiment for subcommands."""
-    resolved_project = resolve_project(project)
+    try:
+        resolved_project = resolve_project(project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     if resolved_project is not None:
         set_project_override(resolved_project)
         # Section 7.4: prepend the project root so project code imports

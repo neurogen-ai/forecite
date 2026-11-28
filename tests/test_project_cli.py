@@ -209,6 +209,15 @@ def test_eval_cli_carries_the_builtin_config_identity(
     assert job.config_override is not None
 
 
+def test_invalid_project_option_is_a_cli_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(main.app, ["--project", ".", "init", "demo"])
+    assert result.exit_code != 0
+    assert "not a neurogen project" in result.output
+
+
 def test_config_file_rejected_for_inline_config_experiment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
