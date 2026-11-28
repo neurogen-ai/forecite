@@ -6,10 +6,10 @@ module, not just the ones this release touched.
 ## The rule
 
 Heavy third-party imports (torch, transformers, mlflow, seaborn, sklearn)
-never run at CLI import time. `import main` must stay free of them, so every
-`--help`, arg-parse error, and dispatch boundary stays responsive. Modal
-client paths must additionally stay free of torch and transformers: a machine
-without torch must be able to build and dispatch a Modal runtime.
+never run at CLI import time. `import neurogen.cli` must stay free of them,
+so every `--help`, arg-parse error, and dispatch boundary stays responsive.
+Modal client paths must additionally stay free of torch and transformers: a
+machine without torch must be able to build and dispatch a Modal runtime.
 
 ## How to comply
 
@@ -45,8 +45,8 @@ inventory pass before deferring greps for `environ[`, `filterwarnings`,
 ## Enforcement
 
 `tests/test_cli_import_weight.py` pins the end state with subprocess
-`sys.modules` assertions: `import main` is light, Modal client modules are
-torch- and training-free, the two side effects survive, and no module outside
-`src/neurogen/runtime/` reads config at import time. New code that breaks these
-assertions fails the suite; new heavyweight modules need their own light
-metadata split first.
+`sys.modules` assertions: `import neurogen.cli` is light, Modal client
+modules are torch- and training-free, the two side effects survive, and no
+module outside `src/neurogen/runtime/` reads config at import time. New code
+that breaks these assertions fails the suite; new heavyweight modules need
+their own light metadata split first.
