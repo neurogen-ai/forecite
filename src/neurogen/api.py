@@ -6,6 +6,21 @@ the other heavy dependencies. Several frozen names (``Strategy``,
 ``OptimizerSpec``, scheduler and checkpoint specs) live in torch-carrying
 modules, which is exactly why the hub is lazy
 (docs/design/lazy-import-boundary.md).
+
+Contracts
+=========
+
+*CLI contract*: the console script ``neurogen`` (and ``python -m neurogen``)
+exposes ``init``, ``train``, ``eval``, ``tune``, ``preprocess``, ``describe``,
+``engineer`` and ``cache``. The root accepts ``--experiment/-e`` and
+``--project``; a subcommand's experiment resolves to the same
+``ExperimentRef`` regardless of the accepted form.
+
+*Experiment-module contract*: a module selected with ``-e`` declares a
+module-level ``experiment_name: str`` and a callable
+``build(runtime, env) -> Experiment`` (:data:`ExperimentBuilder`). The loader
+validates both members before calling ``build``
+(:func:`neurogen.config.loader.load_experiment`).
 """
 
 from __future__ import annotations
@@ -13,6 +28,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import TypeAlias
+
     from neurogen.config.env import Env
     from neurogen.config.experiment import Experiment
     from neurogen.config.runtime import RunContext
@@ -35,6 +53,9 @@ if TYPE_CHECKING:
     )
     from neurogen.training.strategies import Strategy, StrategyConfig
     from neurogen.training.tracking.base import MetricTracker
+
+    #: The experiment-module entry point: ``build(runtime, env) -> Experiment``.
+    ExperimentBuilder: TypeAlias = Callable[[RunContext, Env], Experiment[Any]]
 
 #: ``name -> (module, attribute)`` for the lazy re-export table.
 _SYMBOLS: dict[str, tuple[str, str]] = {
@@ -67,10 +88,19 @@ _SYMBOLS: dict[str, tuple[str, str]] = {
     "WindowedDataset": ("neurogen.data.datasets.types", "WindowedDataset"),
 }
 
-__all__ = sorted(_SYMBOLS)
+__all__ = [*sorted(_SYMBOLS), "ExperimentBuilder"]
 
 
 def __getattr__(name: str) -> Any:
+    if name == "ExperimentBuilder":
+        # The experiment-module contract: ``build(runtime, env) -> Experiment``.
+        from collections.abc import Callable
+
+        from neurogen.config.env import Env
+        from neurogen.config.experiment import Experiment
+        from neurogen.config.runtime import RunContext
+
+        return Callable[[RunContext, Env], Experiment[Any]]
     try:
         module_name, attribute = _SYMBOLS[name]
     except KeyError:

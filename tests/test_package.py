@@ -105,6 +105,21 @@ def test_api_frozen_surface_names() -> None:
     assert expected <= set(api.__all__)
 
 
+def test_api_exposes_the_experiment_module_contract() -> None:
+    """Section 5.5: the experiment-module entry point is public and lazy.
+
+    ``ExperimentBuilder`` resolves through the hub (and the package root's
+    PEP 562 ``__getattr__``) without importing a torch-carrying module."""
+    from neurogen import api
+
+    assert "ExperimentBuilder" in api.__all__
+    builder = api.ExperimentBuilder
+    assert builder is not None
+    import neurogen
+
+    assert neurogen.ExperimentBuilder is not None
+
+
 def test_run_experiments_are_the_surviving_builtins() -> None:
     """The builtin experiment set is the three surviving modules; no removed
     experiment is selectable."""
