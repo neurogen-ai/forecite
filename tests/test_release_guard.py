@@ -137,18 +137,18 @@ class TestVersionGuard:
         assert not ascending.ok and not descending.ok
 
     def test_prerelease_tags_are_not_releases(self) -> None:
-        assert guard.release_versions(["v1.0.0", "v1.0.0-rc1", "release-1", "v2.0.0"]) == [
-            "2.0.0",
-            "1.0.0",
-        ]
+        assert guard.release_versions(
+            ["v1.0.0", "v1.0.0-rc1", "release-1", "v2.0.0", "0.9.0"]
+        ) == ["2.0.0", "1.0.0", "0.9.0"]
 
 
 class TestTagGuard:
     def test_matching_tag_passes(self) -> None:
         assert guard.check_tag_matches_version("v1.0.0", "1.0.0").ok
 
-    def test_missing_v_prefix_fails(self) -> None:
-        assert not guard.check_tag_matches_version("1.0.0", "1.0.0").ok
+    def test_missing_v_prefix_passes(self) -> None:
+        """The ``v`` is a tag convention, not part of the version."""
+        assert guard.check_tag_matches_version("1.0.0", "1.0.0").ok
 
     def test_mismatched_tag_fails(self) -> None:
         result = guard.check_tag_matches_version("v1.0.1", "1.0.0")
@@ -157,6 +157,21 @@ class TestTagGuard:
 
     def test_prerelease_tag_fails(self) -> None:
         assert not guard.check_tag_matches_version("v1.0.0-rc1", "1.0.0").ok
+
+
+class TestCommitTagGuard:
+    def test_untagged_commit_fails(self) -> None:
+        result = guard.check_commit_tag_matches_version("1.0.0", [])
+        assert not result.ok
+        assert "v1.0.0" in result.reason
+
+    def test_matching_tag_on_the_commit_passes(self) -> None:
+        assert guard.check_commit_tag_matches_version("1.0.0", ["1.0.0"]).ok
+
+    def test_non_matching_tag_on_the_commit_fails(self) -> None:
+        result = guard.check_commit_tag_matches_version("1.0.1", ["1.0.0"])
+        assert not result.ok
+        assert "1.0.0" in result.reason
 
 
 # --- reachable tags from a real repository ----------------------------------
@@ -170,6 +185,10 @@ class TestReachableVersions:
         _git(repo, "tag", "v0.9.0")
         _git(repo, "tag", "v1.0.0")
         assert guard.reachable_release_versions(repo) == ["1.0.0", "0.9.0"]
+
+    def test_non_v_tags_are_releases_too(self, repo: Path) -> None:
+        _git(repo, "tag", "1.0.0")
+        assert guard.reachable_release_versions(repo) == ["1.0.0"]
 
     def test_unreachable_tags_are_ignored(self, repo: Path) -> None:
         _git(repo, "tag", "v1.0.0")
@@ -185,6 +204,24 @@ class TestReachableVersions:
         # ``main`` does not contain the side commit, so ``v9.9.9`` drops out.
         _git(repo, "checkout", "-q", "main")
         assert guard.reachable_release_versions(repo) == ["1.0.0"]
+
+
+class TestCommitVersions:
+    def test_tags_pointing_at_the_commit_are_returned(self, repo: Path) -> None:
+        _git(repo, "tag", "v1.0.0")
+        _git(repo, "tag", "0.9.0")
+        assert guard.commit_release_versions(repo) == ["1.0.0", "0.9.0"]
+
+    def test_unrelated_tags_are_ignored(self, repo: Path) -> None:
+        _git(repo, "tag", "nightly")
+        assert guard.commit_release_versions(repo) == []
+
+    def test_a_tag_on_another_commit_is_not_returned(self, repo: Path) -> None:
+        _git(repo, "tag", "v1.0.0")
+        (repo / "next.txt").write_text("next\n", encoding="utf-8")
+        _git(repo, "add", "next.txt")
+        _git(repo, "commit", "-q", "-m", "next")
+        assert guard.commit_release_versions(repo) == []
 
 
 # --- the command itself -----------------------------------------------------
@@ -209,11 +246,39 @@ class TestMainExitCodes:
         )
         assert code == 0
 
-    def test_tag_guard(self, repo: Path) -> None:
+    def test_tag_guard_passes_when_the_checkout_commit_is_tagged(
+        self, repo: Path
+    ) -> None:
+        _git(repo, "tag", "v1.0.0")
         pyproject = _write_pyproject(repo, "1.0.0")
         assert (
-            guard.main(["--pyproject", str(pyproject), "tag", "v1.0.0"]) == 0
+            guard.main(["--pyproject", str(pyproject), "tag", "--repo", str(repo)])
+            == 0
         )
+
+    def test_tag_guard_passes_without_the_v_prefix(self, repo: Path) -> None:
+        _git(repo, "tag", "1.0.0")
+        pyproject = _write_pyproject(repo, "1.0.0")
         assert (
-            guard.main(["--pyproject", str(pyproject), "tag", "v1.0.1"]) == 1
+            guard.main(["--pyproject", str(pyproject), "tag", "--repo", str(repo)])
+            == 0
+        )
+
+    def test_tag_guard_fails_when_the_checkout_commit_is_not_tagged(
+        self, repo: Path
+    ) -> None:
+        pyproject = _write_pyproject(repo, "1.0.0")
+        assert (
+            guard.main(["--pyproject", str(pyproject), "tag", "--repo", str(repo)])
+            == 1
+        )
+
+    def test_tag_guard_fails_when_the_tag_names_another_version(
+        self, repo: Path
+    ) -> None:
+        _git(repo, "tag", "v1.0.1")
+        pyproject = _write_pyproject(repo, "1.0.0")
+        assert (
+            guard.main(["--pyproject", str(pyproject), "tag", "--repo", str(repo)])
+            == 1
         )

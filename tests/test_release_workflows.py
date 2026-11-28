@@ -6,8 +6,9 @@ committed workflow files and pin what the release depends on:
 - ``tests.yml`` covers both supported interpreters and smokes an installed
   wheel from outside the source tree
 - ``version.yml`` runs the version guard on pull requests and pushes to main
-- ``release.yml`` gates a ``v*`` tag on ``tag == "v" + version``, runs the
-  suite, builds both distributions, and publishes with the PyPI token secret
+- ``release.yml`` runs the suite, then gates a ``v*`` tag on the checkout
+  commit being tagged with the version (``v`` prefix optional), builds both
+  distributions, and publishes with the PyPI token secret
 
 The guard logic itself is covered in ``tests/test_release_guard.py``; these
 tests only assert that the workflows invoke it correctly.
@@ -76,10 +77,11 @@ class TestReleaseWorkflow:
         text = _workflow("release.yml")
         assert 'tags: ["v*"]' in text
 
-    def test_guards_tag_against_the_version_before_publishing(self) -> None:
+    def test_guards_the_checkout_commit_tag_before_publishing(self) -> None:
         text = _workflow("release.yml")
         assert f"{GUARD} tag" in text
-        assert "github.ref_name" in text
+        # The guard reads the checkout commit's own tags, not an event payload.
+        assert "github.ref_name" not in text
         # The tag guard must run before any upload.
         assert text.index(f"{GUARD} tag") < text.index("twine upload")
 

@@ -10,9 +10,9 @@ logic the unit tests exercise (plans/releases/0.1.md section 9):
     passes, because the first release has nothing to compare against.
 
 ``tag``
-    Fail when a pushed release tag is not ``v`` + the declared version, so the
-    tag and the published artifact cannot drift apart. Run on ``v*`` tag
-    pushes.
+    Fail when the checkout commit carries no release tag, or carries one whose
+    version (``v`` prefix optional) is not the declared version, so the tag and
+    the published artifact cannot drift apart. Run on ``v*`` tag pushes.
 
 Standard library only, and git is read through the CLI, so a workflow can run
 a guard without installing the project or its dependencies.
@@ -31,9 +31,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: Release tags are ``vX.Y.Z`` (plan section 9). Tags that do not match are
-#: ignored, so a stray ``v0.1.0-rc1`` cannot be mistaken for a release.
-_RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+#: Release tags are ``vX.Y.Z`` or ``X.Y.Z``; the ``v`` is a naming convention,
+#: not part of the version. Tags that do not match are ignored, so a stray
+#: ``v0.1.0-rc1`` cannot be mistaken for a release.
+_RELEASE_TAG = re.compile(r"^v?(?P<version>\d+\.\d+\.\d+)$")
 
 
 @dataclass(frozen=True)
@@ -66,23 +67,39 @@ def _version_key(version: str) -> tuple[int, int, int]:
 def release_versions(tags: Sequence[str]) -> list[str]:
     """Return the ``X.Y.Z`` versions of the release tags in ``tags``, newest first.
 
-    Non-release tags and tags whose version is not numeric are dropped.
+    Non-release tags and tags whose version is not numeric are dropped. A
+    ``v`` prefix is stripped, so ``v1.2.3`` and ``1.2.3`` both yield ``1.2.3``.
     """
-    versions = [tag[1:] for tag in tags if _RELEASE_TAG.match(tag)]
+    versions = [
+        match.group("version") for tag in tags if (match := _RELEASE_TAG.match(tag))
+    ]
     return sorted(versions, key=_version_key, reverse=True)
 
 
 def reachable_release_versions(repo: Path) -> list[str]:
     """Return the released ``X.Y.Z`` versions reachable from ``HEAD``, newest first."""
+    return release_versions(_git_tags(repo, "--merged", "HEAD"))
+
+
+def commit_release_versions(repo: Path, ref: str = "HEAD") -> list[str]:
+    """Return the released ``X.Y.Z`` versions tagged at ``ref``, newest first.
+
+    Empty when ``ref`` carries no release tag, which is the failure the release
+    guard reports: the commit being published must be the tagged commit.
+    """
+    return release_versions(_git_tags(repo, "--points-at", ref))
+
+
+def _git_tags(repo: Path, *args: str) -> list[str]:
+    """Return the tag names ``git tag <args>`` prints, one per line."""
     result = subprocess.run(
-        ["git", "tag", "--merged", "HEAD"],
+        ["git", "tag", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=True,
     )
-    tags = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    return release_versions(tags)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def check_version_not_released(
@@ -126,13 +143,48 @@ def check_version_not_released(
 
 
 def check_tag_matches_version(tag: str, version: str) -> GuardResult:
-    """Decide whether ``tag`` is exactly ``v`` + ``version``."""
-    expected = release_tag(version)
-    if tag == expected:
+    """Decide whether ``tag`` names ``version``, with or without the ``v``."""
+    normalized = tag[1:] if tag.startswith("v") else tag
+    if normalized == version:
         return GuardResult(True, f"tag {tag} matches [project].version {version}")
     return GuardResult(
         False,
-        f"tag {tag} does not match [project].version {version} (expected {expected})",
+        f"tag {tag} does not match [project].version {version} "
+        f"(expected {release_tag(version)} or {version})",
+    )
+
+
+def check_commit_tag_matches_version(
+    version: str, tagged_versions: Sequence[str]
+) -> GuardResult:
+    """Decide whether the checkout commit is tagged with ``version``.
+
+    ``tagged_versions`` holds the versions of the release tags pointing at the
+    commit, in any order (see :func:`commit_release_versions`).
+
+    - no tag: fail, the commit being published is not the tagged commit
+    - a tag names ``version``: pass, ``v`` prefix aside
+    - tags exist but none names ``version``: fail, tag and artifact would drift
+    """
+    if not tagged_versions:
+        return GuardResult(
+            False,
+            "no release tag points at the checkout commit; expected "
+            f"{release_tag(version)}",
+        )
+    tags = ", ".join(release_tag(tagged) for tagged in tagged_versions)
+    if any(
+        check_tag_matches_version(release_tag(tagged), version).ok
+        for tagged in tagged_versions
+    ):
+        return GuardResult(
+            True,
+            f"checkout commit is tagged {tags}, matching [project].version {version}",
+        )
+    return GuardResult(
+        False,
+        f"checkout commit is tagged {tags}, which does not match "
+        f"[project].version {version}",
     )
 
 
@@ -163,9 +215,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     tag = sub.add_parser(
         "tag",
-        help="fail when the tag is not v + the version",
+        help="fail when the checkout commit is not tagged v + the version",
     )
-    tag.add_argument("tag", help="the pushed tag, for example v0.1.0")
+    tag.add_argument(
+        "--repo",
+        type=Path,
+        default=REPO_ROOT,
+        help="repository whose checkout commit is inspected",
+    )
+    tag.add_argument(
+        "--ref",
+        default="HEAD",
+        help="commit whose tags are compared against the version (default HEAD)",
+    )
     return parser
 
 
@@ -178,7 +240,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             version, reachable_release_versions(args.repo)
         )
     else:
-        result = check_tag_matches_version(args.tag, version)
+        result = check_commit_tag_matches_version(
+            version, commit_release_versions(args.repo, args.ref)
+        )
     print(("PASS: " if result.ok else "FAIL: ") + result.reason)
     return 0 if result.ok else 1
 

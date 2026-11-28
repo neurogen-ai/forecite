@@ -1,10 +1,10 @@
 # Publish neurogen to PyPI when a release tag is pushed.
 #
 # Guards before publishing (plans/releases/0.1.md section 9): the full test
-# suite runs, and the pushed tag must be exactly "v" + the version in
-# pyproject.toml. Only then are the sdist and wheel built and uploaded with
-# twine. Authentication is the PYPI_API_TOKEN Forgejo secret, because Forgejo
-# cannot use PyPI trusted publishing.
+# suite runs, and a release tag on the checked-out commit must name the version
+# in pyproject.toml (the "v" prefix is optional). Only then are the sdist and
+# wheel built and uploaded with twine. Authentication is the PYPI_API_TOKEN
+# Forgejo secret, because Forgejo cannot use PyPI trusted publishing.
 
 name: release
 
@@ -50,10 +50,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv run --no-sync pytest tests/ -q --color=no
 
-      - name: Guard the tag against the declared version
+      - name: Guard the checkout commit's tag against the declared version
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          uv run --no-sync python scripts/check_release_version.py tag "${{ github.ref_name }}"
+          uv run --no-sync python scripts/check_release_version.py tag
 
       - name: Build the sdist and wheel
         run: |
