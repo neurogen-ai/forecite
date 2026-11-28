@@ -10,7 +10,12 @@ import torch
 
 from config.env import Env
 from runtime.base import RunResult
-from training.pipeline import EvalJob, TrainJob, run_eval_pipeline
+from training.pipeline import (
+    EvalJob,
+    TrainJob,
+    effective_compile_mode,
+    run_eval_pipeline,
+)
 from training.pipeline._common import (
     build_run_context,
     experiment_file,
@@ -61,6 +66,9 @@ class TestTrainJob:
         carried = replace(_train_job(), config_override=b"experiment_name = 'x'\n")
         assert carried.config_override == b"experiment_name = 'x'\n"
 
+    def test_diagnose_nan_defaults_false(self) -> None:
+        assert _train_job().diagnose_nan is False
+
 
 class TestEvalJob:
     def test_frozen(self) -> None:
@@ -96,6 +104,20 @@ class TestHelpers:
         ctx = build_run_context(gpu=False, compile_mode="max-autotune")
         assert ctx.device.type == "cpu"
         assert ctx.compile_mode == "max-autotune"
+
+    def test_effective_compile_mode(self) -> None:
+        assert (
+            effective_compile_mode(
+                diagnose_nan=True, compile_mode="max-autotune"
+            )
+            == ""
+        )
+        assert (
+            effective_compile_mode(
+                diagnose_nan=False, compile_mode="max-autotune"
+            )
+            == "max-autotune"
+        )
 
     def test_dry_run_config_appends_subsample_override(self) -> None:
         assert _dry_run_config(b"X = 1\n") == b"X = 1\n\nSUBSAMPLE = 512\n"

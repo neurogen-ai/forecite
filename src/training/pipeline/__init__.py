@@ -8,11 +8,16 @@ owned by the ``Runtime`` implementations.
 """
 
 from training.pipeline.eval import EvalJob, run_eval_pipeline
-from training.pipeline.train import TrainJob, run_train_pipeline
+from training.pipeline.train import (
+    TrainJob,
+    effective_compile_mode,
+    run_train_pipeline,
+)
 
 __all__ = [
     "EvalJob",
     "TrainJob",
+    "effective_compile_mode",
     "run_eval_pipeline",
     "run_train_pipeline",
 ]

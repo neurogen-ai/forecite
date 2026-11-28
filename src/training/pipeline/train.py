@@ -54,6 +54,10 @@ class TrainJob:
     start_epoch: int | None = None
     compile_mode: str = ""
     fullgraph: bool = False
+    # Debug aid: install forward hooks that capture per-module activations on
+    # a non-finite loss. Forward hooks force graph breaks, so such a run is
+    # also executed uncompiled (see ``effective_compile_mode``).
+    diagnose_nan: bool = False
     # Transitional runtime fallback for experiments that still read
     # ``runtime.dtype``; migrated experiments take dtype from their
     # ``NumericsConfig``. Defaults to the previous ``--dtype`` default (bf16).
@@ -352,6 +356,18 @@ def _model_weight_checksum(model: torch.nn.Module) -> str:
     return digest.hexdigest()[:16]
 
 
+def effective_compile_mode(*, diagnose_nan: bool, compile_mode: str) -> str:
+    """Return the ``torch.compile`` mode a run should execute with.
+
+    ``--diagnose-nan`` installs forward hooks on every module to capture
+    activations; under ``torch.compile`` those hooks force graph breaks, so a
+    diagnostics run is forced uncompiled.
+    """
+    if diagnose_nan:
+        return ""
+    return compile_mode
+
+
 def run_train_pipeline(
     job: TrainJob,
     *,
@@ -373,9 +389,16 @@ def run_train_pipeline(
     os.environ[EXPERIMENT_ENV_VAR] = job.experiment_name
 
     with experiment_file(job.experiment_source) as path:
+        if job.diagnose_nan and job.compile_mode:
+            logger.warning(
+                "--diagnose-nan disables torch.compile for this run"
+            )
         runtime = build_run_context(
             gpu=job.gpu,
-            compile_mode=job.compile_mode,
+            compile_mode=effective_compile_mode(
+                diagnose_nan=job.diagnose_nan,
+                compile_mode=job.compile_mode,
+            ),
             fullgraph=job.fullgraph,
             dtype=job.dtype,
         )
@@ -389,6 +412,10 @@ def run_train_pipeline(
                 mode=runtime.compile_mode, fullgraph=runtime.fullgraph
             )
             print('compiled')
+
+        # Activation capture is opt-in per run; the strategy still probes
+        # weights and accumulated gradients on every non-finite loss.
+        exp.strategy.set_nan_diagnostics(job.diagnose_nan)
 
         if job.load_id and job.load_epoch is not None:
             checkpoint = exp.checkpoints.load(

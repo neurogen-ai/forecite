@@ -54,6 +54,12 @@ def main(
         "--fullgraph",
         help="Require fullgraph during compilation",
     ),
+    diagnose_nan: bool = typer.Option(
+        False,
+        "--diagnose-nan",
+        help="Capture per-module activations on a non-finite loss "
+        "(installs forward hooks) and disable torch.compile for the run",
+    ),
     load_id: str = typer.Option(
         "",
         "--load-id",
@@ -245,6 +251,7 @@ def main(
         start_epoch=start_epoch,
         compile_mode=compile,
         fullgraph=fullgraph,
+        diagnose_nan=diagnose_nan,
         load_id=load_id,
         load_epoch=load_epoch,
         model_only=model_only,
