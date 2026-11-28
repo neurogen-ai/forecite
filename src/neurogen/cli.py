@@ -3,7 +3,7 @@ from pathlib import Path
 
 import typer
 
-from neurogen.apps import cache, describe, engineer, eval, init, train, tune
+from neurogen.apps import cache, deploy, describe, engineer, eval, init, train, tune
 from neurogen.apps.preprocess import main as preprocess_main
 from neurogen.config.loader import resolve_experiment, resolve_experiment_name
 from neurogen.project import ensure_importable, resolve_project, set_project_override
@@ -15,6 +15,7 @@ app.add_typer(describe, name="describe")
 # (pre-existing bug with the callback-only pattern).
 app.command(name="preprocess")(preprocess_main)
 app.command(name="init")(init.main)
+app.command(name="deploy")(deploy.main)
 app.add_typer(engineer, name="engineer")
 app.add_typer(eval, name="eval")
 app.add_typer(cache, name="cache")
