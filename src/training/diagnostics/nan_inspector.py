@@ -13,7 +13,13 @@ Design notes:
   ``named_parameters`` only when :meth:`NaNInspector.report` runs.
 - Activation capture is opt-in.  Hooks keep 0-dim summary tensors on the
   device and never call ``.item()`` in the hook, so a capture-enabled run
-  adds no host syncs to the training step.
+  adds no host syncs to the training step.  A root pre-hook clears the
+  capture at the start of each forward, so repeated invocations of the same
+  module are kept as separate, execution-ordered entries while memory stays
+  bounded to one forward pass.
+- The report opens with a high-level summary that rolls the probes up to the
+  highest-level module names, so the first divergent part of the model is
+  visible before the per-tensor tables.
 - The report is rendered as plain text so it is readable in a terminal, a
   log file, or an MLflow artifact.
 """
@@ -47,6 +53,8 @@ class TensorProbe:
     absmax: float
     # Module class name for activation probes; empty for weights/gradients.
     module_type: str = ""
+    # Forward-execution index for activation probes; ``None`` otherwise.
+    order: int | None = None
 
     @property
     def is_finite(self) -> bool:
@@ -85,6 +93,7 @@ class _ActivationCapture:
     inf_count: Tensor
     total: Tensor
     absmax: Tensor
+    order: int
 
 
 def _first_float_tensor(output: Any) -> Tensor | None:
@@ -155,16 +164,24 @@ class NaNInspector:
         self.config = config or NaNDiagnosticsConfig()
         self.logger = logger or logging.getLogger(__name__)
         self._handles: list[Any] = []
-        self._activations: dict[str, _ActivationCapture] = {}
+        self._activations: list[_ActivationCapture] = []
+        self._order: int = 0
 
     def install_hooks(self) -> None:
-        """Register forward hooks on every named submodule.
+        """Register a forward hook on every named submodule.
 
-        The root module (empty name) is skipped.  Calling this method twice is
-        a no-op; call :meth:`remove_hooks` first to refresh hooks.
+        A pre-hook on the root clears the capture and restarts the execution
+        counter at the start of each forward, so repeated invocations of the
+        same module are kept as separate entries and the capture holds only
+        the most recent forward pass.  The root module itself (empty name) is
+        not probed.  Calling this method twice is a no-op; call
+        :meth:`remove_hooks` first to refresh hooks.
         """
         if self._handles:
             return
+        self._handles.append(
+            self.model.register_forward_pre_hook(self._reset_activations)
+        )
         for name, module in self.model.named_modules():
             if not name:
                 continue
@@ -180,6 +197,12 @@ class NaNInspector:
             handle.remove()
         self._handles.clear()
         self._activations.clear()
+        self._order = 0
+
+    def _reset_activations(self, module: nn.Module, inputs: Any) -> None:  # noqa: ARG002
+        """Clear captured activations at the start of each forward pass."""
+        self._activations.clear()
+        self._order = 0
 
     def _make_hook(self, name: str) -> Callable[..., None]:
         """Build a forward hook that stores device-side summary tensors."""
@@ -193,15 +216,19 @@ class NaNInspector:
                 if tensor.numel()
                 else torch.zeros((), dtype=tensor.dtype, device=tensor.device)
             )
-            self._activations[name] = _ActivationCapture(
-                name=name,
-                module_type=type(module).__name__,
-                shape=tuple(tensor.shape),
-                dtype=str(tensor.dtype),
-                nan_count=torch.isnan(tensor).sum(),
-                inf_count=torch.isinf(tensor).sum(),
-                total=tensor.sum(),
-                absmax=absmax,
+            self._order += 1
+            self._activations.append(
+                _ActivationCapture(
+                    name=name,
+                    module_type=type(module).__name__,
+                    shape=tuple(tensor.shape),
+                    dtype=str(tensor.dtype),
+                    nan_count=torch.isnan(tensor).sum(),
+                    inf_count=torch.isinf(tensor).sum(),
+                    total=tensor.sum(),
+                    absmax=absmax,
+                    order=self._order,
+                )
             )
 
         return hook
@@ -225,7 +252,7 @@ class NaNInspector:
     def _probe_activations(self) -> list[TensorProbe]:
         """Materialise captured activation summaries into probes."""
         probes: list[TensorProbe] = []
-        for capture in self._activations.values():
+        for capture in self._activations:
             probes.append(
                 TensorProbe(
                     name=capture.name,
@@ -236,6 +263,7 @@ class NaNInspector:
                     total=float(capture.total.item()),
                     absmax=float(capture.absmax.item()),
                     module_type=capture.module_type,
+                    order=capture.order,
                 )
             )
         return probes
@@ -296,6 +324,22 @@ def _section_count(label: str, probes: Sequence[TensorProbe]) -> str:
     return f"{label}: {non_finite}/{total} non-finite"
 
 
+def _render_rows(header: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
+    """Render a header and rows with left-aligned, auto-sized columns."""
+    widths = [len(column) for column in header]
+    for row in rows:
+        for index, cell in enumerate(row):
+            widths[index] = max(widths[index], len(cell))
+    lines = [
+        "  ".join(cell.ljust(width) for cell, width in zip(header, widths)).rstrip()
+    ]
+    for row in rows:
+        lines.append(
+            "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
+        )
+    return lines
+
+
 def _render_table(probes: Sequence[TensorProbe]) -> list[str]:
     """Render rows with the fixed diagnostics column set."""
     header = [
@@ -308,6 +352,7 @@ def _render_table(probes: Sequence[TensorProbe]) -> list[str]:
         "dtype",
         "type",
         "name",
+        "idx",
     ]
     rows = [
         [
@@ -320,19 +365,11 @@ def _render_table(probes: Sequence[TensorProbe]) -> list[str]:
             probe.dtype,
             probe.module_type or "-",
             probe.name,
+            str(probe.order) if probe.order is not None else "-",
         ]
         for probe in probes
     ]
-    widths = [len(column) for column in header]
-    for row in rows:
-        for index, cell in enumerate(row):
-            widths[index] = max(widths[index], len(cell))
-    lines = ["  ".join(cell.ljust(width) for cell, width in zip(header, widths)).rstrip()]
-    for row in rows:
-        lines.append(
-            "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
-        )
-    return lines
+    return _render_rows(header, rows)
 
 
 def _render_section(
@@ -355,6 +392,117 @@ def _render_section(
     lines.extend(_render_table(shown))
     if len(ordered) > max_rows:
         lines.append(f"(+{len(ordered) - max_rows} more)")
+    return lines
+
+
+def _top_level(name: str) -> str:
+    """Highest-level module name for a probe: the first dotted component."""
+    return name.split(".", 1)[0]
+
+
+_STATUS_RANK = {"ok": 0, "NAN": 1, "INF": 1, "NAN+INF": 2}
+
+
+def _probe_order_key(probe: TensorProbe) -> tuple[float, str]:
+    """Sort key preferring execution order, falling back to name."""
+    order = math.inf if probe.order is None else float(probe.order)
+    return (order, probe.name)
+
+
+def _render_high_level(
+    weight_probes: Sequence[TensorProbe],
+    grad_probes: Sequence[TensorProbe],
+    activation_probes: Sequence[TensorProbe] | None,
+    max_rows: int,
+) -> list[str]:
+    """Roll probes up to the highest-level module names.
+
+    Non-finite groups come first, each ordered by its earliest non-finite
+    probe (execution order for activations, name otherwise), so the section
+    narrows down where something first diverged before the per-tensor tables.
+    """
+    lines = ["--- HIGH-LEVEL SUMMARY ---"]
+    sources: list[tuple[str, Sequence[TensorProbe] | None]] = [
+        ("weights", weight_probes),
+        ("grads", grad_probes),
+        ("acts", activation_probes),
+    ]
+    groups: dict[str, dict[str, list[TensorProbe]]] = {}
+    for label, probes in sources:
+        if not probes:
+            continue
+        for probe in probes:
+            groups.setdefault(_top_level(probe.name), {}).setdefault(label, []).append(
+                probe
+            )
+
+    if not groups:
+        lines.append("(no probes)")
+        return lines
+
+    def _counts(probes: list[TensorProbe] | None) -> str:
+        if probes is None:
+            return "-"
+        non_finite = sum(1 for probe in probes if not probe.is_finite)
+        return f"{non_finite}/{len(probes)}"
+
+    entries: list[tuple[bool, tuple[float, str], list[str]]] = []
+    for group, by_source in groups.items():
+        all_probes = [probe for probes in by_source.values() for probe in probes]
+        non_finite = [probe for probe in all_probes if not probe.is_finite]
+        first = min(non_finite or all_probes, key=_probe_order_key)
+        worst = max(
+            (probe.status for probe in all_probes),
+            key=lambda status: _STATUS_RANK[status],
+        )
+        if non_finite:
+            source = next(
+                (
+                    label
+                    for label, probes in by_source.items()
+                    if any(first is probe for probe in probes)
+                ),
+                "-",
+            )
+            first_name = first.name
+            index = str(first.order) if first.order is not None else "-"
+        else:
+            source = "-"
+            first_name = "none"
+            index = "-"
+        entries.append(
+            (
+                bool(non_finite),
+                _probe_order_key(first),
+                [
+                    group,
+                    _counts(by_source.get("weights")),
+                    _counts(by_source.get("grads")),
+                    _counts(by_source.get("acts")),
+                    worst,
+                    first_name,
+                    source,
+                    index,
+                ],
+            )
+        )
+    # Non-finite groups first, each by its earliest non-finite probe.
+    entries.sort(key=lambda entry: (not entry[0], entry[1]))
+
+    header = [
+        "group",
+        "weights",
+        "grads",
+        "acts",
+        "worst",
+        "first non-finite",
+        "src",
+        "idx",
+    ]
+    rows = [entry[2] for entry in entries]
+    lines.extend(_render_rows(header, rows[:max_rows]))
+    if len(rows) > max_rows:
+        lines.append(f"(+{len(rows) - max_rows} more)")
     return lines
 
 
@@ -386,6 +534,10 @@ def render_report(
         summary_parts.append(_section_count("activations", activation_probes))
 
     lines = [banner, header, " | ".join(summary_parts), banner]
+    lines.extend(
+        _render_high_level(weight_probes, grad_probes, activation_probes, max_rows)
+    )
+    lines.append("")
     lines.extend(_render_section("WEIGHTS", weight_probes, max_rows))
     lines.append("")
     lines.extend(

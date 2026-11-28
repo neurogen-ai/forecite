@@ -80,6 +80,19 @@ class _ActivationModel(nn.Module):
         return self.lin(x)
 
 
+class _RepeatedModuleModel(nn.Module):
+    """Linear model that invokes the same submodule twice per forward."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lin = nn.Linear(2, 2, bias=False)
+        with torch.no_grad():
+            self.lin.weight.fill_(1.0)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.lin(self.lin(x))
+
+
 def test_activation_hook_capture_then_remove(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     model = _ActivationModel()
@@ -129,10 +142,68 @@ def test_render_report_caps_rows() -> None:
 def test_render_report_section_headers() -> None:
     text = render_report(float("nan"), None, [], [], None, 50)
     assert "=" in text
+    assert "--- HIGH-LEVEL SUMMARY ---" in text
     assert "--- WEIGHTS ---" in text
     assert "--- GRADIENTS (accumulated weight deltas) ---" in text
     assert "--- ACTIVATIONS ---" in text
     assert "activation capture disabled" in text
+
+
+def test_render_report_high_level_groups_by_top_level() -> None:
+    probes = [
+        _probe(name="encoder.a"),
+        _probe(name="encoder.b"),
+        _probe(name="decoder.c", nan_count=1),
+    ]
+    text = render_report(float("nan"), None, probes, [], None, 50)
+    section = text.split("--- HIGH-LEVEL SUMMARY ---")[1].split("--- WEIGHTS ---")[0]
+    rows = [
+        line
+        for line in section.splitlines()
+        if line.startswith(("encoder", "decoder"))
+    ]
+    # The non-finite group is listed first.
+    assert rows[0].startswith("decoder")
+    assert "1/1" in rows[0]
+    assert rows[1].startswith("encoder")
+
+
+def test_activation_capture_keeps_repeated_invocations(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _RepeatedModuleModel()
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+
+    model(torch.ones(1, 2))
+
+    assert len(inspector._activations) == 2
+    assert [capture.order for capture in inspector._activations] == [1, 2]
+    text = inspector.report(loss=float("nan"))
+    activation_section = text.split("--- ACTIVATIONS ---")[1]
+    rows = [line for line in activation_section.splitlines() if line.startswith("ok")]
+    assert len(rows) == 2
+    assert rows[0].endswith("1")
+    assert rows[1].endswith("2")
+
+
+def test_activation_capture_resets_each_forward(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _RepeatedModuleModel()
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+
+    model(torch.ones(1, 2))
+    model(torch.ones(1, 2))
+
+    # Only the most recent forward is retained, not both.
+    assert len(inspector._activations) == 2
+    assert [capture.order for capture in inspector._activations] == [1, 2]
 
 
 def test_report_nan_convenience_probes_weights_and_grads_only(
