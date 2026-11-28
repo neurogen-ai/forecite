@@ -91,4 +91,5 @@ def test_suffix_rules_table_shape():
         "t_end",
         "shuffle",
         "drop_last",
+        "filter",
     }

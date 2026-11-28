@@ -58,7 +58,7 @@ def test_nested_dataclass_recurses_and_live_objects_stringify():
         value=8, origin="strategy.sub.embed_dim"
     )
     assert leaves["strategy.live"] == Leaf(
-        value="LiveObject", origin="strategy.live"
+        value="_LiveObject", origin="strategy.live"
     )
 
 

@@ -67,7 +67,9 @@ def test_source_opt_override(env: Env, tmp_path: Path) -> None:
     backend = build_source_backend_from_cli(
         env=env,
         source_backend=None,
-        source_opts=[f"base_dir={other}"],
+        # --source-opt keys are backend-namespaced: the ``local.`` head
+        # targets the local backend's config section.
+        source_opts=[f"local.base_dir={other}"],
         source_base_dir=None,
         source_volume=None,
     )

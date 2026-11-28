@@ -97,7 +97,7 @@ def test_load_sweep_reads_staged_form(tmp_path: Path) -> None:
     )
     spec = load_sweep("retrieval_forecast", spec_path=spec_file)
     assert spec.variables == {}
-    assert spec.stages == (({"_N_QUERIES": [32]},),)
+    assert spec.stages == ({"_N_QUERIES": [32]},)
 
 
 def test_grid_staged_form_concatenates_per_dict_products() -> None:

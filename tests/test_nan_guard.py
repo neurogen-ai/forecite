@@ -226,7 +226,7 @@ def test_non_finite_loss_does_not_step_the_optimizer() -> None:
                 milestones=(1,),
                 warmup_start_factor=0.1,
                 eta_min=1e-6,
-                interval=10,
+                epochs=10,
             ),
             stream=nullcontext(),
             device=torch.device("cpu"),

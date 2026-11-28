@@ -19,20 +19,25 @@ runner = CliRunner()
 BASE = '''\
 experiment_name: str = "RetrievalForecast-test"
 
-seed: int | None = None
+seed = 7
 
 _N_QUERIES = 64  # N: query embeddings per paper
 _TOP_K = 2
 '''
 
+# Every sweep requires a seeded base config (v2.5.0 shipped behaviour); this
+# unseeded variant exists only to pin the refusal path.
+UNSEEDED_BASE = BASE.replace("seed = 7", "seed: int | None = None")
 
-@pytest.fixture()
-def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+
+def _write_sweep_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_source: str
+) -> Path:
     """A spec file and a base config that only the tune seams can see."""
     from neurogen.config import tune_spec
 
     base = tmp_path / "rhae.py"
-    base.write_text(BASE, encoding="utf-8")
+    base.write_text(base_source, encoding="utf-8")
     spec = tmp_path / "tune.py"
     spec.write_text(
         "SWEEPS = {\n"
@@ -51,18 +56,19 @@ def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture()
-def seeded_sweep_env(
-    tmp_path: Path, sweep_env: Path, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    """Same sweep, but the base config declares a literal seed."""
-    from neurogen.config import tune_spec
+def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return _write_sweep_env(tmp_path, monkeypatch, BASE)
 
-    base = tmp_path / "rhae.py"
-    base.write_text(BASE.replace("seed: int | None = None", "seed = 7"), encoding="utf-8")
-    monkeypatch.setattr(
-        tune_spec, "default_base_config", lambda _experiment: base
-    )
-    return tmp_path
+
+@pytest.fixture()
+def unseeded_sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return _write_sweep_env(tmp_path, monkeypatch, UNSEEDED_BASE)
+
+
+@pytest.fixture()
+def seeded_sweep_env(sweep_env: Path) -> Path:
+    """Alias for the sample-replicate tests; ``sweep_env`` is seeded."""
+    return sweep_env
 
 
 def test_tune_dry_run_prints_count_and_every_run_name(sweep_env: Path) -> None:
@@ -135,7 +141,7 @@ def _invoke_tune(
     """Invoke ``tune`` with the launch loop stubbed; return CliRunner output."""
     import neurogen.cli as main
 
-    def fake_run(cmd: list[str], cwd: str) -> object:
+    def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
         # Capture the temp config's bytes before the finally deletes it.
         config_file = cmd[cmd.index("--config-file") + 1]
         with open(config_file, "rb") as f:
@@ -369,7 +375,7 @@ def test_temp_file_deleted_when_the_train_launch_fails(
 
     failed: list[str] = []
 
-    def fake_run(cmd: list[str], cwd: str) -> object:
+    def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
         failed.append(cmd[cmd.index("--config-file") + 1])
         import subprocess
 
@@ -436,7 +442,7 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
     assert seeds == [b"7", b"7", b"7", b"7", b"8", b"8", b"8", b"8"]
 
 
-def test_unseeded_base_config_refuses_samples(sweep_env: Path) -> None:
+def test_unseeded_base_config_refuses_samples(unseeded_sweep_env: Path) -> None:
     import neurogen.cli as main
 
     result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])

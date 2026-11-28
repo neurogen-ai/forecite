@@ -375,6 +375,7 @@ def test_resolve_keys_is_pure_in_suffix_table_terms():
         "t_end",
         "shuffle",
         "drop_last",
+        "filter",
     }
 
 
