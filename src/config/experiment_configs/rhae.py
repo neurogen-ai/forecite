@@ -38,7 +38,7 @@ SUBSAMPLE: int | None = 1_000_000
 TRAIN_SAMPLES_PER_EPOCH = 4096 * 25
 NUM_WORKERS = 2
 EPOCHS = 32
-LR_SCHEDULE_INtERVAL = 32
+LR_SCHEDULE_INTERVAL = 32
 
 LR = 5e-4
 WEIGHT_DECAY = 1e-3
@@ -106,7 +106,7 @@ SCHEDULER_SPEC = WarmupCosineSpec(
     milestones=(0,),
     warmup_start_factor=1e-4,
     eta_min=LR * ETA_MIN_SCALE,
-    interval=LR_SCHEDULE_INtERVAL,
+    interval=LR_SCHEDULE_INTERVAL,
 )
 
 # All NumericsConfig fields are explicit; None leaves torch's default in place.

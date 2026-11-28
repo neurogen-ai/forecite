@@ -114,7 +114,7 @@ SCHEDULER_SPEC = WarmupCosineSpec(
     milestones=(0,),
     warmup_start_factor=1e-4,
     eta_min=LR * ETA_MIN_SCALE,
-    epochs=EPOCHS,
+    interval=EPOCHS,
 )
 
 # Every NumericsConfig field is explicit; a CPU run stays in float32 with IEEE
