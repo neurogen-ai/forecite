@@ -137,7 +137,7 @@ def staged_env(tmp_path_factory: pytest.TempPathFactory):
     root = tmp_path_factory.mktemp("config-override-probe")
     _stage_corpus(root)
     return Env(
-        tracking_uri="file:///nonexistent-config-override-probe-mlruns",
+        tracking_uri=f"file://{root / 'mlruns'}",
         artifact_loc=root / "artifacts",
         source={"default": "local", "local": {"base_dir": str(root)}},
     )
