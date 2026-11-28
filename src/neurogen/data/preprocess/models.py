@@ -94,8 +94,9 @@ def register_models(
 
         {name: {"config": ..., "code": ..., "weights": ..., "tokenizer": ...}}
 
-    Relative paths resolve against ``base`` (default: the repo root discovered
-    by ``pyproject.toml``); absolute paths are used as-is. Returns the
+    Relative paths resolve against ``base`` (default: the resolved project
+    root, or the working directory when there is none); absolute paths are
+    used as-is. Returns the
     registered names in iteration order. Raises :class:`ValueError` naming the
     entry and offending key for any malformed table.
     """
@@ -106,9 +107,10 @@ def register_models(
         )
 
     if base is None:
-        from neurogen.utils.get_root_dir import get_root_dir
+        from neurogen.project import resolve_project
 
-        root = get_root_dir(markers=("pyproject.toml",))
+        project = resolve_project()
+        root = project.root if project is not None else Path.cwd()
     else:
         root = Path(base)
 

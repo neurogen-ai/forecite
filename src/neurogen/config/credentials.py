@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from neurogen.utils.get_root_dir import get_root_dir
+from neurogen.project import resolve_project
 
 _USERNAME_VAR = "MLFLOW_TRACKING_USERNAME"
 _PASSWORD_VAR = "MLFLOW_TRACKING_PASSWORD"
@@ -39,10 +39,16 @@ _BASIC_AUTH_VARS = (_USERNAME_VAR, _PASSWORD_VAR)
 
 
 def dotenv_path(path: Path | None = None) -> Path:
-    """Return the ``.env`` path to read, defaulting to the repo root."""
+    """Return the ``.env`` path to read.
+
+    Defaults to the resolved project root's ``.env``, falling back to the
+    working directory when there is no project (section 7.3).
+    """
     if path is not None:
         return path
-    return get_root_dir(markers=("pyproject.toml",)) / ".env"
+    project = resolve_project()
+    root = project.root if project is not None else Path.cwd()
+    return root / ".env"
 
 
 def disable_mlflow_basic_auth() -> None:

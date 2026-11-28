@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from neurogen.config.credentials import load_dotenv_if_present
-from neurogen.utils.get_root_dir import get_root_dir
+from neurogen.project import project_config_path, resolve_project
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,12 +52,20 @@ class Env:
     models: dict[str, Any] = field(default_factory=dict)
 
 
-def _config_toml_path() -> Path:
-    return get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
+def _config_toml_path() -> Path | None:
+    """The user config file, resolved at the project root (section 7.3).
+
+    ``None`` when no project is found; the builtin defaults then apply, so a
+    builtin experiment runs with no project on disk.
+    """
+    return project_config_path(resolve_project())
 
 
 def _load_toml() -> dict[str, Any]:
-    with open(_config_toml_path(), "rb") as f:
+    path = _config_toml_path()
+    if path is None:
+        return {}
+    with open(path, "rb") as f:
         return tomllib.load(f)
 
 

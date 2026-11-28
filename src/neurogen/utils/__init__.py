@@ -1,15 +1,15 @@
 """Lazy re-export for the torch-carrying helper.
 
-``utils.get_root_dir`` must stay stdlib/light (release 2.5.0 §3.1): the
-loader imports it, and importing a submodule executes this package __init__,
-so ``param_count`` (which imports torch) resolves lazily on first use
-(docs/design/lazy-import-boundary.md).
+Importing a submodule executes this package __init__, so ``param_count``
+(which imports torch) resolves lazily on first use
+(docs/design/lazy-import-boundary.md). Project discovery lives in
+:mod:`neurogen.project`, which owns the config-root walk that ``get_root_dir``
+used to provide (plans/releases/1.0.0.md section 7.3).
 """
 
 from typing import TYPE_CHECKING, Any
 
 from .export_parquet import export_parquet
-from .get_root_dir import get_root_dir
 from .import_all_local import import_all_local
 from .logging import setup_logger
 from .registry import component
@@ -22,7 +22,6 @@ __all__ = [
     "setup_logger",
     "export_parquet",
     "import_all_local",
-    "get_root_dir",
     "print_param_counts",
 ]
 
