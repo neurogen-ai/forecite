@@ -175,14 +175,15 @@ and `--epoch` to load the checkpoint from, plus a window spec: `--start-date`,
 `--end-date`.
 
 The app builds an `EvalJob`; `LocalRuntime.run_eval` creates the eval run
-client-side in `<experiment>-EVAL`, then runs `run_eval_pipeline` locally. For
-each window it slices the validation `GraphDataset` with `with_window`, runs
-one eval epoch through the Engine, and logs both metrics and prediction exports
-as MLflow artifacts (`exports/<year>`) on the eval run. The experiment file is
-downloaded from the checkpoint store, so the exact training config is reproduced
-without CLI re-specification. Only `GraphDataset`-based experiments are
-currently supported. `--no-gpu` forces CPU; `--clean-up` deletes temp files
-afterwards.
+client-side in `<experiment>-EVAL` (or `eval-<run_id>` for a project
+experiment), then runs `run_eval_pipeline` locally. For each window it slices
+the validation dataset with `with_window`, runs one eval epoch through the
+Engine, and logs both metrics and prediction exports as MLflow artifacts
+(`exports/<year>`) on the eval run. The experiment file is downloaded from the
+checkpoint store, so the exact training config is reproduced without CLI
+re-specification. The dataset must satisfy the `WindowedDataset` protocol
+(`data/datasets/types.py`), which the shipped `TextSequenceDataset` does.
+`--no-gpu` forces CPU; `--clean-up` deletes temp files afterwards.
 
 With `--runtime modal`, `ModalRuntime.run_eval` creates the eval run
 client-side (same `<experiment>-EVAL` naming), maps the job onto the Modal
@@ -190,7 +191,8 @@ volumes (staged dataset + checkpoint scratch), and spawns a `ModalTrainingGPU`
 container that runs the identical pipeline headless. It returns immediately
 with the eval run id and the Modal FunctionCall id; follow the job with
 `modal.FunctionCall.from_id(<id>).get()`. Exports land as
-`exports/<year>` artifacts on that run either way.
+`exports/<year>` artifacts on that run either way. Modal eval is builtin-only:
+a project experiment is refused with the D7 message.
 
 ## train
 

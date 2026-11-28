@@ -237,41 +237,28 @@ bucket boundaries. Dispatched through `Runtime.run_describe`.
 ## Datasets (`data/datasets/`)
 
 Datasets are PyTorch `Dataset`s configured by Pydantic models and instantiated
-through the `@component` factory pattern. Common config knobs across datasets:
-column selection (`x`, `y`), padding/truncation (`max_len`, `pad_token_id`),
-temporal windowing (`time_col`, `t_start`, `t_end`, used by eval's sliding
-windows), sampling limits (`sample`, `subsample`), and id passthrough.
+through the `@component` factory pattern. One dataset ships in 1.0:
 
-Graph datasets build citation-graph neighbourhoods per example:
+- **TextSequenceDataset** (`text_sequence_dataset.py`) - concatenates the
+  requested token columns (for example `x = ["title", "abstract_tokens"]`)
+  into a padded, truncated token sequence and returns a `TextSequenceBatch`
+  per example. The target column is thresholded at `config.theta` for binary
+  classification. It does not build a citation-graph neighbourhood, so it
+  suits Transformer-style and text-sequence models.
 
-- **GraphDataset** (`graph_dataset.py`) - the graph dataset: neighbour lookup,
-  top-k selection, category/sort columns, `graph_max_len`, `top_k`, `add_x`;
-  supports `with_window(t_start, t_end)` temporal slicing, which eval depends
-  on.
+Its config (`TextSequenceDatasetConfig`) carries the knobs a run needs:
 
-Text datasets return `TokenBatch`/`TextSequenceBatch`/`EmbeddedSequenceBatch`
-per example:
+- columns: `x` (token columns), `id_col`, `meta_cols`, `filter`
+- padding and truncation: `max_len`, `pad_token_id`, `pad`, `truncate`,
+  `truncate_method`, `min_length`, `add_special_tokens`, `tokenizer_name`
+- temporal windowing: `time_col`, `t_start`, `t_end`
+- targets and sampling: `theta`, `weights`, `offset`, `subsample`
+- outputs: `return_id`, `return_date`
 
-- **TextTokenDataset** - concatenates requested token columns (e.g.
-  `title abstract_tokens`) for plain sequence classification. No graph
-  neighbourhood. Suits TransformerClass-style models.
-- **TextSequenceDataset** - the same token loading without a separate target
-  column: the target is `x` itself (sequence-to-sequence serving).
-- **EmbeddedSequenceDataset** - reads an already-embedded `(T, D)` sequence
-  column instead of token ids; the model performs no embedding lookup.
-
-Retrieval datasets:
-
-- **RetrievalDataset** (`retrieval_dataset.py`) - `TextTokenDataset` behaviour
-  under a distinct class so retrieval runs are identifiable in configs and
-  logs.
-- **VectorStoreDataset** - an in-memory vector database over a precomputed
-  embedding column (FAISS when available, torch matmul otherwise), optionally
-  exposing ids, publication dates (recency filter) and concatenated token
-  texts for the retrieved rows.
-- **EmbeddingDataset** - row-per-example serving of a precomputed embedding
-  column with the thresholded target and id, for models that consume raw
-  embeddings.
+`with_window(t_start=..., t_end=...)` returns a copy over the same source with
+updated time bounds. Eval's sliding windows require that method through the
+`WindowedDataset` protocol (`data/datasets/types.py`), so any dataset exposing
+it with the same keyword-only semantics can be evaluated.
 
 Columnar datasets share `data/datasets/ipc_cache.py`: each dataset writes one
 Arrow IPC file per column under `<cache_root>/hot/<name>/` (streamed with

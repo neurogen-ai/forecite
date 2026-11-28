@@ -99,8 +99,8 @@ def build(runtime, env):
     subsample = SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
-    train_ds = TextTokenDataset(config=train_config, source=source)  # t_end 1990
-    val_ds = TextTokenDataset(config=val_config, source=source)      # 1990-1991
+    train_ds = TextSequenceDataset(config=train_config, source=source)  # t_end 1990
+    val_ds = TextSequenceDataset(config=val_config, source=source)      # 1990-1991
 
     model = MyModel(config=MyModel.config(...), device=device, dtype=dtype)
     loss_fn = BinaryCrossEntropyLoss(config=None)
