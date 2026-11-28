@@ -86,6 +86,11 @@ def test_unknown_scheme_raises() -> None:
         resolve_experiment("plugin:rhae")
 
 
+def test_unknown_dotted_module_raises() -> None:
+    with pytest.raises(ValueError, match="Unknown experiment module"):
+        resolve_experiment("no.such.experiment.module")
+
+
 def test_builtin_experiment_helper_matches_scheme_form() -> None:
     assert builtin_experiment("rhlm") == resolve_experiment("neurogen:rhlm")
 

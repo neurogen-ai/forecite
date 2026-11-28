@@ -183,7 +183,10 @@ def resolve_experiment(
         return builtin_experiment(rest)
 
     if "." in spec:
-        source = _module_source(spec)
+        try:
+            source = _module_source(spec)
+        except ModuleNotFoundError as exc:
+            raise ValueError(f"Unknown experiment module {spec!r}: {exc}") from exc
         config_module, config_path = _resolve_config_module(config_module_name(spec))
         return ExperimentRef(
             name=spec.rsplit(".", 1)[-1],
