@@ -22,6 +22,7 @@ requires-python = '>=3.12,<3.14'
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = 'Felix Noble', email = 'felix.noble@live.co.uk' }]
 
 dependencies = [
     'polars==1.38.1',
@@ -85,5 +86,3 @@ explicit = true
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
-
-authors = [{ name = 'Felix Noble', email = 'felix.noble@live.co.uk' }]

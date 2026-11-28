@@ -84,6 +84,23 @@ def test_pyproject_declares_the_release_version() -> None:
     assert guard.read_project_version(REPO_ROOT / "pyproject.toml") == "1.0.0"
 
 
+def test_pyproject_declares_authors_inside_the_project_table() -> None:
+    """Authors must live in ``[project]`` or the wheel metadata loses them.
+
+    A trailing ``authors`` line after the ``[[tool.uv.index]]`` tables binds to
+    the last index entry instead, so the built distribution carries no
+    Author/Author-email field.
+    """
+    import tomllib
+
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    authors = data["project"].get("authors")
+    assert authors, "[project].authors is unset"
+    assert authors[0]["name"] == "Felix Noble"
+    for index in data["tool"]["uv"].get("index", []):
+        assert "authors" not in index
+
+
 def test_release_tag_is_v_prefixed() -> None:
     assert guard.release_tag("1.0.0") == "v1.0.0"
 
