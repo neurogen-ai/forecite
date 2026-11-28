@@ -27,8 +27,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Fetch release tags
-        run: git fetch --tags --force --prune
+      - name: Fetch full history and release tags
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --unshallow --tags --force --prune
+          else
+            git fetch --tags --force --prune
+          fi
 
       - name: Install uv
         run: |
