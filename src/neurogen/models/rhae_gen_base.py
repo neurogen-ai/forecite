@@ -543,6 +543,10 @@ class EncoderBlock(nn.Module):
                     )
                 )
 
+        for module in _layers:
+            if isinstance(module, (torch.nn.GRU, torch.nn.LSTM, torch.nn.RNN)):
+                module.flatten_parameters()
+
         self.layers = nn.ModuleList(_layers)
         self.reduce = ScorePoolReduce(
             block_size=block_size,
@@ -663,6 +667,10 @@ class DecoderBlock(nn.Module):
                     )
                 )
 
+        for module in _layers:
+            if isinstance(module, (torch.nn.GRU, torch.nn.LSTM, torch.nn.RNN)):
+                module.flatten_parameters()
+
         self.layers = nn.ModuleList(_layers)
 
     def forward(
@@ -703,7 +711,8 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
         self.dtype = dtype
         self._tokenizer: RHLMTokenizer | None = None
         self.output: str = cfg.output if output is None else output
-        self.n_cycles: int = len(cfg.block_widths)
+        self.n_cycles: int = cfg.n_cycles
+        self.n_gen_layers: int = cfg.gen_layers
         assert cfg.n_out == cfg.vocab_size, "Vocab size should == n_out"
         assert len(cfg.layers) == len(cfg.block_widths), (
             "Width/layer config must specify same n. of layers"
@@ -774,7 +783,7 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
                         for _ in range(cfg.gen_layers)
                     ]
                 )
-                for _ in cfg.block_widths
+                for _ in range(cfg.n_cycles)
             ]
         )
 
@@ -836,10 +845,12 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
         return latent[-1]
 
     def decode(self, emb: list[Tensor]) -> Tensor:
-        out = self._decode(emb[0], 0)
+        outs = []
 
-        for i in range(1, len(self.decoder_cycles)):
-            out = out + self._decode(emb[i], i)
+        for i in range(len(self.decoder_cycles)):
+            outs.append(self._decode(emb[i], i))
+
+        out = torch.stack(outs, dim=0).sum(dim=0)
 
         return out
 
@@ -859,9 +870,9 @@ class RHAEGenBase(nn.Module, Model[RHAEGenBaseConfig, TextSequenceBatch, Output]
         x = self.embed(batch.x)
 
         emb, _ = self.encode(x, batch.mask, return_out=True)
-        for layer in range(self.n_cycles):
-            for level in range(len(self.gen_layers)):
-                emb[layer] = self.gen_layers[level][layer](emb[layer])
+        for level in range(self.n_cycles):
+            for layer in range(self.n_gen_layers):
+                emb[level] = self.gen_layers[level][layer](emb[level])
 
         out = self.decode(emb)
 
