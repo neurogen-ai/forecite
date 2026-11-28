@@ -426,7 +426,7 @@ def test_build_wheel_reports_a_missing_build_backend(
         return subprocess.CompletedProcess(command, 1, "", "No module named build")
 
     monkeypatch.setattr(deploy.subprocess, "run", run)
-    with pytest.raises(Exception, match="release extra"):
+    with pytest.raises(Exception, match="pip install build"):
         deploy.build_wheel(_source_root(tmp_path), tmp_path / "dist")
 
 

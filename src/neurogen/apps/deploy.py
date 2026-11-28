@@ -125,8 +125,8 @@ def build_wheel(source_root: Path, out_dir: Path) -> Path:
         cwd=source_root,
         error=(
             f"Could not build the neurogen wheel from {source_root}. Install "
-            "the release extra (`pip install 'neurogen[release]'`) or pass "
-            "--wheel with a prebuilt wheel."
+            "the build frontend (`pip install build`, or `uv sync --group "
+            "release`) or pass --wheel with a prebuilt wheel."
         ),
     )
     wheels = sorted(out_dir.glob("*.whl"))
