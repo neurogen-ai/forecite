@@ -5,6 +5,8 @@
 *.egg-info/
 __pycache__/
 *.pyc
+# Local uv resolution; the repo pins versions in pyproject.toml.
+uv.lock
 
 # Tree-sitter / C-extension binaries
 setup.py
