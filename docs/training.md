@@ -326,12 +326,19 @@ Before raising, the strategy emits a report through
   only the per-step forward-hook reductions. Because module hooks force graph
   breaks under `torch.compile`, a diagnostics run is forced uncompiled.
 
-The rendered report is logged at ERROR level, written to
+The rendered report opens with a high-level summary that rolls the probes up
+to the highest-level module names (`encoder_cycles`, `decoder_cycles`,
+`gen_layers`, ...), listing each group's non-finite counts, its worst status,
+and its earliest non-finite probe. Activation rows carry an execution index, so
+repeated invocations of the same module (the decoder runs twice per forward)
+are distinguishable. The report is logged at ERROR level, written to
 `logs/nan_report_<utc>.txt` locally, and uploaded to the active MLflow run as
-`diagnostics/nan_report_step<step>_<utc>.txt`. The upload is what makes the
-report survive an ephemeral venue such as a Modal container, where the
-container filesystem is discarded. All three sinks are best effort: a missing
-run or a write/upload failure is logged and never masks the original error.
+`diagnostics/nan_report_step<step>_<utc>.txt`. A weights-and-gradients-only
+report, produced when activation capture is off, is suffixed `-approx` in both
+sinks (`logs/nan_report_<utc>-approx.txt`). The upload is what makes the report
+survive an ephemeral venue such as a Modal container, where the container
+filesystem is discarded. All three sinks are best effort: a missing run or a
+write/upload failure is logged and never masks the original error.
 
 ## Adding a component
 

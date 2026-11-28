@@ -255,11 +255,12 @@ class BaseStrategy(ABC, Generic[T_Batch]):
                 logger.warning("No active MLflow run; NaN report not uploaded")
                 return
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            suffix = "-approx" if self.nan_inspector.approx else ""
             step = self._total_steps_i
             step_label = step if step is not None else "unknown"
             mlflow.log_text(
                 report_text,
-                f"diagnostics/nan_report_step{step_label}_{stamp}.txt",
+                f"diagnostics/nan_report_step{step_label}_{stamp}{suffix}.txt",
             )
         except Exception:
             logger.exception("failed to upload NaN report artifact")

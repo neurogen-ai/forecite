@@ -214,3 +214,41 @@ def test_report_nan_convenience_probes_weights_and_grads_only(
     assert "--- WEIGHTS ---" in text
     assert "--- GRADIENTS (accumulated weight deltas) ---" in text
     assert "activation capture disabled" in text
+
+
+def test_approx_reflects_activation_capture(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _ActivationModel()
+
+    inspector = NaNInspector(model)
+    assert inspector.approx is True
+
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    assert inspector.approx is True
+    inspector.install_hooks()
+    assert inspector.approx is False
+    inspector.remove_hooks()
+    assert inspector.approx is True
+
+
+def test_report_filename_marks_approx(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    NaNInspector(_WeightModel()).report(loss=float("nan"))
+    files = list((tmp_path / "logs").glob("nan_report_*.txt"))
+    assert len(files) == 1
+    assert files[0].name.endswith("-approx.txt")
+
+
+def test_report_filename_omits_approx_when_capturing(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _ActivationModel()
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+    inspector.report(loss=float("nan"))
+    files = list((tmp_path / "logs").glob("nan_report_*.txt"))
+    assert len(files) == 1
+    assert not files[0].name.endswith("-approx.txt")

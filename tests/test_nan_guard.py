@@ -40,6 +40,7 @@ class _FakeInspector:
         self.installs = 0
         self.removes = 0
         self.config = SimpleNamespace(capture_activations=False)
+        self.approx = False
 
     def report(self, *, loss, step=None):  # type: ignore[no-untyped-def]
         self.reports.append((loss, step))
@@ -128,6 +129,28 @@ def test_guard_uploads_report_artifact(monkeypatch) -> None:
     assert calls["text"] == "report"
     assert calls["artifact_file"].startswith("diagnostics/nan_report_step7_")
     assert calls["artifact_file"].endswith(".txt")
+
+
+def test_guard_marks_approx_artifact(monkeypatch) -> None:
+    import mlflow
+
+    calls: dict[str, str] = {}
+    monkeypatch.setattr(mlflow, "active_run", lambda: object())
+    monkeypatch.setattr(
+        mlflow,
+        "log_text",
+        lambda text, artifact_file: calls.update(
+            text=text, artifact_file=artifact_file
+        ),
+    )
+    strategy = _strategy()
+    strategy.nan_inspector.approx = True
+
+    with pytest.raises(RuntimeError, match="Loss is NaN, training collapsed"):
+        strategy.guard_finite_loss(float("nan"))
+
+    assert calls["artifact_file"].startswith("diagnostics/nan_report_step7_")
+    assert calls["artifact_file"].endswith("-approx.txt")
 
 
 def test_guard_skips_artifact_upload_without_active_run(monkeypatch) -> None:

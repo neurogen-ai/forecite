@@ -167,6 +167,15 @@ class NaNInspector:
         self._activations: list[_ActivationCapture] = []
         self._order: int = 0
 
+    @property
+    def approx(self) -> bool:
+        """Whether a report has no activations, i.e. is approximate.
+
+        True when capture is disabled or no hooks are installed, so a
+        weights-and-gradients-only report is not mistaken for a full one.
+        """
+        return not (self.config.capture_activations and bool(self._handles))
+
     def install_hooks(self) -> None:
         """Register a forward hook on every named submodule.
 
@@ -294,10 +303,9 @@ class NaNInspector:
         )
         self.logger.error("%s", text)
 
-        path = (
-            Path("logs")
-            / f"nan_report_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.txt"
-        )
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        suffix = "-approx" if self.approx else ""
+        path = Path("logs") / f"nan_report_{stamp}{suffix}.txt"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
