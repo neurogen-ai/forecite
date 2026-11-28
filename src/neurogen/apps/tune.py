@@ -127,6 +127,8 @@ def main(
     from neurogen.runtime.run_lifecycle import create_run
 
     experiment: str = ctx.find_root().obj["experiment_name"]
+    project_root = ctx.find_root().obj.get("project")
+    experiment_spec = ctx.find_root().obj.get("experiment_spec") or experiment
 
     spec = load_sweep(experiment)
     validate_sweep(spec)
@@ -244,10 +246,17 @@ def main(
                     sys.executable,
                     "-m",
                     "neurogen",
-                    # The experiment flag is a root-level option; it must
-                    # precede the `train` subcommand or Click rejects it.
+                ]
+                # The project flag precedes the experiment flag, and the
+                # experiment flag precedes the `train` subcommand, or Click
+                # rejects the options as belonging to the subcommand.
+                if project_root is not None:
+                    cmd += ["--project", str(project_root)]
+                cmd += [
+                    # Re-resolve the same experiment form in the child so the
+                    # config_override identity matches the parent's run.
                     "-e",
-                    experiment,
+                    experiment_spec,
                     "train",
                     "--parent-id",
                     launch_parent,
@@ -278,15 +287,11 @@ def main(
                 )
                 # `python -m neurogen` cannot resolve this checkout's package
                 # from the repo root alone; without PYTHONPATH it would import
-                # an installed (stale) copy from site-packages. Pin src/.
+                # an installed (stale) copy from site-packages. Pin the launch
+                # root and, for a source checkout, its src/ dir.
                 child_env = os.environ.copy()
-                src_dir = str(_repo_root() / "src")
-                child_env["PYTHONPATH"] = (
-                    src_dir + os.pathsep + child_env["PYTHONPATH"]
-                    if child_env.get("PYTHONPATH")
-                    else src_dir
-                )
-                completed = subprocess.run(cmd, cwd=_repo_root(), env=child_env)
+                child_env["PYTHONPATH"] = _child_pythonpath(_launch_root())
+                completed = subprocess.run(cmd, cwd=_launch_root(), env=child_env)
                 if completed.returncode != 0:
                     label = (
                         run_name
@@ -382,7 +387,24 @@ def _passthrough(
     return args
 
 
-def _repo_root() -> Path:
-    from neurogen.utils.get_root_dir import get_root_dir
+def _launch_root() -> Path:
+    """The directory a sweep's child train process runs from.
 
-    return get_root_dir(markers=("pyproject.toml",))
+    The resolved project root, or the working directory when there is none.
+    """
+    from neurogen.project import resolve_project
+
+    project = resolve_project()
+    return project.root if project is not None else Path.cwd()
+
+
+def _child_pythonpath(root: Path) -> str:
+    """PYTHONPATH for a sweep child: the launch root plus any ``src/`` tree."""
+    parts = [str(root)]
+    src = root / "src"
+    if src.is_dir():
+        parts.append(str(src))
+    existing = os.environ.get("PYTHONPATH")
+    if existing:
+        parts.append(existing)
+    return os.pathsep.join(parts)

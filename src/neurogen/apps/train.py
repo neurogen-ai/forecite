@@ -7,7 +7,7 @@ from pathlib import Path
 import typer
 
 from neurogen.config.env import load_env
-from neurogen.config.loader import _EXPERIMENTS_DIR, read_experiment_config
+from neurogen.config.loader import experiment_ref_from_ctx, read_config_bytes
 from neurogen.utils.logging import setup_logger
 
 logger = getLogger(__name__)
@@ -17,13 +17,16 @@ warnings.filterwarnings("ignore")
 app = typer.Typer(pretty_exceptions_enable=False)
 
 
-def _experiment_file_path(name: str) -> Path:
-    return _EXPERIMENTS_DIR / f"{name}.py"
-
-
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
+    experiment: str | None = typer.Option(
+        None,
+        "--experiment",
+        "-e",
+        help="Experiment to train: a project name, a dotted module, "
+        "neurogen:builtin, or a path to a .py file",
+    ),
     run_name: str = typer.Option(
         "",
         "--name",
@@ -187,14 +190,19 @@ def main(
         config_override = config_file.read_bytes()
 
     root_obj = ctx.find_root().obj
-    experiment_name: str = root_obj["experiment_name"]
+    try:
+        ref = experiment_ref_from_ctx(root_obj, experiment)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    experiment_name: str = ref.name
 
     # The Modal image no longer bakes instance configs, so the trigger always
     # carries them in the job payload: an explicit --config-file when given,
-    # otherwise the experiment's base config read from the checkout.
+    # otherwise the experiment's base config read from the checkout. An
+    # experiment with inline config (no config module) carries none.
     if config_override is None:
         try:
-            config_override = read_experiment_config(experiment_name)
+            config_override = read_config_bytes(ref)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
@@ -237,7 +245,8 @@ def main(
 
     job = TrainJob(
         experiment_name=experiment_name,
-        experiment_source=_experiment_file_path(experiment_name).read_bytes(),
+        experiment_source=ref.source.read_bytes(),
+        config_module=ref.config_module,
         run_name=run_name,
         run_suffix=run_suffix,
         parent_id=parent_id,

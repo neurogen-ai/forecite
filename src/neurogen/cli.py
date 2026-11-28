@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-import tomllib
+from pathlib import Path
+
 import typer
 
-from neurogen.apps import cache, describe, engineer, eval, train, tune
+from neurogen.apps import cache, describe, engineer, eval, init, train, tune
 from neurogen.apps.preprocess import main as preprocess_main
-from neurogen.config.loader import available_experiments, resolve_experiment_name
-from neurogen.utils.get_root_dir import get_root_dir
+from neurogen.config.loader import resolve_experiment, resolve_experiment_name
+from neurogen.project import ensure_importable, resolve_project, set_project_override
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(describe, name="describe")
@@ -13,22 +14,13 @@ app.add_typer(describe, name="describe")
 # otherwise become a click Group that swallows the positional ORIGIN argument
 # (pre-existing bug with the callback-only pattern).
 app.command(name="preprocess")(preprocess_main)
+app.command(name="init")(init.main)
 app.add_typer(engineer, name="engineer")
 app.add_typer(eval, name="eval")
 app.add_typer(cache, name="cache")
 # app.add_typer(chat, name="chat")
 app.add_typer(train, name="train")
 app.add_typer(tune, name="tune")
-
-
-def _toml_experiment() -> str | None:
-    try:
-        path = get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-        return data.get("experiment")
-    except Exception:
-        return None
 
 
 @app.callback()
@@ -38,16 +30,43 @@ def main(
         None,
         "--experiment",
         "-e",
-        help="Experiment module name (overrides config/config.toml)",
+        help="Experiment: a project name, a dotted module, neurogen:builtin, "
+        "or a path to a .py file (overrides the project config.toml)",
+    ),
+    project: Path | None = typer.Option(
+        None,
+        "--project",
+        help="Path to a neurogen project root (overrides upward discovery)",
     ),
 ) -> None:
-    """Root callback: resolve the experiment name and stash it for subcommands."""
-    name = resolve_experiment_name(experiment or _toml_experiment())
-    if name not in available_experiments():
-        raise typer.BadParameter(
-            f"Unknown experiment {name!r}. Available: {available_experiments()}"
-        )
-    ctx.obj = {"experiment_name": name}
+    """Root callback: resolve the project and experiment for subcommands."""
+    resolved_project = resolve_project(project)
+    if resolved_project is not None:
+        set_project_override(resolved_project)
+        # Section 7.4: prepend the project root so project code imports
+        # directly, with no editable install.
+        ensure_importable(resolved_project)
+
+    spec = experiment
+    if spec is None:
+        try:
+            spec = resolve_experiment_name(None, project=resolved_project)
+        except ValueError:
+            spec = None
+
+    ref = None
+    if spec is not None:
+        try:
+            ref = resolve_experiment(spec, project=resolved_project)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    ctx.obj = {
+        "experiment_name": ref.name if ref is not None else None,
+        "experiment": ref,
+        "experiment_spec": spec,
+        "project": resolved_project,
+    }
 
 
 if __name__ == "__main__":

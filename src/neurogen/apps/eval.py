@@ -7,7 +7,7 @@ from pathlib import Path
 import typer
 
 from neurogen.config.env import load_env
-from neurogen.config.loader import read_experiment_config
+from neurogen.config.loader import experiment_ref, read_config_bytes
 from neurogen.utils.logging import setup_logger
 
 logger = getLogger(__name__)
@@ -88,18 +88,23 @@ def main(
     runtime = build_runtime(runtime_name, env)
 
     root_obj = ctx.find_root().obj
-    module_name: str = root_obj["experiment_name"]
+    ref = experiment_ref(root_obj)
+    if ref is None:
+        raise typer.BadParameter(
+            "No experiment selected. Use --experiment/-e or set 'experiment' "
+            "in the project config.toml"
+        )
+    module_name: str = ref.name
 
     # The Modal image no longer bakes instance configs, so the trigger carries
     # the training experiment's base config in the job payload. Eval resolves
-    # the downloaded experiment artifact's
-    # ``neurogen.config.experiment_configs`` import against it in the container.
+    # the downloaded experiment artifact's config-module import against it in
+    # the container. An inline-config experiment carries none.
     config_override: bytes | None = None
-    if module_name:
-        try:
-            config_override = read_experiment_config(module_name)
-        except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+    try:
+        config_override = read_config_bytes(ref)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     job = EvalJob(
         run_id=run_id,
@@ -110,6 +115,7 @@ def main(
         interval_unit=interval_unit,
         prefix=prefix,
         module_name=module_name,
+        config_module=ref.config_module,
         experiment_name=experiment,
         dry_run=dry_run,
         gpu=gpu,

@@ -29,13 +29,13 @@ app = typer.Typer(
 
 
 def _experiment_stem(ctx: typer.Context) -> str:
-    """The root callback's resolved experiment module name."""
+    """The root callback's resolved experiment stem."""
     obj = ctx.find_root().obj
     stem = obj.get("experiment_name") if isinstance(obj, dict) else None
     if not stem:
         raise typer.BadParameter(
             "No experiment resolved; run through the root command with "
-            "--experiment/-e or set 'experiment' in config/config.toml"
+            "--experiment/-e or set 'experiment' in the project config.toml"
         )
     return stem
 
@@ -131,18 +131,30 @@ def list_caches(
 def build_cache(ctx: typer.Context) -> None:
     """Warm the hot caches for the configured experiment."""
     from neurogen.config.env import load_env
-    from neurogen.config.loader import load_experiment
+    from neurogen.config.loader import (
+        experiment_ref,
+        load_experiment,
+        load_experiment_from_path,
+    )
     from neurogen.data.datasets.ipc_cache import EXPERIMENT_ENV_VAR, cache_root
     from neurogen.training.pipeline._common import build_run_context
 
-    stem = _experiment_stem(ctx)
+    ref = experiment_ref(ctx.find_root().obj)
+    if ref is None:
+        raise typer.BadParameter(
+            "No experiment resolved; run through the root command with "
+            "--experiment/-e"
+        )
     # Scope every manifest written during construction to this experiment.
-    os.environ[EXPERIMENT_ENV_VAR] = stem
+    os.environ[EXPERIMENT_ENV_VAR] = ref.name
     env = load_env()
     runtime = build_run_context(gpu=False)
     # The build side effect is the point: experiment construction warms every
     # dataset cache and the ipc_cache INFO logs report what was written.
-    load_experiment(stem, runtime, env=env)
+    if ref.builtin:
+        load_experiment(ref.name, runtime, env=env)
+    else:
+        load_experiment_from_path(ref.source, runtime, env=env)
     typer.echo(f"cache root: {cache_root().resolve()}")
 
 
