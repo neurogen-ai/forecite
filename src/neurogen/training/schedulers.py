@@ -26,11 +26,11 @@ class WarmupCosineSpec(LRSchedulerSpec):
     milestones: tuple[int, ...]
     warmup_start_factor: float
     eta_min: float
-    epochs: int
+    interval: int
 
     def build(self, *, optimizer: Optimizer) -> LRScheduler:
         milestones = list(self.milestones)
-        assert sum(milestones) != self.epochs, (
+        assert sum(milestones) != self.interval, (
             "Sum of milestones must not equal total epochs"
         )
 
@@ -44,7 +44,7 @@ class WarmupCosineSpec(LRSchedulerSpec):
 
         cosine_scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
             optimizer,
-            T_0=self.epochs - milestones[0],
+            T_0=self.interval - milestones[0],
             T_mult=1,
             eta_min=self.eta_min,
             last_epoch=-1,
