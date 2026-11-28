@@ -13,10 +13,12 @@ Design notes:
   ``named_parameters`` only when :meth:`NaNInspector.report` runs.
 - Activation capture is opt-in.  Hooks keep 0-dim summary tensors on the
   device and never call ``.item()`` in the hook, so a capture-enabled run
-  adds no host syncs to the training step.  A root pre-hook clears the
-  capture at the start of each forward, so repeated invocations of the same
-  module are kept as separate, execution-ordered entries while memory stays
-  bounded to one forward pass.
+  adds no host syncs to the training step.  The root module's ``forward`` is
+  wrapped so the capture clears at the start of each pass: the strategies
+  call ``model.forward(...)`` directly, which skips ``Module.__call__`` and
+  therefore a ``register_forward_pre_hook``.  Repeated invocations of the
+  same module are kept as separate, execution-ordered entries while memory
+  stays bounded to one forward pass.
 - The report opens with a high-level summary that rolls the probes up to the
   highest-level module names, so the first divergent part of the model is
   visible before the per-tensor tables.
@@ -166,36 +168,53 @@ class NaNInspector:
         self._handles: list[Any] = []
         self._activations: list[_ActivationCapture] = []
         self._order: int = 0
+        self._original_forward: Callable[..., Any] | None = None
 
     @property
     def approx(self) -> bool:
         """Whether a report has no activations, i.e. is approximate.
 
-        True when capture is disabled or no hooks are installed, so a
+        True when capture is disabled, no hooks are installed, or nothing was
+        captured (submodules reached via ``forward()`` bypass the hooks), so a
         weights-and-gradients-only report is not mistaken for a full one.
         """
-        return not (self.config.capture_activations and bool(self._handles))
+        return not (
+            self.config.capture_activations
+            and self._handles
+            and self._activations
+        )
 
     def install_hooks(self) -> None:
         """Register a forward hook on every named submodule.
 
-        A pre-hook on the root clears the capture and restarts the execution
-        counter at the start of each forward, so repeated invocations of the
-        same module are kept as separate entries and the capture holds only
-        the most recent forward pass.  The root module itself (empty name) is
-        not probed.  Calling this method twice is a no-op; call
-        :meth:`remove_hooks` first to refresh hooks.
+        The root module's ``forward`` is wrapped so the capture clears and the
+        execution counter restarts at the start of each pass.  The strategies
+        call ``model.forward(...)`` rather than ``model(...)``, so a
+        ``register_forward_pre_hook`` would never fire; wrapping the bound
+        ``forward`` resets on either call style without touching the compiled
+        ``__call__`` path.  The root module itself (empty name) is not probed.
+        Calling this method twice is a no-op; call :meth:`remove_hooks` first
+        to refresh hooks.
         """
-        if self._handles:
+        if self._handles or self._original_forward is not None:
             return
-        self._handles.append(
-            self.model.register_forward_pre_hook(self._reset_activations)
-        )
+        self._install_forward_reset()
         for name, module in self.model.named_modules():
             if not name:
                 continue
             handle = module.register_forward_hook(self._make_hook(name))
             self._handles.append(handle)
+
+    def _install_forward_reset(self) -> None:
+        """Wrap the model's ``forward`` so each call resets the capture."""
+        original = self.model.forward
+        self._original_forward = original
+
+        def resetting_forward(*args: Any, **kwargs: Any) -> Any:
+            self._reset_activations()
+            return original(*args, **kwargs)
+
+        setattr(self.model, "forward", resetting_forward)
 
     def remove_hooks(self) -> None:
         """Remove all registered hooks and clear captured activations.
@@ -205,10 +224,13 @@ class NaNInspector:
         for handle in self._handles:
             handle.remove()
         self._handles.clear()
+        if self._original_forward is not None:
+            setattr(self.model, "forward", self._original_forward)
+            self._original_forward = None
         self._activations.clear()
         self._order = 0
 
-    def _reset_activations(self, module: nn.Module, inputs: Any) -> None:  # noqa: ARG002
+    def _reset_activations(self) -> None:
         """Clear captured activations at the start of each forward pass."""
         self._activations.clear()
         self._order = 0
@@ -390,7 +412,10 @@ def _render_section(
     """Render one section header, pointer, table, and overflow marker."""
     lines = [f"--- {title} ---"]
     if disabled:
-        lines.append("activation capture disabled (config.capture_activations=False)")
+        lines.append(
+            "activation capture disabled (no hooks installed or "
+            "config.capture_activations=False)"
+        )
         return lines
     non_finite = [probe for probe in probes if not probe.is_finite]
     pointer = non_finite[0].name if non_finite else "none"
@@ -511,6 +536,9 @@ def _render_high_level(
     lines.extend(_render_rows(header, rows[:max_rows]))
     if len(rows) > max_rows:
         lines.append(f"(+{len(rows) - max_rows} more)")
+    lines.append(
+        "(first non-finite: execution order for activations, name order otherwise)"
+    )
     return lines
 
 

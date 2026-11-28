@@ -323,7 +323,11 @@ Before raising, the strategy emits a report through
   `TrainJob.diagnose_nan`, handed to `StrategyConfig.nan_diagnostics`) installs a
   forward hook on every named submodule; each hook keeps 0-dim summary tensors on the
   device and never calls `.item()`, so capture adds no host sync to the step,
-  only the per-step forward-hook reductions. Because module hooks force graph
+  only the per-step forward-hook reductions. The model's `forward` is wrapped
+  so the capture clears and the execution index restarts at the start of each
+  pass; strategies call `model.forward(...)` directly, which a root
+  `register_forward_pre_hook` would not catch, so the capture holds only the
+  most recent forward. Because module hooks force graph
   breaks under `torch.compile`, a diagnostics run is forced uncompiled.
 
 The rendered report opens with a high-level summary that rolls the probes up
@@ -334,8 +338,10 @@ repeated invocations of the same module (the decoder runs twice per forward)
 are distinguishable. The report is logged at ERROR level, written to
 `logs/nan_report_<utc>.txt` locally, and uploaded to the active MLflow run as
 `diagnostics/nan_report_step<step>_<utc>.txt`. A weights-and-gradients-only
-report, produced when activation capture is off, is suffixed `-approx` in both
-sinks (`logs/nan_report_<utc>-approx.txt`). The upload is what makes the report
+report is suffixed `-approx` in both sinks
+(`logs/nan_report_<utc>-approx.txt`); that covers capture turned off and, since
+some submodules are reached only through `forward()`, capture enabled with no
+recorded activation. The upload is what makes the report
 survive an ephemeral venue such as a Modal container, where the container
 filesystem is discarded. All three sinks are best effort: a missing run or a
 write/upload failure is logged and never masks the original error.

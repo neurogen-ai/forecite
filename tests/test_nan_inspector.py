@@ -206,6 +206,88 @@ def test_activation_capture_resets_each_forward(tmp_path, monkeypatch) -> None:
     assert [capture.order for capture in inspector._activations] == [1, 2]
 
 
+def test_activation_capture_resets_when_forward_called_directly(
+    tmp_path, monkeypatch
+) -> None:
+    """Strategies call ``model.forward(...)``, which must still reset.
+
+    A root ``register_forward_pre_hook`` never fires for that call style, so
+    the capture grew across the whole run instead of one forward pass.
+    """
+    monkeypatch.chdir(tmp_path)
+    model = _RepeatedModuleModel()
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+
+    model.forward(torch.ones(1, 2))
+    model.forward(torch.ones(1, 2))
+
+    assert len(inspector._activations) == 2
+    assert [capture.order for capture in inspector._activations] == [1, 2]
+
+
+def test_remove_hooks_restores_original_forward(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _ActivationModel()
+    original_forward = model.forward
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+    assert model.forward is not original_forward
+
+    inspector.remove_hooks()
+
+    assert model.forward == original_forward
+
+
+class _BareModel(nn.Module):
+    """No submodules: ``named_modules`` yields only the skipped root."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x
+
+
+def test_install_hooks_is_idempotent(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model = _RepeatedModuleModel()
+    original_forward = model.forward
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+    inspector.install_hooks()
+
+    model.forward(torch.ones(1, 2))
+
+    # A double wrap would reset twice and lose the first capture.
+    assert [capture.order for capture in inspector._activations] == [1, 2]
+
+    inspector.remove_hooks()
+    assert model.forward == original_forward
+
+
+def test_install_hooks_idempotent_without_submodules(
+    tmp_path, monkeypatch
+) -> None:
+    """A model with no submodules leaves ``_handles`` empty after install."""
+    monkeypatch.chdir(tmp_path)
+    model = _BareModel()
+    original_forward = model.forward
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+    assert inspector._handles == []
+    inspector.install_hooks()
+
+    inspector.remove_hooks()
+
+    assert model.forward == original_forward
+
+
 def test_report_nan_convenience_probes_weights_and_grads_only(
     tmp_path, monkeypatch
 ) -> None:
@@ -228,9 +310,34 @@ def test_approx_reflects_activation_capture(tmp_path, monkeypatch) -> None:
     )
     assert inspector.approx is True
     inspector.install_hooks()
+    # Hooks alone are not enough: nothing is captured until a forward runs.
+    assert inspector.approx is True
+    model(torch.ones(1, 2))
     assert inspector.approx is False
     inspector.remove_hooks()
     assert inspector.approx is True
+
+
+def test_approx_true_when_capture_enabled_but_nothing_captured(
+    tmp_path, monkeypatch
+) -> None:
+    """Hooks installed with no captured activation must still mark ``-approx``.
+
+    Some modules are reached only through ``forward()`` and so never fire a
+    hook; an empty capture is a weights-and-gradients-only report.
+    """
+    monkeypatch.chdir(tmp_path)
+    model = _ActivationModel()
+    inspector = NaNInspector(
+        model, config=NaNDiagnosticsConfig(capture_activations=True)
+    )
+    inspector.install_hooks()
+
+    assert inspector.approx is True
+    inspector.report(loss=float("nan"))
+    files = list((tmp_path / "logs").glob("nan_report_*.txt"))
+    assert len(files) == 1
+    assert files[0].name.endswith("-approx.txt")
 
 
 def test_report_filename_marks_approx(tmp_path, monkeypatch) -> None:
@@ -248,6 +355,7 @@ def test_report_filename_omits_approx_when_capturing(tmp_path, monkeypatch) -> N
         model, config=NaNDiagnosticsConfig(capture_activations=True)
     )
     inspector.install_hooks()
+    model(torch.ones(1, 2))
     inspector.report(loss=float("nan"))
     files = list((tmp_path / "logs").glob("nan_report_*.txt"))
     assert len(files) == 1
