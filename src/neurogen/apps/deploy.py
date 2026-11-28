@@ -1,6 +1,6 @@
 """``neurogen deploy``: build the neurogen wheel and deploy the Modal app.
 
-Replaces ``scripts/deploy_modal.py`` (plans/releases/1.0.0.md section 8). The
+Replaces ``scripts/deploy_modal.py`` (plans/releases/0.1.md section 8). The
 command preflights the Modal CLI and its authentication, builds the running
 checkout's neurogen wheel into a temp dir, writes a gitignored shim app that
 pins the wheel's absolute path, and shells out to ``modal deploy``.

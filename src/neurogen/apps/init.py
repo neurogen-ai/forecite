@@ -3,7 +3,7 @@
 Writes a project marker, manifests, a user config, and a package whose
 ``example`` experiment runs one local training step against a builtin strategy
 and a local model. It never runs ``git init`` or ``pip install`` and refuses to
-overwrite existing files unless ``--force`` is passed (plans/releases/1.0.0.md
+overwrite existing files unless ``--force`` is passed (plans/releases/0.1.md
 section 7.1).
 
 Import-light: stdlib and typer only, so ``import neurogen.cli`` stays free of

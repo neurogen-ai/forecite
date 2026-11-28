@@ -9,7 +9,7 @@ consumes is defined here. ``experiment_name`` and ``build`` are owned by
 the experiment module, which assigns them after this star import.
 
 Override per project instead of editing this file: a user project's config
-resolves from the project root (``plans/releases/1.0.0.md`` section 7).
+resolves from the project root (``plans/releases/0.1.md`` section 7).
 """
 
 from __future__ import annotations

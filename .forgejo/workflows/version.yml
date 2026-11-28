@@ -1,7 +1,7 @@
 # Fail a pull request or a push to main whose declared version has already been
 # released, so a forgotten version bump cannot land. A repository with no
 # release tag passes, because the first release has nothing to compare against
-# (plans/releases/1.0.0.md section 9).
+# (plans/releases/0.1.md section 9).
 #
 # Full history and tags are fetched because the guard compares against every
 # reachable release tag, not just the checked-out ref.

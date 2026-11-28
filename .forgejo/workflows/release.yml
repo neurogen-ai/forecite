@@ -1,6 +1,6 @@
 # Publish neurogen to PyPI when a release tag is pushed.
 #
-# Guards before publishing (plans/releases/1.0.0.md section 9): the full test
+# Guards before publishing (plans/releases/0.1.md section 9): the full test
 # suite runs, and the pushed tag must be exactly "v" + the version in
 # pyproject.toml. Only then are the sdist and wheel built and uploaded with
 # twine. Authentication is the PYPI_API_TOKEN Forgejo secret, because Forgejo

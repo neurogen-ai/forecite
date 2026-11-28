@@ -1,9 +1,9 @@
 # Changelog
 
-Releases, newest first. The pre-1.0 history, from the citation-forecast era
+Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
-## 1.0.0
+## 0.1.0
 
 First public release, published to PyPI as `neurogen`.
 
@@ -24,7 +24,7 @@ First public release, published to PyPI as `neurogen`.
   `path/to/file.py`.
 - `neurogen deploy` builds a builtin-only Modal image from a locally built
   wheel and shells out to the Modal CLI. Packaging a user project into the
-  image is not part of 1.0.
+  image is not part of 0.1.
 - Python support is 3.12 and 3.13, at `requires-python = ">=3.12,<3.14"`.
 - Forgejo Actions CI runs the suite on both supported interpreters, smokes an
   installed wheel from a clean venv, guards the version against the last

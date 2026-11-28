@@ -104,7 +104,7 @@ def assert_container_version(client_version: str) -> None:
 def assert_builtin_experiment(experiment_name: str, builtin: bool) -> None:
     """Reject a local project experiment before a Modal dispatch (D7).
 
-    Modal 1.0 runs builtins only: the image installs the neurogen wheel and
+    Modal 0.1 runs builtins only: the image installs the neurogen wheel and
     carries no user project, so an experiment that imports project code cannot
     run in a container. This is a boundary, not a plugin registry or an
     allowlist: ``config.loader.ExperimentRef.builtin`` already records whether
@@ -113,7 +113,7 @@ def assert_builtin_experiment(experiment_name: str, builtin: bool) -> None:
     if builtin:
         return
     raise ValueError(
-        f"Modal runs builtin experiments only in 1.0 (D7); {experiment_name!r} "
+        f"Modal runs builtin experiments only in 0.1 (D7); {experiment_name!r} "
         "is a local project experiment, whose code is not in the image. Run it "
         "with --runtime local, or run a builtin as `neurogen:<name>`."
     )

@@ -107,7 +107,7 @@ runs in that environment.
 Machine settings (`[env]`, `[source]`, `[runtime]`, `[models]`) are read from
 `config.toml` at the **project root** — the directory holding the
 `neurogen.toml` marker or the `[tool.neurogen]` table. A project that predates
-the 1.0 layout may keep the file at `config/config.toml` instead. With no
+the 0.1 layout may keep the file at `config/config.toml` instead. With no
 project marker, discovery finds nothing and the library defaults apply
 (`http://127.0.0.1:5000` for tracking, `/tmp/artifacts` for artifacts, no
 `[runtime.modal]` section), so a Modal run needs a project. `config/config.example.toml`
@@ -118,7 +118,7 @@ in this repository is the reference for the accepted keys; copy it to
 
 Builtin models, datasets, strategies, tokenisers, losses, and experiments ship
 with the package and resolve from it. `neurogen init` copies a minimal example
-into the project for editing; the builtin set itself does not change in 1.0.
+into the project for editing; the builtin set itself does not change in 0.1.
 
 ## Deploy to Modal
 
@@ -139,8 +139,8 @@ Block until done with `modal FunctionCall.from_id(<id>).get()`, or watch the run
 in the MLflow UI.
 
 The image carries the builtin framework and pinned torch only. Packaging a
-**user project** into the image is not part of 1.0; that is the subject of the
-[1.1 proposal](plans/releases/1.1.md). A project experiment still runs locally
+**user project** into the image is not part of 0.1; that is the subject of the
+[0.2 proposal](plans/releases/0.2.md). A project experiment still runs locally
 (`--runtime local`). Re-deploy after changing `neurogen` itself; a project code
 change does not reach the builtin image. `--wheel PATH` installs a prebuilt
 `neurogen` wheel instead of building one from the checkout.
@@ -168,8 +168,8 @@ neurogen/
 │       ├── training/           # engine, strategies, losses, tracking
 │       └── utils/
 ├── plans/
-│   ├── legacy/                 # archived pre-1.0 plans
-│   └── releases/               # 1.0.0.md (this release) and 1.1.md
+│   ├── legacy/                 # archived pre-0.1 plans
+│   └── releases/               # 0.1.md (this release), 0.2.md, and 0.3.md
 └── tests/
 ```
 
@@ -183,9 +183,9 @@ neurogen/
 
 ## Documentation
 
-- [ROADMAP.md](ROADMAP.md) — the post-1.0 line.
-- [CHANGELOG.md](CHANGELOG.md) — releases, starting at 1.0.0.
+- [ROADMAP.md](ROADMAP.md) — the post-0.1 line.
+- [CHANGELOG.md](CHANGELOG.md) — releases, starting at 0.1.0.
 - [docs/](docs/index.md) — apps, experiments, data pipeline, and training
   internals.
-- [plans/releases/1.0.0.md](plans/releases/1.0.0.md) — this release's plan.
-- [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-1.0 history.
+- [plans/releases/0.1.md](plans/releases/0.1.md) — this release's plan.
+- [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-0.1 history.

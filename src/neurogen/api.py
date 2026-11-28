@@ -1,6 +1,6 @@
 """Public API hub for Neurogen.
 
-The frozen 1.0 surface (plans/releases/1.0.0.md section 5.5) resolves on
+The frozen 0.1 surface (plans/releases/0.1.md section 5.5) resolves on
 first attribute access, so importing ``neurogen.api`` never pulls torch or
 the other heavy dependencies. Several frozen names (``Strategy``,
 ``OptimizerSpec``, scheduler and checkpoint specs) live in torch-carrying

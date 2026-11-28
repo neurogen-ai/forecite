@@ -4,7 +4,7 @@ Importing a submodule executes this package __init__, so ``param_count``
 (which imports torch) resolves lazily on first use
 (docs/design/lazy-import-boundary.md). Project discovery lives in
 :mod:`neurogen.project`, which owns the config-root walk that ``get_root_dir``
-used to provide (plans/releases/1.0.0.md section 7.3).
+used to provide (plans/releases/0.1.md section 7.3).
 """
 
 from typing import TYPE_CHECKING, Any

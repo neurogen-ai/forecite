@@ -11,7 +11,7 @@ class S3CheckpointProcessor(CheckpointProcessor):
     """S3 checkpoint processor — protocol stub only (E4).
 
     A real implementation needs boto3 credentials/endpoint handling, which is
-    deferred to plan 1.0.1 (F-6).
+    deferred to plan 0.1.1 (F-6).
     """
 
     bucket: str

@@ -12,7 +12,7 @@ The config module name is the single stable identity the train, eval, and tune
 call sites share: the loader derives it from the resolved experiment module
 (:func:`neurogen.config.loader.config_module_name`) so ``-e name``,
 ``-e pkg.mod.name`` and ``-e neurogen:name`` all pin the same key
-(plans/releases/1.0.0.md section 7.5).
+(plans/releases/0.1.md section 7.5).
 
 Module scope stays import-light (contextlib/sys/types only) so the CLI
 import path keeps its weight guarantees

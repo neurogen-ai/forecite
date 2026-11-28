@@ -1,7 +1,7 @@
 """Release guards shared by the Forgejo version and release workflows.
 
 Two guards, exposed as subcommands so the workflow files call exactly the
-logic the unit tests exercise (plans/releases/1.0.0.md section 9):
+logic the unit tests exercise (plans/releases/0.1.md section 9):
 
 ``version``
     Fail when ``pyproject.toml`` declares a version that a reachable release
@@ -32,7 +32,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: Release tags are ``vX.Y.Z`` (plan section 9). Tags that do not match are
-#: ignored, so a stray ``v1.0.0-rc1`` cannot be mistaken for a release.
+#: ignored, so a stray ``v0.1.0-rc1`` cannot be mistaken for a release.
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -165,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
         "tag",
         help="fail when the tag is not v + the version",
     )
-    tag.add_argument("tag", help="the pushed tag, for example v1.0.0")
+    tag.add_argument("tag", help="the pushed tag, for example v0.1.0")
     return parser
 
 

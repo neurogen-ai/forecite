@@ -105,7 +105,7 @@ def test_config_without_experiment_name_is_pinned() -> None:
 
 # ---------------------------------------------------------------------------
 # Integration: the surviving public builtin ``rhae`` loads and trains under a
-# config override (restored for 1.0.0; the removed probes used the deleted
+# config override (restored for 0.1.0; the removed probes used the deleted
 # ``retrieval_forecast`` experiment).
 # ---------------------------------------------------------------------------
 

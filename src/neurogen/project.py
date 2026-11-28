@@ -4,7 +4,7 @@ A *project* is a directory that declares itself with a ``neurogen.toml``
 marker or a ``[tool.neurogen]`` table in its ``pyproject.toml``. The marker
 names the importable package and the module its experiments live in, so the
 CLI can import user code directly without an editable install
-(plans/releases/1.0.0.md sections 7.2 and 7.4).
+(plans/releases/0.1.md sections 7.2 and 7.4).
 
 Import-light on purpose: only the standard library, so ``import
 neurogen.cli`` keeps its weight guarantees

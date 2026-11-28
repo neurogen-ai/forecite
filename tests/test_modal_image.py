@@ -18,7 +18,7 @@ modal = pytest.importorskip("modal")
 
 from neurogen.runtime import modal_runtime as mr  # noqa: E402
 
-WHEEL = Path("/tmp/neurogen-1.0.0-py3-none-any.whl")
+WHEEL = Path("/tmp/neurogen-0.1.0-py3-none-any.whl")
 
 
 class _RecordingImage:

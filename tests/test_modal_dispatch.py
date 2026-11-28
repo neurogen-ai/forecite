@@ -69,7 +69,7 @@ def test_builtin_guard_accepts_a_builtin_experiment() -> None:
 
 
 def test_builtin_guard_rejects_a_project_experiment() -> None:
-    with pytest.raises(ValueError, match="builtin experiments only in 1.0"):
+    with pytest.raises(ValueError, match="builtin experiments only in 0.1"):
         assert_builtin_experiment("example", False)
 
 
@@ -210,7 +210,7 @@ def test_run_train_rejects_a_project_experiment_before_dispatch(
     monkeypatch.setattr(mr.modal, "enable_output", _fail)
     runtime = mr.ModalRuntime(env=_env(tmp_path), project="p")
 
-    with pytest.raises(ValueError, match="builtin experiments only in 1.0"):
+    with pytest.raises(ValueError, match="builtin experiments only in 0.1"):
         runtime.run_train(_train_job(tmp_path, builtin=False))
 
 
@@ -232,7 +232,7 @@ def test_run_eval_rejects_a_project_experiment_before_dispatch(
         env=_env(tmp_path),
     )
 
-    with pytest.raises(ValueError, match="builtin experiments only in 1.0"):
+    with pytest.raises(ValueError, match="builtin experiments only in 0.1"):
         runtime.run_eval(job)
 
 

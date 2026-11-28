@@ -237,7 +237,7 @@ bucket boundaries. Dispatched through `Runtime.run_describe`.
 ## Datasets (`data/datasets/`)
 
 Datasets are PyTorch `Dataset`s configured by Pydantic models and instantiated
-through the `@component` factory pattern. One dataset ships in 1.0:
+through the `@component` factory pattern. One dataset ships in 0.1:
 
 - **TextSequenceDataset** (`text_sequence_dataset.py`) - concatenates the
   requested token columns (for example `x = ["title", "abstract_tokens"]`)

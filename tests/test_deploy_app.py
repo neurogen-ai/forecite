@@ -21,10 +21,10 @@ from neurogen.project import Project
 
 runner = CliRunner()
 
-WHEEL_NAME = "neurogen-1.0.0-py3-none-any.whl"
+WHEEL_NAME = "neurogen-0.1.0-py3-none-any.whl"
 
 
-def _write_wheel(directory: Path, version: str = "1.0.0") -> Path:
+def _write_wheel(directory: Path, version: str = "0.1.0") -> Path:
     """Write a minimal wheel whose core metadata names ``version``."""
     directory.mkdir(parents=True, exist_ok=True)
     wheel = directory / f"neurogen-{version}-py3-none-any.whl"
@@ -154,7 +154,7 @@ def test_wheel_version_reads_the_core_metadata(tmp_path: Path) -> None:
 
 
 def test_wheel_version_rejects_a_non_wheel(tmp_path: Path) -> None:
-    path = tmp_path / "neurogen-1.0.0-py3-none-any.whl"
+    path = tmp_path / "neurogen-0.1.0-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("README.txt", "not a wheel")
     with pytest.raises(Exception, match="well-formed wheel"):

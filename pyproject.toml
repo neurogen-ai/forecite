@@ -16,7 +16,7 @@ neurogen = "neurogen.cli:app"
 name = 'neurogen'
 description = 'Forecast outcomes from text corpora over time, with NLP'
 
-version = '1.0.0'
+version = '0.1.0'
 requires-python = '>=3.12,<3.14'
 
 readme = "README.md"

@@ -9,7 +9,7 @@ and nothing else.
 
 These files are tracked public defaults so a builtin experiment loads from an
 installed wheel. Per-project overrides resolve from the project root
-(``plans/releases/1.0.0.md`` section 7) rather than by editing this package.
+(``plans/releases/0.1.md`` section 7) rather than by editing this package.
 See ``plans/legacy/releases/v2.5.0.md`` (ratified section at the end) for the
 original contract.
 """

@@ -149,7 +149,7 @@ Each experiment pairs with a shipped default config in
 
 `rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
 their runs land in one MLflow experiment namespace. That is deliberate: the
-name is inherited from the pre-1.0 tree and renaming it would move existing
+name is inherited from the pre-0.1 tree and renaming it would move existing
 runs. Pick a distinct `experiment_name` in your own experiment modules.
 
 ## Eval and experiment files

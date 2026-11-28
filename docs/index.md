@@ -73,6 +73,6 @@ files, is internal and may move in a minor release.
 ## Further reading
 
 - [`README.md`](../README.md) - install, quick start, and the repository layout
-- [`ROADMAP.md`](../ROADMAP.md) - the post-1.0 line
-- [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 1.0.0
-- [`plans/releases/1.0.0.md`](../plans/releases/1.0.0.md) - this release's plan
+- [`ROADMAP.md`](../ROADMAP.md) - the post-0.1 line
+- [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 0.1.0
+- [`plans/releases/0.1.md`](../plans/releases/0.1.md) - this release's plan
