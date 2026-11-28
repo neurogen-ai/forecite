@@ -5,15 +5,24 @@ config module and pins it in ``sys.modules`` for one process. These tests pin
 the pin/restore semantics and the module-name redirect that experiment
 modules rely on (their hardcoded
 ``from neurogen.config.experiment_configs.<stem> import ...``).
+
+The trailing integration classes cover the same seam end to end against the
+surviving public builtin ``rhae`` and its tracked default config: the
+override reaches a real ``build()`` graph, and a train run logs the override
+bytes as ``config_override.py`` beside ``experiment.py``. They replace the
+removed ``retrieval_forecast`` probes, whose subject the owner deleted.
 """
 
 from __future__ import annotations
 
 import importlib
 import sys
+from pathlib import Path
 
+import polars as pl
 import pytest
 
+from neurogen.config.experiment_configs.rhae import SOURCE_NAME
 from neurogen.config.override import config_override
 
 
@@ -85,3 +94,119 @@ def test_config_without_experiment_name_is_pinned() -> None:
         pinned = sys.modules[key]
         assert pinned._THETA == 0.75  # noqa: SLF001
     assert key not in sys.modules
+
+
+# ---------------------------------------------------------------------------
+# Integration: the surviving public builtin ``rhae`` loads and trains under a
+# config override (restored for 1.0.0; the removed probes used the deleted
+# ``retrieval_forecast`` experiment).
+# ---------------------------------------------------------------------------
+
+_BUILTIN_STEM = "rhae"
+_BUILTIN_CONFIG = Path("src/neurogen/config/experiment_configs/rhae.py")
+_BUILTIN_EXPERIMENT = Path("src/neurogen/experiments/rhae.py")
+
+
+def _synthetic_corpus() -> pl.DataFrame:
+    """A tiny staged corpus matching the public rhae config's ``x``/``id``."""
+    return pl.DataFrame(
+        {
+            "id": list(range(10)),
+            "text_bytes": [[10 + (i % 5)] * (1 + (i % 4)) for i in range(10)],
+        }
+    )
+
+
+def _stage_corpus(root: Path) -> None:
+    target = root / SOURCE_NAME
+    target.mkdir(parents=True)
+    _synthetic_corpus().write_parquet(target / "part.0.parquet")
+
+
+@pytest.fixture(scope="module")
+def staged_env(tmp_path_factory: pytest.TempPathFactory):
+    from neurogen.config.env import Env
+
+    root = tmp_path_factory.mktemp("config-override-probe")
+    _stage_corpus(root)
+    return Env(
+        tracking_uri="file:///nonexistent-config-override-probe-mlruns",
+        artifact_loc=root / "artifacts",
+        source={"default": "local", "local": {"base_dir": str(root)}},
+    )
+
+
+def _overridden_config() -> bytes:
+    base = _BUILTIN_CONFIG.read_bytes()
+    assert b"\nEPOCHS = 1\n" in base
+    return base.replace(b"\nEPOCHS = 1\n", b"\nEPOCHS = 2\n")
+
+
+def test_builtin_build_succeeds_with_one_overridden_config_value(
+    staged_env,
+) -> None:
+    import torch
+
+    from neurogen.config.loader import load_experiment_from_path
+    from neurogen.config.runtime import RunContext
+
+    runtime = RunContext(device=torch.device("cpu"), dtype=torch.float32)
+    with config_override(_BUILTIN_STEM, _overridden_config()):
+        experiment = load_experiment_from_path(
+            _BUILTIN_EXPERIMENT, runtime, env=staged_env
+        )
+        # The override reached the built graph: the temp config's EPOCHS (2)
+        # wins over the base file's 1.
+        assert experiment.epochs == 2
+    # Prior binding restored, so later loads see the base config again.
+    from neurogen.config.experiment_configs.rhae import EPOCHS
+
+    assert EPOCHS == 1
+
+
+def test_train_run_logs_config_override_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A train run carrying config_override bytes logs ``config_override.py``
+    at artifact root, next to ``experiment.py``."""
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    from neurogen.config.env import Env
+    from neurogen.training.pipeline.train import TrainJob, run_train_pipeline
+
+    # No training loop: stub the engine; the run still exercises the full
+    # build + artifact-logging path.
+    monkeypatch.setattr(
+        "neurogen.training.engine.Engine.fit",
+        lambda self, *, start_epoch, run_id: {},
+    )
+
+    tracking_uri = f"file://{tmp_path / 'mlruns'}"
+    mlflow.set_tracking_uri(tracking_uri)
+    experiment_id = mlflow.create_experiment("config-override-artifact")
+    run = MlflowClient().create_run(experiment_id)
+
+    source_root = tmp_path / "corpus"
+    _stage_corpus(source_root)
+
+    env = Env(
+        tracking_uri=tracking_uri,
+        artifact_loc=tmp_path / "artifacts",
+        source={"default": "local", "local": {"base_dir": str(source_root)}},
+    )
+    job = TrainJob(
+        experiment_name=_BUILTIN_STEM,
+        experiment_source=_BUILTIN_EXPERIMENT.read_bytes(),
+        run_name="config-override-artifact-probe",
+        env=env,
+        gpu=False,
+        config_override=_overridden_config(),
+        run_id=run.info.run_id,
+    )
+    result = run_train_pipeline(job)
+
+    assert result.status == "completed"
+    artifacts = [a.path for a in MlflowClient().list_artifacts(run.info.run_id)]
+    assert "config_override.py" in artifacts
+    assert "experiment.py" in artifacts
