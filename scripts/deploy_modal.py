@@ -7,7 +7,7 @@ Run from the repository root (the script also chdirs there for you):
     .venv/bin/python scripts/deploy_modal.py --tag v2.5.0
     .venv/bin/python scripts/deploy_modal.py --check
 
-The app is defined in ``runtime.modal_runtime``. Deploying it is what builds
+The app is defined in ``neurogen.runtime.modal_runtime``. Deploying it is what builds
 and registers the image used by the GPU training and embedding containers, so
 run this after the code you want deployed is checked out. The app name is the
 module's ``MODAL_APP_NAME`` and must not be overridden: the preprocess,
@@ -33,11 +33,10 @@ def _repo_root() -> Path:
 def _prepare_import_path() -> Path:
     """chdir to the root and put ``src`` first on ``sys.path``.
 
-    The image builder in ``runtime.modal_runtime`` uses relative ``src`` and
-    ``pyproject.toml`` paths, so imports must happen from the checkout root.
-    ``src`` goes first so ``import config`` resolves ``src/config`` rather than
-    the top-level ``config/`` TOML directory (a namespace package that would
-    shadow it).
+    The image builder in ``neurogen.runtime.modal_runtime`` uses relative
+    ``src`` and ``pyproject.toml`` paths, so imports must happen from the
+    checkout root. ``src`` goes first so ``import neurogen`` resolves
+    ``src/neurogen``.
     """
     root = _repo_root()
     if not (root / "pyproject.toml").is_file():
@@ -79,7 +78,7 @@ def main() -> None:
     root = _prepare_import_path()
 
     # Import below this line: --help and a bad checkout stay cheap and offline.
-    from runtime import modal_runtime
+    from neurogen.runtime import modal_runtime
 
     app = modal_runtime.app
     app_name = getattr(app, "name", modal_runtime.MODAL_APP_NAME)
@@ -87,7 +86,7 @@ def main() -> None:
     if args.check:
         print(f"checkout: {root}")
         print(f"app: {app_name}")
-        print("image: runtime.modal_runtime.preprocess_image")
+        print("image: neurogen.runtime.modal_runtime.preprocess_image")
         print("check ok: not deploying")
         return
 
