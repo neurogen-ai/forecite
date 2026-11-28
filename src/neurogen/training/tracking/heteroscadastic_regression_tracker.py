@@ -256,21 +256,21 @@ class HSRegregressionTracker(MetricTracker):
         try:
             sigma = torch.mean(sigmas).item()
             self.log_metric(f"{prefix}_sigma", sigma, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} sigma computation failed in calc_metrics")
 
         try:
             mae = mean_absolute_error(y_true.numpy(), preds.numpy())
             self.log_metric(f"{prefix}_MAE", mae, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} MAE computation failed in calc_metrics")
 
         try:
             mae = torch.abs(y_true - preds)
             wape = ((torch.sum(mae) / torch.sum(y_true)).item()) * 100
             self.log_metric(f"{prefix}_WAPE", wape, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} WAPE computation failed in calc_metrics")
 
         try:
             upper = preds + (sigmas * 3)
@@ -278,5 +278,5 @@ class HSRegregressionTracker(MetricTracker):
             within = (y_true <= upper) & (y_true >= lower)
             prop_within = torch.mean(within.float()).item()
             self.log_metric(f"{prefix}_3sd_capture", prop_within, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} 3-sigma capture computation failed in calc_metrics")

@@ -86,8 +86,8 @@ class BinaryClassificationTracker(MetricTracker):
                 f"{prefix}-plots/targets/targets-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} target histogram")
         try:
             fig4 = histplot(f"{prefix}-predictions", preds)
             mlflow.log_figure(
@@ -95,8 +95,8 @@ class BinaryClassificationTracker(MetricTracker):
                 f"{prefix}-plots/preds/preds-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} prediction histogram")
         try:
             roc_plot = RocCurveDisplay.from_predictions(y_true, probs)
             mlflow.log_figure(
@@ -104,8 +104,8 @@ class BinaryClassificationTracker(MetricTracker):
                 f"{prefix}-plots/ROC/roc_curve-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} ROC curve")
 
         try:
             pr_plot = PrecisionRecallDisplay.from_predictions(  # pyright: ignore[reportUnknownMemberType]
@@ -118,8 +118,8 @@ class BinaryClassificationTracker(MetricTracker):
                 f"{prefix}-plots/PR/pr_curve-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} precision-recall curve")
 
         # OutPut Probs histogram
         try:
@@ -179,8 +179,8 @@ class BinaryClassificationTracker(MetricTracker):
                 f"{prefix}-plots/ProbHist/-histogram-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(str(e))
+        except Exception:
+            logger.exception(f"Failed to log {prefix} probability histogram")
 
     @override
     def calc_metrics(
@@ -210,8 +210,8 @@ class BinaryClassificationTracker(MetricTracker):
         try:
             mae = mean_absolute_error(y_true, probs)
             self.log_metric(f"{prefix}_MAE", mae, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} MAE computation failed in calc_metrics")
         try:
             roc_auc = roc_auc_score(  # pyright: ignore[reportUnknownVariableType]
                 y_true.long().numpy(),
@@ -220,18 +220,14 @@ class BinaryClassificationTracker(MetricTracker):
                 average="weighted",
             )
             self.log_metric(f"{prefix}_roc_auc", roc_auc, n_examples)  # pyright: ignore[reportArgumentType]
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} ROC-AUC computation failed in calc_metrics")
 
         try:
             pr_auc = average_precision_score(y_true.long().numpy(), probs.numpy())
             self.log_metric(f"{prefix}_PR_AUC", pr_auc, n_examples)  # pyright: ignore[reportArgumentType]
-        except Exception as e:
-            try:
-                mssg = f"{e}\nrecall:{recall}\nprecision:{precision}"
-            except:
-                mssg = str(e)
-            logger.error(mssg)
+        except Exception:
+            logger.exception(f"{prefix} PR-AUC computation failed in calc_metrics")
 
         # binary case
         preds = torch.zeros_like(probs)
@@ -250,25 +246,25 @@ class BinaryClassificationTracker(MetricTracker):
             self.log_metric(
                 f"{prefix}_balanced_accuracy:50", balanced_accuracy, n_examples
             )  # pyright: ignore[reportArgumentType]
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} balanced accuracy computation failed in calc_metrics")
 
         try:
             f1 = f1_score(y_true, preds)
             self.log_metric(f"{prefix}_F1:50", f1, n_examples)  # pyright: ignore[reportArgumentType]
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} F1 computation failed in calc_metrics")
 
         try:
             recall = recall_score(y_true.long().numpy(), preds.numpy())
             self.log_metric(f"{prefix}_recall:50", recall, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} recall computation failed in calc_metrics")
         try:
             precision = precision_score(y_true.long().numpy(), preds.numpy())
             self.log_metric(f"{prefix}_precision:50", precision, n_examples)
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} precision computation failed in calc_metrics")
 
         thetas = np.linspace(0.25, 0.75, num=20, endpoint=False)
         accuracy_scores = []
@@ -367,8 +363,8 @@ class BinaryClassificationTracker(MetricTracker):
                     y_multi.numpy(), preds.numpy(), average=average, zero_division=0  # pyright: ignore[reportCallIssue, reportArgumentType]
                 )
                 self.log_metric(f"{prefix}_F1:{average}", f1, n_examples)
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"{prefix} {average} F1 computation failed in calc_metrics")
             try:
                 precision = precision_score(
                     y_multi.numpy(), preds.numpy(), average=average, zero_division=0  # pyright: ignore[reportCallIssue, reportArgumentType]
@@ -376,15 +372,15 @@ class BinaryClassificationTracker(MetricTracker):
                 self.log_metric(
                     f"{prefix}_precision:{average}", precision, n_examples
                 )
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"{prefix} {average} precision computation failed in calc_metrics")
             try:
                 recall = recall_score(
                     y_multi.numpy(), preds.numpy(), average=average, zero_division=0  # pyright: ignore[reportCallIssue, reportArgumentType]
                 )
                 self.log_metric(f"{prefix}_recall:{average}", recall, n_examples)
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"{prefix} {average} recall computation failed in calc_metrics")
 
         plot_cap = min(n_out, 10)
         if plot_cap < n_out:
@@ -401,8 +397,8 @@ class BinaryClassificationTracker(MetricTracker):
                     f"{prefix}-plots/ROC/roc_curve-class-{c}-step-{step}.png",
                     save_kwargs={"dpi": 72},
                 )
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"Failed to log {prefix} ROC curve for class {c}")
             try:
                 pr_plot = PrecisionRecallDisplay.from_predictions(  # pyright: ignore[reportUnknownMemberType]
                     y_multi[:, c].numpy(), probs[:, c].numpy()
@@ -412,5 +408,5 @@ class BinaryClassificationTracker(MetricTracker):
                     f"{prefix}-plots/PR/pr_curve-class-{c}-step-{step}.png",
                     save_kwargs={"dpi": 72},
                 )
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"Failed to log {prefix} precision-recall curve for class {c}")

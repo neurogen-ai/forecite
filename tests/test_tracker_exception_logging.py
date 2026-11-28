@@ -51,7 +51,7 @@ def test_raising_metric_logs_exception_with_traceback(
     what the handler exists to report.
     """
     tracker = _make_tracker()
-    tracker._log_plots = lambda **k: None  # plots not under test here
+    tracker._log_plots = lambda *a, **k: None  # plots not under test here
     _feed(tracker)
 
     def _raise(*args: object, **kwargs: object) -> object:

@@ -237,8 +237,8 @@ class MetricTracker:
                 f"{prefix}-plots/ROC/roc_curve-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} ROC curve")
 
         try:
             pr_plot = PrecisionRecallDisplay.from_predictions(
@@ -251,8 +251,8 @@ class MetricTracker:
                 f"{prefix}-plots/PR/pr_curve-step-{step}.png",
                 save_kwargs={"dpi": 72},
             )
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to log {prefix} precision-recall curve")
 
     def calc_metrics(
         self,
@@ -270,8 +270,8 @@ class MetricTracker:
             ).unsqueeze(-1)
             y_true = self._gather_store(store_name=f"{prefix}_y")
 
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"Failed to gather {prefix} logits and targets in calc_metrics")
             return
 
         if preds.size(0) != y_true.size(0):
@@ -283,8 +283,8 @@ class MetricTracker:
         try:
             entropy = norm_entropy_loss(probs)
             self.log_metric(f"{prefix}_entropy", entropy.item(), preds.shape[0])
-        except Exception as e:
-            logger.error(e)
+        except Exception:
+            logger.exception(f"{prefix} entropy computation failed in calc_metrics")
 
     def _aggregate_metrics(self) -> dict[str, float]:
         "Aggregates metrics stored as named tuples"
@@ -295,8 +295,8 @@ class MetricTracker:
                 score = (df["score"] * df["weight"]).sum() / (df["weight"].sum())
                 if not math.isnan(score):
                     aggregate_metrics[metric] = round(score, 6)
-            except Exception as e:
-                logger.error(e)
+            except Exception:
+                logger.exception(f"Failed to aggregate metric {metric!r}")
         aggregate_metrics = {
             k: v for k, v in aggregate_metrics.items() if not math.isnan(v)
         }
