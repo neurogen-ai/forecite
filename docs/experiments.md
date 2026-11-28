@@ -147,6 +147,11 @@ a `TextSequenceStrategy`, so they run with no project once a source is staged.
 Each experiment pairs with a shipped default config in
 `src/neurogen/config/experiment_configs/`; copy one into a project to edit it.
 
+`rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
+their runs land in one MLflow experiment namespace. That is deliberate: the
+name is inherited from the pre-1.0 tree and renaming it would move existing
+runs. Pick a distinct `experiment_name` in your own experiment modules.
+
 ## Eval and experiment files
 
 When you train, the app saves the experiment module itself to the checkpoint

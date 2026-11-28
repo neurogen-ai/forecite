@@ -15,6 +15,14 @@ def test_read_experiment_name_real_module():
     assert read_experiment_name("rhae") == "rhlm-embedding"
 
 
+def test_retrieval_forecast_builtins_share_the_experiment_namespace():
+    """Documented on purpose: renaming either moves existing MLflow runs."""
+    from neurogen.experiments import rhae, rhlm
+
+    assert rhae.experiment_name == "rhlm-embedding"
+    assert rhlm.experiment_name == "rhlm-embedding"
+
+
 def test_read_experiment_name_unknown_module():
     with pytest.raises(ValueError, match="Unknown experiment"):
         read_experiment_name("does-not-exist")
