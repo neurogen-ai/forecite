@@ -63,7 +63,7 @@ EMBEDDERS_MOUNT = "/embedders"
 _MODAL_CONFIG = load_modal_runtime_section(missing_ok=True)
 if not _MODAL_CONFIG:
     logger.debug(
-        "No [runtime.modal] read (config/config.toml absent or section "
+        "No [runtime.modal] read (project config.toml absent or section "
         "missing); ModalRuntimeConfig defaults in use. Per-run config travels "
         "in the job payload."
     )

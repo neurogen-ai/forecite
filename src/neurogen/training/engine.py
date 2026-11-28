@@ -188,7 +188,7 @@ class Engine[T_Batch: _HasBatchSize]:
     def fit(self, *, start_epoch: int, run_id: str) -> dict[str, float] | None:
         """Run the full training schedule.
 
-        The loop mirrors the historical ``apps/train.py`` flow lifted here in
+        The loop mirrors the historical ``neurogen/apps/train.py`` flow lifted here in
         phase 5: train -> scheduler step -> eval -> metric report -> early-stop
         check -> checkpoint.  The checkpoint is written last so an early-stopped
         run leaves no checkpoint for the stopping epoch.

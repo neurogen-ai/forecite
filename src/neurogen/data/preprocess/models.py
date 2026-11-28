@@ -22,7 +22,7 @@ client code can read the registry and config JSON without the ML stacks.
 
 Relative paths resolve against ``ModelStore(root=...)``; absolute paths are
 used as-is. The code file must be importable on its own, which means it should
-use absolute imports (for example ``from models.rhlm import RH_LM``) rather
+use absolute imports (for example ``from neurogen.models.rhlm import RH_LM``) rather
 than package-relative ones.
 """
 

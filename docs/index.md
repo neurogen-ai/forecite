@@ -51,7 +51,8 @@ files, is internal and may move in a minor release.
 - `src/neurogen/models/` - model implementations
 - `src/neurogen/training/` - the Engine plus losses, optimizers, schedulers, strategies, metric trackers, and checkpointing
 - `src/neurogen/runtime/` - local vs Modal execution backends
-- `src/neurogen/utils/` - logging, package-root resolution, parquet export, component scanning
+- `src/neurogen/project.py` - project discovery, `config.toml` resolution, importable roots
+- `src/neurogen/utils/` - logging, parquet export, component scanning
 - `tests/` - test suite
 
 ## Tech stack

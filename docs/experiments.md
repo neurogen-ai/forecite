@@ -150,7 +150,7 @@ Each experiment pairs with a shipped default config in
 ## Eval and experiment files
 
 When you train, the app saves the experiment module itself to the checkpoint
-store (see `_experiment_file_path` in `apps/train.py`). `eval --run-id ...`
+store (see `_experiment_file_path` in `neurogen/apps/train.py`). `eval --run-id ...`
 downloads that file and loads it with `load_experiment_from_path`, rebuilding
 the exact configuration used at training time. Consequence: after changing an
 experiment module mid-project, old runs still evaluate correctly against their

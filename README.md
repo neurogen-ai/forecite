@@ -102,6 +102,18 @@ Dependencies declared in the project `pyproject.toml` are yours to install;
 third-party packages already in the environment are importable because the CLI
 runs in that environment.
 
+## Machine settings
+
+Machine settings (`[env]`, `[source]`, `[runtime]`, `[models]`) are read from
+`config.toml` at the **project root** — the directory holding the
+`neurogen.toml` marker or the `[tool.neurogen]` table. A project that predates
+the 1.0 layout may keep the file at `config/config.toml` instead. With no
+project marker, discovery finds nothing and the library defaults apply
+(`http://127.0.0.1:5000` for tracking, `/tmp/artifacts` for artifacts, no
+`[runtime.modal]` section), so a Modal run needs a project. `config/config.example.toml`
+in this repository is the reference for the accepted keys; copy it to
+`<project>/config.toml` and edit it there.
+
 ## Builtins
 
 Builtin models, datasets, strategies, tokenisers, losses, and experiments ship

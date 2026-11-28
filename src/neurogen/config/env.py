@@ -1,7 +1,10 @@
 """Environment / machine settings.
 
-Typed :class:`Env` dataclass loaded from ``config/config.toml`` with optional
-CLI overrides.  No module-level singletons or PEP 562 shims remain.
+Typed :class:`Env` dataclass loaded from ``config.toml`` at the project root
+(``<project root>/config.toml``, or the legacy ``<project root>/config/config.toml``)
+with optional CLI overrides. A directory with no project marker reads no config
+and falls back to the library defaults (plan section 7.3).  No module-level
+singletons or PEP 562 shims remain.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from neurogen.project import project_config_path, resolve_project
 
 @dataclass(frozen=True, kw_only=True)
 class ModalRuntimeConfig:
-    """Typed view of ``[runtime.modal]`` from ``config/config.toml``.
+    """Typed view of ``[runtime.modal]`` from the project ``config.toml``.
 
     Defaults mirror the historical module-level fallbacks in
     ``runtime.modal_runtime``. ``tracking_uri`` is ``None`` when unset, meaning

@@ -277,7 +277,7 @@ def main(
         if "modal" not in env.runtime:
             raise typer.BadParameter(
                 "--runtime modal requires a [runtime.modal] section in "
-                "config/config.toml. See config/config.example.toml."
+                "config.toml at the project root. See config/config.example.toml."
             )
 
     runtime = build_runtime(runtime_name, env)

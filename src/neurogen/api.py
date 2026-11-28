@@ -12,7 +12,7 @@ Contracts
 
 *CLI contract*: the console script ``neurogen`` (and ``python -m neurogen``)
 exposes ``init``, ``train``, ``eval``, ``tune``, ``preprocess``, ``describe``,
-``engineer`` and ``cache``. The root accepts ``--experiment/-e`` and
+``engineer``, ``cache`` and ``deploy``. The root accepts ``--experiment/-e`` and
 ``--project``; a subcommand's experiment resolves to the same
 ``ExperimentRef`` regardless of the accepted form.
 

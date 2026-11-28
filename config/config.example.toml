@@ -1,3 +1,12 @@
+# Reference machine settings for a neurogen project.
+#
+# Copy this file to <project root>/config.toml and edit it there. The CLI reads
+# machine settings from the project root only: the directory holding the
+# `neurogen.toml` marker or the `[tool.neurogen]` table (a legacy project may
+# keep the file at <project root>/config/config.toml). A directory without a
+# project marker reads no config at all and falls back to the library
+# defaults.
+
 experiment = "rhae"
 
 [env]
