@@ -39,13 +39,14 @@ class TensorProbe:
     """One probed tensor with its non-finite counts and summary statistics."""
 
     name: str
-    kind: str
     shape: tuple[int, ...]
     dtype: str
     nan_count: int
     inf_count: int
     total: float
     absmax: float
+    # Module class name for activation probes; empty for weights/gradients.
+    module_type: str = ""
 
     @property
     def is_finite(self) -> bool:
@@ -97,7 +98,7 @@ def _first_float_tensor(output: Any) -> Tensor | None:
     return None
 
 
-def _probe_tensor(name: str, kind: str, tensor: Tensor) -> TensorProbe:
+def _probe_tensor(name: str, tensor: Tensor) -> TensorProbe:
     """Build a :class:`TensorProbe` from a tensor at report time."""
     if tensor.is_floating_point():
         nan_count = int(torch.isnan(tensor).sum().item())
@@ -120,7 +121,6 @@ def _probe_tensor(name: str, kind: str, tensor: Tensor) -> TensorProbe:
         )
     return TensorProbe(
         name=name,
-        kind=kind,
         shape=tuple(tensor.shape),
         dtype=str(tensor.dtype),
         nan_count=nan_count,
@@ -209,7 +209,7 @@ class NaNInspector:
     def _probe_parameters(self) -> list[TensorProbe]:
         """Probe every parameter's current value."""
         return [
-            _probe_tensor(name, "weight", param.data)
+            _probe_tensor(name, param.data)
             for name, param in self.model.named_parameters()
         ]
 
@@ -219,7 +219,7 @@ class NaNInspector:
         for name, param in self.model.named_parameters():
             if param.grad is None:
                 continue
-            probes.append(_probe_tensor(name, "gradient", param.grad))
+            probes.append(_probe_tensor(name, param.grad))
         return probes
 
     def _probe_activations(self) -> list[TensorProbe]:
@@ -229,13 +229,13 @@ class NaNInspector:
             probes.append(
                 TensorProbe(
                     name=capture.name,
-                    kind="activation",
                     shape=capture.shape,
                     dtype=capture.dtype,
                     nan_count=int(capture.nan_count.item()),
                     inf_count=int(capture.inf_count.item()),
                     total=float(capture.total.item()),
                     absmax=float(capture.absmax.item()),
+                    module_type=capture.module_type,
                 )
             )
         return probes
@@ -298,7 +298,17 @@ def _section_count(label: str, probes: Sequence[TensorProbe]) -> str:
 
 def _render_table(probes: Sequence[TensorProbe]) -> list[str]:
     """Render rows with the fixed diagnostics column set."""
-    header = ["status", "nan", "inf", "sum", "absmax", "shape", "dtype", "name"]
+    header = [
+        "status",
+        "nan",
+        "inf",
+        "sum",
+        "absmax",
+        "shape",
+        "dtype",
+        "type",
+        "name",
+    ]
     rows = [
         [
             probe.status,
@@ -308,6 +318,7 @@ def _render_table(probes: Sequence[TensorProbe]) -> list[str]:
             _fmt_float(probe.absmax),
             str(probe.shape),
             probe.dtype,
+            probe.module_type or "-",
             probe.name,
         ]
         for probe in probes

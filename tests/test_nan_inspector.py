@@ -17,7 +17,6 @@ from training.diagnostics import (
 def _probe(**overrides: object) -> TensorProbe:
     base = {
         "name": "p",
-        "kind": "weight",
         "shape": (2,),
         "dtype": "float32",
         "nan_count": 0,
@@ -95,6 +94,8 @@ def test_activation_hook_capture_then_remove(tmp_path, monkeypatch) -> None:
     activation_section = text.split("--- ACTIVATIONS ---")[1]
     assert "NAN" in activation_section
     assert "lin" in activation_section
+    # The module class name is surfaced in the ``type`` column.
+    assert "Linear" in activation_section
 
     inspector.remove_hooks()
     assert inspector._handles == []
