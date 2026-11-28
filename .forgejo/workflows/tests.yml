@@ -4,8 +4,9 @@
 # node:20-bookworm (Debian 12, no preinstalled Python). Dependencies therefore
 # go through uv, which provisions a standalone CPython itself
 # (requires-python = ">=3.12,<3.14" in pyproject.toml) and installs the CPU
-# torch extra from the pinned PyTorch index. pytest resolves src/ via
-# [tool.pytest.ini_options] pythonpath in pyproject.toml.
+# torch extra from the pinned PyTorch index, plus the modal extra so the
+# Modal deploy tests run here instead of skipping on the optional dependency.
+# pytest resolves src/ via [tool.pytest.ini_options] pythonpath in pyproject.toml.
 #
 # The matrix covers both supported interpreters. After the suite, a second
 # phase builds the wheel, installs it into a clean venv, and runs the CLI from
@@ -42,10 +43,10 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Sync dependencies (cpu extra + dev group)
+      - name: Sync dependencies (cpu + modal extras + dev group)
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          uv sync --extra cpu --group dev
+          uv sync --extra cpu --extra modal --group dev
 
       - name: Run tests
         run: |

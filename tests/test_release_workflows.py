@@ -52,6 +52,11 @@ class TestTestsWorkflow:
         assert "uv sync --extra cpu" in text
         assert "pytest tests/" in text
 
+    def test_syncs_the_modal_extra_so_the_deploy_tests_run(self) -> None:
+        """The Modal tests skip without the optional dependency."""
+        text = _workflow("tests.yml")
+        assert "--extra modal" in text
+
 
 class TestVersionWorkflow:
     def test_runs_on_pull_requests_and_main(self) -> None:
@@ -82,6 +87,11 @@ class TestReleaseWorkflow:
         text = _workflow("release.yml")
         assert "pytest tests/" in text
         assert text.index("pytest tests/") < text.index("twine upload")
+
+    def test_syncs_the_modal_extra_so_the_deploy_tests_run(self) -> None:
+        """The publish gate must not skip the Modal deploy tests."""
+        text = _workflow("release.yml")
+        assert "--extra modal" in text
 
     def test_builds_both_distributions_and_publishes_with_twine(self) -> None:
         text = _workflow("release.yml")
