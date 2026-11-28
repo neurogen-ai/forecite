@@ -17,10 +17,11 @@ class LRSchedulerSpec(Protocol):
 class WarmupCosineSpec(LRSchedulerSpec):
     """Reproduces the historical ``build_lr_scheduler`` semantics exactly.
 
-    Linear warmup over ``milestones[0]`` epochs followed by
-    ``CosineAnnealingWarmRestarts`` for the remaining epochs, composed via
-    ``SequentialLR``.  Milestones < 1 are filtered out, matching the legacy
-    behaviour.
+    Linear warmup over ``milestones[0]`` steps followed by
+    ``CosineAnnealingWarmRestarts`` for ``interval - milestones[0]`` steps per
+    cycle, composed via ``SequentialLR``. ``interval`` is the scheduler's own
+    cycle length (``T_0``), independent of the experiment's epoch count.
+    Milestones < 1 are filtered out, matching the legacy behaviour.
     """
 
     milestones: tuple[int, ...]
@@ -31,7 +32,7 @@ class WarmupCosineSpec(LRSchedulerSpec):
     def build(self, *, optimizer: Optimizer) -> LRScheduler:
         milestones = list(self.milestones)
         assert sum(milestones) != self.interval, (
-            "Sum of milestones must not equal total epochs"
+            "Sum of milestones must not equal the scheduler interval"
         )
 
         warmup_scheduler = torch.optim.lr_scheduler.LinearLR(

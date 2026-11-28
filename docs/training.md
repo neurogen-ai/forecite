@@ -128,14 +128,17 @@ experiments can declare them declaratively:
 
 - `optimizers/specs.py` - `OptimizerSpec` protocol plus `AdamWSpec(lr, weight_decay)`
 - `schedulers.py` - `LRSchedulerSpec` protocol plus two warmup+cosine specs:
-  - `WarmupCosineSpec` - linear warmup over `milestones[0]` epochs, then
-    `CosineAnnealingWarmRestarts`; matches the legacy scheduler exactly
-  - `WarmupCosineAnnealingSpec` - same warmup, then smooth `CosineAnnealingLR`
-    decay to `eta_min`
+  - `WarmupCosineSpec(milestones, warmup_start_factor, eta_min, interval)` -
+    linear warmup over `milestones[0]`, then `CosineAnnealingWarmRestarts` with
+    `T_0 = interval - milestones[0]`. `interval` is the scheduler's own cycle
+    length and is independent of the experiment's `epochs`.
+  - `WarmupCosineAnnealingSpec(milestones, warmup_start_factor, eta_min, epochs)` -
+    same warmup, then a smooth `CosineAnnealingLR` decay to `eta_min` over the
+    remaining `epochs`.
 
-Both filter milestones below 1 (legacy behaviour), assert milestone sums do not
-equal total epochs, and compose phases with `SequentialLR`. Schedulers step once
-per epoch, not per batch.
+Both filter milestones below 1 (legacy behaviour), reject a milestone sum equal
+to their horizon (`interval` and `epochs` respectively), and compose phases with
+`SequentialLR`. Schedulers step once per epoch, not per batch.
 
 ## Losses (`losses/`)
 
