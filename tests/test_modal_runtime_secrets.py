@@ -21,7 +21,7 @@ import pytest
 
 modal = pytest.importorskip("modal")
 
-from runtime import modal_runtime as mr  # noqa: E402
+from neurogen.runtime import modal_runtime as mr  # noqa: E402
 
 
 def _spec() -> list[dict]:

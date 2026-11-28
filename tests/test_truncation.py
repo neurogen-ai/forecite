@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from data.datasets.truncation import (
+from neurogen.data.datasets.truncation import (
     apply_min_length,
     apply_truncation_policy,
     length_expr,

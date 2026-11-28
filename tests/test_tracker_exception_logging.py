@@ -17,11 +17,11 @@ from pathlib import Path
 
 import pytest
 import torch
-import training.strategies.base  # noqa: F401 — breaks circular import
-import training.tracking.regression_tracker as regression_module
-from training.tracking import RegregressionTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+import neurogen.training.tracking.regression_tracker as regression_module
+from neurogen.training.tracking import RegregressionTracker
 
-TRACKING_PACKAGE = Path(__file__).resolve().parents[1] / "src" / "training" / "tracking"
+TRACKING_PACKAGE = Path(__file__).resolve().parents[1] / "src" / "neurogen" / "training" / "tracking"
 
 
 def _make_tracker() -> RegregressionTracker:
@@ -41,7 +41,7 @@ def _feed(tracker: RegregressionTracker) -> None:
 
 
 def test_raising_metric_logs_exception_with_traceback(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatchFixture
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The MAE handler must log via logger.exception with live exc_info.
 
@@ -59,7 +59,7 @@ def test_raising_metric_logs_exception_with_traceback(
 
     monkeypatch.setattr(regression_module, "mean_absolute_error", _raise)
 
-    with caplog.at_level("ERROR", logger="training.tracking.regression_tracker"):
+    with caplog.at_level("ERROR", logger="neurogen.training.tracking.regression_tracker"):
         tracker.calc_metrics(prefix="train", step=0)
 
     messages = [r.getMessage() for r in caplog.records]

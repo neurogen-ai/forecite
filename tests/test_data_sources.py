@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from data.sources import (
+from neurogen.data.sources import (
     LocalDataSource,
     LocalSourceBackend,
     ModalDataSource,

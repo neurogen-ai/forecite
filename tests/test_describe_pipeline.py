@@ -8,7 +8,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from data.pipeline.describe import DescribeJob, run_describe_pipeline, split_columns
+from neurogen.data.pipeline.describe import DescribeJob, run_describe_pipeline, split_columns
 
 
 class _LocalSource:

@@ -9,7 +9,7 @@ import polars as pl
 import typer
 from typer.testing import CliRunner
 
-from apps.preprocess import main as preprocess_main
+from neurogen.apps.preprocess import main as preprocess_main
 import typer
 from typer.testing import CliRunner
 

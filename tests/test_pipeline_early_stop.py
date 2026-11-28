@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from training.callbacks.early_stop import (
+from neurogen.training.callbacks.early_stop import (
     EarlyStopConfig,
     EarlyStopMode,
     EarlyStopRule,
 )
-from training.pipeline.train import _effective_early_stop_config
+from neurogen.training.pipeline.train import _effective_early_stop_config
 
 PARENT_TAG = "mlflow.parentRunId"
 

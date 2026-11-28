@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from config import loader
-from config.experiment import Experiment
-from config.loader import load_experiment, load_experiment_from_path
+from neurogen.config import loader
+from neurogen.config.experiment import Experiment
+from neurogen.config.loader import load_experiment, load_experiment_from_path
 
 # The stub build ignores its arguments; Any keeps the stub modules honest
 # without dragging real RunContext/Env wiring into the loader tests.
@@ -46,7 +46,7 @@ def _make_stub_module_text(
             "    checkpoint_interval=1,\n"
             ")"
         )
-        header = "from config.experiment import Experiment\n\n"
+        header = "from neurogen.config.experiment import Experiment\n\n"
     else:
         returns = repr(build_returns)
         header = ""

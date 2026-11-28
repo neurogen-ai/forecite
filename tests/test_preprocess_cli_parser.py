@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import typer
 
-from src.apps.preprocess_ops import _parse_ops, _split_top_level
+from neurogen.apps.preprocess_ops import _parse_ops, _split_top_level
 
 
 def test_ordering_across_multiple_ops() -> None:

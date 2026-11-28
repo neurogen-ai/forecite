@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from config.env import Env
+from neurogen.config.env import Env
 
 
 @pytest.fixture

@@ -9,16 +9,16 @@ from typing import Any
 import polars as pl
 import pytest
 
-from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
-from data.preprocess.steps import (
+from neurogen.data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
+from neurogen.data.preprocess.steps import (
     CleanStep,
     DropNaStep,
     EmbedStep,
     LengthTrim,
     TokeniseStep,
 )
-from data.sources.local import LocalDataSource
-from data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
+from neurogen.data.sources.local import LocalDataSource
+from neurogen.data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
 
 
 class _StubEmbedder:

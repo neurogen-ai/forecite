@@ -13,8 +13,8 @@ import pytest
 import torch
 from pydantic import ValidationError
 
-from data.datasets.ipc_cache import POST_CACHE_FIELDS, config_manifest
-from data.datasets.text_sequence_dataset import (
+from neurogen.data.datasets.ipc_cache import POST_CACHE_FIELDS, config_manifest
+from neurogen.data.datasets.text_sequence_dataset import (
     TextSequenceDataset,
     TextSequenceDatasetConfig,
     is_byte_encoded,
@@ -151,11 +151,11 @@ def _patch_dataset_io(monkeypatch: pytest.MonkeyPatch, tmp_path, x: pl.DataFrame
     dummy = tmp_path / "part.parquet"
     dummy.write_bytes(b"")
     monkeypatch.setattr(
-        "data.datasets.text_sequence_dataset.assert_dataset_present",
+        "neurogen.data.datasets.text_sequence_dataset.assert_dataset_present",
         lambda source, name: tmp_path,
     )
     monkeypatch.setattr(
-        "data.datasets.text_sequence_dataset.load_or_build",
+        "neurogen.data.datasets.text_sequence_dataset.load_or_build",
         lambda **kwargs: {"x": x},
     )
 

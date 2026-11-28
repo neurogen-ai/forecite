@@ -12,8 +12,8 @@ from unittest.mock import patch
 import pytest
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
-from data.tokenisers import build_single_byte_level_tokenizer, load_tokenizer
-from data.tokenisers.cache import (
+from neurogen.data.tokenisers import build_single_byte_level_tokenizer, load_tokenizer
+from neurogen.data.tokenisers.cache import (
     TOKENISER_CACHE_SUBDIR,
     tokeniser_cache_dir,
     tokeniser_cache_path,
@@ -57,7 +57,7 @@ def test_hf_load_caches_then_reuses() -> None:
     cache_path = tokeniser_cache_path("hf:demo/tokenizer")
 
     with patch(
-        "data.tokenisers.cache.AutoTokenizer.from_pretrained",
+        "neurogen.data.tokenisers.cache.AutoTokenizer.from_pretrained",
         return_value=real,
     ) as download:
         first = load_tokenizer("hf:demo/tokenizer")
@@ -69,7 +69,7 @@ def test_hf_load_caches_then_reuses() -> None:
 
     real_from = AutoTokenizer.from_pretrained
     with patch(
-        "data.tokenisers.cache.AutoTokenizer.from_pretrained",
+        "neurogen.data.tokenisers.cache.AutoTokenizer.from_pretrained",
         side_effect=real_from,
     ) as reload_mock:
         second = load_tokenizer("hf:demo/tokenizer")
@@ -81,7 +81,7 @@ def test_hf_load_caches_then_reuses() -> None:
 def test_hf_load_passes_kwargs_on_download() -> None:
     real = build_single_byte_level_tokenizer()
     with patch(
-        "data.tokenisers.cache.AutoTokenizer.from_pretrained",
+        "neurogen.data.tokenisers.cache.AutoTokenizer.from_pretrained",
         return_value=real,
     ) as download:
         load_tokenizer("hf:demo/tokenizer", cache_dir="/cache")
@@ -94,7 +94,7 @@ def test_hf_load_with_kwargs_bypasses_disk_cache() -> None:
     cache_path = tokeniser_cache_path("hf:demo/tokenizer")
 
     with patch(
-        "data.tokenisers.cache.AutoTokenizer.from_pretrained",
+        "neurogen.data.tokenisers.cache.AutoTokenizer.from_pretrained",
         return_value=real,
     ) as download:
         result = load_tokenizer("hf:demo/tokenizer", use_fast=False)
@@ -116,7 +116,7 @@ def test_local_loads_artefact_without_caching(tmp_path) -> None:
             assert name == "demo"
             return artefact
 
-    with patch("data.preprocess.models.ModelStore", _FakeStore):
+    with patch("neurogen.data.preprocess.models.ModelStore", _FakeStore):
         tokenizer = load_tokenizer("local:demo")
 
     assert isinstance(tokenizer, PreTrainedTokenizerFast)

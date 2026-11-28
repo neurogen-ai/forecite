@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import torch
 
-from training.tracking.text_metrics_worker import (
+from neurogen.training.tracking.text_metrics_worker import (
     TextMetricsJob,
     TextMetricsWorker,
     compute_text_metrics,

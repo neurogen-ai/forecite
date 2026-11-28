@@ -1,4 +1,4 @@
-from runtime.local import LocalRuntime
+from neurogen.runtime.local import LocalRuntime
 
 
 def test_local_runtime_supports_local() -> None:

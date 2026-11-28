@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 import torch.nn as nn
 
-from utils.param_count import find_submodule, param_counts, print_param_counts
+from neurogen.utils.param_count import find_submodule, param_counts, print_param_counts
 
 
 class ModelWithEmbed(nn.Module):

@@ -29,23 +29,23 @@ _TOP_K = 2
 @pytest.fixture()
 def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A spec file and a base config that only the tune seams can see."""
-    import config.tune_spec
+    from neurogen.config import tune_spec
 
-    base = tmp_path / "retrieval_forecast.py"
+    base = tmp_path / "rhae.py"
     base.write_text(BASE, encoding="utf-8")
     spec = tmp_path / "tune.py"
     spec.write_text(
         "SWEEPS = {\n"
-        "    'retrieval_forecast': {\n"
+        "    'rhae': {\n"
         "        '_N_QUERIES': [32, 64],\n"
         "        '_TOP_K': [1, 2],\n"
         "    },\n"
         "}\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(config.tune_spec, "DEFAULT_SPEC_PATH", spec)
+    monkeypatch.setattr(tune_spec, "DEFAULT_SPEC_PATH", spec)
     monkeypatch.setattr(
-        config.tune_spec, "default_base_config", lambda _experiment: base
+        tune_spec, "default_base_config", lambda _experiment: base
     )
     return tmp_path
 
@@ -55,20 +55,20 @@ def seeded_sweep_env(
     tmp_path: Path, sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Path:
     """Same sweep, but the base config declares a literal seed."""
-    import config.tune_spec
+    from neurogen.config import tune_spec
 
-    base = tmp_path / "retrieval_forecast.py"
+    base = tmp_path / "rhae.py"
     base.write_text(BASE.replace("seed: int | None = None", "seed = 7"), encoding="utf-8")
     monkeypatch.setattr(
-        config.tune_spec, "default_base_config", lambda _experiment: base
+        tune_spec, "default_base_config", lambda _experiment: base
     )
     return tmp_path
 
 
 def test_tune_dry_run_prints_count_and_every_run_name(sweep_env: Path) -> None:
-    import main
+    import neurogen.cli as main
 
-    result = runner.invoke(main.app, ["-e", "retrieval_forecast", "tune", "--dry-run"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune", "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "Run count: 4" in result.output
     # Cartesian product in declaration order: _N_QUERIES outer, _TOP_K inner.
@@ -79,7 +79,7 @@ def test_tune_dry_run_prints_count_and_every_run_name(sweep_env: Path) -> None:
 
 
 def test_tune_is_registered_on_the_root_typer(sweep_env: Path) -> None:
-    import main
+    import neurogen.cli as main
 
     result = runner.invoke(main.app, ["tune", "--help"])
     assert result.exit_code == 0, result.output
@@ -89,16 +89,16 @@ def test_tune_is_registered_on_the_root_typer(sweep_env: Path) -> None:
 
 
 def test_tune_rejects_an_unswept_experiment(sweep_env: Path) -> None:
-    import main
+    import neurogen.cli as main
 
-    result = runner.invoke(main.app, ["-e", "transformer_class", "tune", "--dry-run"])
+    result = runner.invoke(main.app, ["-e", "rhlm", "tune", "--dry-run"])
     assert result.exit_code != 0
 
 
 def test_tune_module_scope_stays_import_light() -> None:
     """The lazy-import boundary: importing the app never loads the heavies."""
     probe = (
-        "import sys, apps.tune\n"
+        "import sys, neurogen.apps.tune\n"
         "heavy = {'torch', 'transformers', 'mlflow', 'seaborn', 'sklearn'}\n"
         "assert not heavy & set(sys.modules), heavy & set(sys.modules)\n"
     )
@@ -133,7 +133,7 @@ def _invoke_tune(
     returncode: int = 0,
 ) -> str:
     """Invoke ``tune`` with the launch loop stubbed; return CliRunner output."""
-    import main
+    import neurogen.cli as main
 
     def fake_run(cmd: list[str], cwd: str) -> object:
         # Capture the temp config's bytes before the finally deletes it.
@@ -144,9 +144,9 @@ def _invoke_tune(
 
         return subprocess.CompletedProcess(cmd, returncode)
 
-    monkeypatch.setattr("runtime.run_lifecycle.create_run", fake_create_run)
+    monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake_create_run)
     monkeypatch.setattr("subprocess.run", fake_run)
-    args = ["-e", "retrieval_forecast", "tune"] + list(extra_args or [])
+    args = ["-e", "rhae", "tune"] + list(extra_args or [])
     result = runner.invoke(main.app, args)
     assert result.exit_code == 0, result.output
     return result.output
@@ -160,9 +160,9 @@ def test_launches_one_train_subprocess_per_combination(
     assert len(launches) == 4
     for launch in launches:
         cmd = launch["cmd"]
-        assert cmd[:5] == [sys.executable, "-m", "main", "-e", "retrieval_forecast"]
+        assert cmd[:5] == [sys.executable, "-m", "neurogen", "-e", "rhae"]
         assert cmd[5] == "train"
-        assert "retrieval_forecast" in cmd
+        assert "rhae" in cmd
         assert "--config-file" in cmd
         assert str(launch["cwd"]) == str(Path(__file__).resolve().parents[1])
         # The temp file is deleted after the launch, success or failure.
@@ -182,7 +182,7 @@ def test_parent_run_created_with_default_and_override_name(
     fake, launches = _FakeCreateRun(), []
     _invoke_tune(monkeypatch, fake, launches)
     assert len(fake.calls) == 1
-    assert fake.calls[0]["run_name"] == "tune-retrieval_forecast"
+    assert fake.calls[0]["run_name"] == "tune-rhae"
 
     fake, launches = _FakeCreateRun(), []
     _invoke_tune(monkeypatch, fake, launches, extra_args=["--name", "my-sweep"])
@@ -248,7 +248,7 @@ def test_passthrough_forwards_runtime_when_given() -> None:
     Direct unit test, independent of the CLI launch flow (which is red at
     HEAD for unrelated reasons).
     """
-    from apps.tune import _passthrough
+    from neurogen.apps.tune import _passthrough
 
     forwarded = _passthrough(
         True, True, None, None, "modal", [], 0.05, 5, [], []
@@ -264,7 +264,7 @@ def test_passthrough_forwards_runtime_when_given() -> None:
 
 def test_passthrough_forwards_early_stop_flags() -> None:
     """_passthrough forwards every early-stop flag when enabled."""
-    from apps.tune import _passthrough
+    from neurogen.apps.tune import _passthrough
 
     forwarded = _passthrough(
         True,
@@ -302,7 +302,7 @@ def test_passthrough_forwards_early_stop_flags() -> None:
 
 
 def test_passthrough_omits_early_stop_when_disabled() -> None:
-    from apps.tune import _passthrough
+    from neurogen.apps.tune import _passthrough
 
     omitted = _passthrough(
         True, True, None, None, None, [], 0.05, 5, [], []
@@ -318,7 +318,7 @@ def test_passthrough_omits_early_stop_when_disabled() -> None:
 
 def test_passthrough_forwards_early_stop_mode_and_auto_parent() -> None:
     """Mode/auto-parent ride along only when they differ from train defaults."""
-    from apps.tune import _passthrough
+    from neurogen.apps.tune import _passthrough
 
     defaulted = _passthrough(
         True, True, None, None, None, ["val_accuracy"], 0.05, 5, [], []
@@ -365,7 +365,7 @@ def test_passthrough_forwards_early_stop_mode_and_auto_parent() -> None:
 def test_temp_file_deleted_when_the_train_launch_fails(
     sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import main
+    import neurogen.cli as main
 
     failed: list[str] = []
 
@@ -376,9 +376,9 @@ def test_temp_file_deleted_when_the_train_launch_fails(
         return subprocess.CompletedProcess(cmd, 1)
 
     fake = _FakeCreateRun()
-    monkeypatch.setattr("runtime.run_lifecycle.create_run", fake)
+    monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake)
     monkeypatch.setattr("subprocess.run", fake_run)
-    result = runner.invoke(main.app, ["-e", "retrieval_forecast", "tune"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune"])
     assert result.exit_code != 0
     assert "sweep aborted" in str(result.exception)
     assert len(failed) == 1  # sequential: the sweep stops at the first failure
@@ -391,10 +391,10 @@ def test_temp_file_deleted_when_the_train_launch_fails(
 def test_samples_dry_run_prints_count_and_sample_names(
     seeded_sweep_env: Path,
 ) -> None:
-    import main
+    import neurogen.cli as main
 
     result = runner.invoke(
-        main.app, ["-e", "retrieval_forecast", "tune", "--samples", "2", "--dry-run"]
+        main.app, ["-e", "rhae", "tune", "--samples", "2", "--dry-run"]
     )
     assert result.exit_code == 0, result.output
     assert "Run count: 8" in result.output
@@ -413,7 +413,7 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
     # One sweep parent + one sub-parent per combination (4 combinations).
     assert len(fake.calls) == 5
     parent_id = fake.calls[0]["run_name"]
-    assert parent_id == "tune-retrieval_forecast"
+    assert parent_id == "tune-rhae"
     for call in fake.calls[1:]:
         assert call["parent_id"] == "run-1"
         assert call["run_name"] in {
@@ -437,9 +437,9 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
 
 
 def test_unseeded_base_config_refuses_samples(sweep_env: Path) -> None:
-    import main
+    import neurogen.cli as main
 
-    result = runner.invoke(main.app, ["-e", "retrieval_forecast", "tune", "--samples", "2"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])
     assert result.exit_code != 0
     assert "seed = None" in str(result.exception)
     assert "--samples > 1" in str(result.exception)

@@ -2,17 +2,14 @@
 
 import pytest
 
-from config.loader import read_experiment_name
-from runtime.local import LocalRuntime
-from training.pipeline.eval import EvalJob
-from training.pipeline.train import TrainJob
+from neurogen.config.loader import read_experiment_name
+from neurogen.runtime.local import LocalRuntime
+from neurogen.training.pipeline.eval import EvalJob
+from neurogen.training.pipeline.train import TrainJob
 
 
 def test_read_experiment_name_real_module():
-    assert (
-        read_experiment_name("transformer_class")
-        == "Basic-TransformerClass-cited-gr-1"
-    )
+    assert read_experiment_name("rhae") == "rhlm-embedding"
 
 
 def test_read_experiment_name_unknown_module():
@@ -21,7 +18,7 @@ def test_read_experiment_name_unknown_module():
 
 
 def test_read_experiment_name_missing_declaration(tmp_path, monkeypatch):
-    import config.loader as loader
+    import neurogen.config.loader as loader
 
     fake_dir = tmp_path / "experiments"
     fake_dir.mkdir()

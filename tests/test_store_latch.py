@@ -10,7 +10,7 @@ import logging
 import pytest
 import torch
 
-from training.tracking.metric_tracker import MetricTracker
+from neurogen.training.tracking.metric_tracker import MetricTracker
 
 
 class _TwoStoreTracker(MetricTracker):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
-from apps.train import app
+from neurogen.apps.train import app
 
 runner = CliRunner()
 

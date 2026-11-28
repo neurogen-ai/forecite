@@ -1,0 +1,194 @@
+"""Environment / machine settings.
+
+Typed :class:`Env` dataclass loaded from ``config/config.toml`` with optional
+CLI overrides.  No module-level singletons or PEP 562 shims remain.
+"""
+
+from __future__ import annotations
+
+import tomllib
+import dataclasses
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from neurogen.config.credentials import load_dotenv_if_present
+from neurogen.utils.get_root_dir import get_root_dir
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModalRuntimeConfig:
+    """Typed view of ``[runtime.modal]`` from ``config/config.toml``.
+
+    Defaults mirror the historical module-level fallbacks in
+    ``runtime.modal_runtime``. ``tracking_uri`` is ``None`` when unset, meaning
+    inherit ``[env].tracking_uri``.
+    """
+
+    project: str = "forecite"
+    gpu: str = "L4"
+    train_gpu: str = "A10G"
+    embedder_batch_size: int = 64
+    # The image Python is independent of the client interpreter. The train/eval
+    # payload is kept free of ``pathlib`` objects so a 3.13 client can dispatch
+    # to a 3.12 image (see ``runtime.modal_env.wire_env``).
+    python_version: str = "3.12"
+    raw_volume: str = "openalex-raw"
+    staged_volume: str = "openalex-staged"
+    checkpoint_volume: str | None = None
+    timeout: int = 86400
+    tracking_uri: str | None = None
+    secrets: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Env:
+    """Machine-specific settings that are not experiment-relevant."""
+
+    tracking_uri: str
+    artifact_loc: Path
+    runtime: dict[str, Any] = field(default_factory=dict)
+    source: dict[str, Any] = field(default_factory=dict)
+    models: dict[str, Any] = field(default_factory=dict)
+
+
+def _config_toml_path() -> Path:
+    return get_root_dir(markers=("pyproject.toml",)) / "config" / "config.toml"
+
+
+def _load_toml() -> dict[str, Any]:
+    with open(_config_toml_path(), "rb") as f:
+        return tomllib.load(f)
+
+
+def _deep_update(base: dict[str, Any], updates: dict[str, Any]) -> None:
+    """Merge ``updates`` into ``base`` recursively."""
+    for key, value in updates.items():
+        if isinstance(value, dict) and key in base and isinstance(base[key], dict):
+            _deep_update(base[key], value)
+        else:
+            base[key] = value
+
+
+def load_env(
+    overrides: dict[str, Any] | None = None,
+    source_overrides: dict[str, Any] | None = None,
+) -> Env:
+    """Load ``[env]``, ``[source]``, ``[runtime]`` and ``[models]``.
+
+    ``[source]`` defines the default data-source backend and its config. CLI
+    flags can override ``tracking_uri``/``artifact_loc`` via ``overrides`` and
+    source-backend options via ``source_overrides``. ``[models]`` is the local
+    model registry consumed by the ``local:`` embedder scheme.
+    """
+    overrides = overrides or {}
+    # Cloudflare Access service tokens and other MLflow env ride the gitignored
+    # repo-root .env; basic auth is scrubbed on load. Missing file is a no-op
+    # (containers use a Modal secret instead).
+    load_dotenv_if_present()
+    data = _load_toml()
+    env_data = data.get("env", {})
+
+    models = data.get("models", {})
+    if not isinstance(models, dict):
+        raise ValueError(
+            "[models] must be a table of name -> entry in config.toml, got "
+            f"{type(models).__name__}"
+        )
+
+    source = data.get("source", {})
+    source.setdefault("default", "local")
+    source.setdefault("local", {})
+    source["local"].setdefault("base_dir", "/tmp/data")
+    if source_overrides:
+        _deep_update(source, source_overrides)
+
+    return Env(
+        tracking_uri=overrides.get(
+            "tracking_uri", env_data.get("tracking_uri", "http://127.0.0.1:5000")
+        ),
+        artifact_loc=Path(
+            overrides.get(
+                "artifact_loc", env_data.get("artifact_loc", "/tmp/artifacts")
+            )
+        ),
+        runtime=data.get("runtime", {}),
+        source=source,
+        models=models,
+    )
+
+
+def modal_runtime_config(
+    env: Env, *, require_checkpoint_volume: bool = False
+) -> ModalRuntimeConfig:
+    """Build a typed :class:`ModalRuntimeConfig` from ``env.runtime["modal"]``.
+
+    Set ``require_checkpoint_volume`` for train/eval dispatch paths: without a
+    checkpoint volume there is nowhere to stage checkpoint scratch inside the
+    container, so the call fails fast with the key to set.
+    """
+
+    raw = env.runtime.get("modal", {})
+    if not isinstance(raw, dict):
+        raise ValueError("[runtime.modal] must be a table in config.toml")
+
+    known: dict[str, Any] = {}
+    for f in dataclasses.fields(ModalRuntimeConfig):
+        if f.name in raw:
+            known[f.name] = raw[f.name]
+    unknown = sorted(set(raw) - {f.name for f in dataclasses.fields(ModalRuntimeConfig)})
+    if unknown:
+        raise ValueError(f"Unknown keys in [runtime.modal]: {unknown}")
+
+    cfg = ModalRuntimeConfig(**known)
+    if not isinstance(cfg.secrets, list) or any(
+        not isinstance(s, str) for s in cfg.secrets
+    ):
+        raise ValueError(
+            "[runtime.modal].secrets must be a list of secret names"
+        )
+    if require_checkpoint_volume and not cfg.checkpoint_volume:
+        raise ValueError(
+            "[runtime.modal].checkpoint_volume is required for remote "
+            "train/eval. Add it to config.toml under [runtime.modal]."
+        )
+    return cfg
+
+
+def assert_staged_volume_matches_source(env: Env) -> None:
+    """Fail fast when the Modal source volume and staged volume disagree.
+
+    ``[source.modal].volume`` decides which volume the data-stage jobs read
+    and write; ``[runtime.modal].staged_volume`` decides which one training
+    mounts. A mismatch silently points training at a different (likely empty)
+    volume, so reject it when the runtime is constructed. Pure: imports no
+    Modal SDK, so it is testable without the optional extra.
+    """
+    cfg = modal_runtime_config(env)
+    configured_volume = env.source.get("modal", {}).get("volume")
+    if configured_volume != cfg.staged_volume:
+        raise ValueError(
+            "[source.modal].volume must equal [runtime.modal].staged_volume "
+            f"({cfg.staged_volume!r}); got {configured_volume!r}."
+        )
+
+
+def load_modal_runtime_section(*, missing_ok: bool = False) -> dict[str, Any]:
+    """Return the raw ``[runtime.modal]`` table from ``config.toml``.
+
+    ``missing_ok`` tolerates an absent ``config.toml``. The Modal image no
+    longer bakes ``config/``, so a container re-imports ``runtime.modal_runtime``
+    with no config file present and must fall back to ``ModalRuntimeConfig``
+    defaults; per-run config travels in the job payload instead. Only the
+    missing-file case is tolerated: TOML parse errors still propagate.
+    """
+    try:
+        env = load_env()
+    except FileNotFoundError:
+        if not missing_ok:
+            raise
+        return {}
+    raw = env.runtime.get("modal", {})
+    if not isinstance(raw, dict):
+        raise ValueError("[runtime.modal] must be a table in config.toml")
+    return raw

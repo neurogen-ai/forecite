@@ -4,7 +4,7 @@ import dataclasses
 
 import pytest
 
-from src.data.preprocess.steps import (
+from neurogen.data.preprocess.steps import (
     BYTES_SUFFIX,
     EMBED_SUFFIX,
     TOKEN_SUFFIX,

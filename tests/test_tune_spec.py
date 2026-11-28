@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from config.tune_spec import (
+from neurogen.config.tune_spec import (
     SweepSpec,
     combination_name,
     grid,

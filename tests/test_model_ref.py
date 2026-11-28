@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from data.preprocess.embed import get_embedder
-from data.preprocess.model_ref import (
+from neurogen.data.preprocess.embed import get_embedder
+from neurogen.data.preprocess.model_ref import (
     BANNED_NAME_CHARS,
     DEFAULT_SCHEME,
     SCHEMES,
@@ -122,7 +122,7 @@ def test_get_embedder_local_banned_character_fails_loudly() -> None:
 def test_get_embedder_hf_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     # Mark the HF implementation as loaded so dispatch is testable without
     # importing torch; register a dummy under the hf registry.
-    import data.preprocess.embed as embed_mod
+    import neurogen.data.preprocess.embed as embed_mod
 
     monkeypatch.setattr(embed_mod, "_HF_LOADED", True)
 
@@ -141,7 +141,7 @@ def test_get_embedder_hf_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_embedder_unknown_hf_reports_registry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import data.preprocess.embed as embed_mod
+    import neurogen.data.preprocess.embed as embed_mod
 
     monkeypatch.setattr(embed_mod, "_HF_LOADED", True)
     with pytest.raises(ValueError, match="Unknown hf embedder 'definitely-not-registered'"):

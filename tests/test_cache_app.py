@@ -14,8 +14,8 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
-from apps.cache import app
-from data.datasets.ipc_cache import hot_path, load_or_build
+from neurogen.apps.cache import app
+from neurogen.data.datasets.ipc_cache import hot_path, load_or_build
 
 runner = CliRunner()
 
@@ -174,7 +174,7 @@ def test_build_scopes_the_experiment_env(
 ) -> None:
     import os
 
-    from data.datasets.ipc_cache import EXPERIMENT_ENV_VAR
+    from neurogen.data.datasets.ipc_cache import EXPERIMENT_ENV_VAR
 
     captured: dict[str, object] = {}
 
@@ -184,10 +184,10 @@ def test_build_scopes_the_experiment_env(
         return object()
 
     monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setattr("config.loader.load_experiment", fake_load_experiment)
-    monkeypatch.setattr("config.env.load_env", lambda: object())
+    monkeypatch.setattr("neurogen.config.loader.load_experiment", fake_load_experiment)
+    monkeypatch.setattr("neurogen.config.env.load_env", lambda: object())
     monkeypatch.setattr(
-        "training.pipeline._common.build_run_context", lambda **kw: object()
+        "neurogen.training.pipeline._common.build_run_context", lambda **kw: object()
     )
 
     result = runner.invoke(

@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from apps.source_args import build_source_backend_from_cli
-from config.env import Env
-from data.sources import LocalDataSource, ModalDataSource
+from neurogen.apps.source_args import build_source_backend_from_cli
+from neurogen.config.env import Env
+from neurogen.data.sources import LocalDataSource, ModalDataSource
 
 
 def test_build_source_backend_defaults_to_local(env: Env, tmp_path: Path) -> None:

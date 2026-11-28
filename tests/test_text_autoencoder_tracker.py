@@ -10,8 +10,8 @@ weight. Train predictions are never buffered or scored.
 import pytest
 import torch
 
-import training.strategies.base  # noqa: F401 — breaks circular import
-from training.tracking import TextAutoencoderTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+from neurogen.training.tracking import TextAutoencoderTracker
 
 
 class _FakeScore:

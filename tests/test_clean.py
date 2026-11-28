@@ -10,8 +10,8 @@ tests (T0) now target the handler with corrected trim semantics:
 import polars as pl
 import pytest
 
-from data.preprocess.clean import EXCLUDE_LANG, EXCLUDE_QUALITY, run_clean
-from data.preprocess.steps import CleanStep, LengthTrim
+from neurogen.data.preprocess.clean import EXCLUDE_LANG, EXCLUDE_QUALITY, run_clean
+from neurogen.data.preprocess.steps import CleanStep, LengthTrim
 
 # Fixture text avoids every substring in EXCLUDE_QUALITY / EXCLUDE_LANG so
 # only the requested flags affect the rows.

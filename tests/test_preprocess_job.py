@@ -15,15 +15,15 @@ from typing import Any
 import polars as pl
 import pytest
 
-from data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
-from data.preprocess.steps import (
+from neurogen.data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
+from neurogen.data.preprocess.steps import (
     CleanStep,
     DropNaStep,
     EmbedStep,
     LengthTrim,
     TokeniseStep,
 )
-from data.sources.local import LocalDataSource
+from neurogen.data.sources.local import LocalDataSource
 
 
 class _StubEmbedder:
@@ -247,7 +247,7 @@ def test_assign_id_overrides_existing_id_column(tmp_path) -> None:
 def test_assign_id_warns_when_overwriting_source_id(tmp_path, caplog) -> None:
     """Replacing a source ``id`` is called out; a source without one is not."""
     origin, destination = _id_source(tmp_path, ["W1", "W2"], "overwrite_warn")
-    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.data.preprocess.pipeline"):
         run_preprocess_pipeline(
             PreprocessJob(
                 origin=origin, destination=destination, steps=(), assign_id=True
@@ -258,7 +258,7 @@ def test_assign_id_warns_when_overwriting_source_id(tmp_path, caplog) -> None:
 
     caplog.clear()
     plain_origin, plain_destination = _id_source(tmp_path, None, "plain_warn")
-    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.data.preprocess.pipeline"):
         run_preprocess_pipeline(
             PreprocessJob(
                 origin=plain_origin,
@@ -345,7 +345,7 @@ def test_assign_id_resume_appends_string_ids_without_join(tmp_path, caplog) -> N
     assert written["id"].dtype == pl.UInt32
 
     second = _numbered_source(tmp_path, "src_b", ["W3"])
-    with caplog.at_level(logging.WARNING, logger="data.preprocess.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.data.preprocess.pipeline"):
         caplog.clear()
         run_preprocess_pipeline(
             PreprocessJob(

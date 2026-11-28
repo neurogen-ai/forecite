@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 
 import pytest
 
-from training.callbacks.early_stop import (
+from neurogen.training.callbacks.early_stop import (
     EarlyStopConfig,
     EarlyStopMode,
     EarlyStopRule,
@@ -1834,7 +1834,7 @@ def test_reference_scope_is_filtered_with_run_names() -> None:
 def test_log_early_stop_params_includes_mode_and_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from training.pipeline import train as train_pipeline
+    from neurogen.training.pipeline import train as train_pipeline
 
     captured: dict[str, str] = {}
     monkeypatch.setattr(

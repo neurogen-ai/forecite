@@ -6,7 +6,7 @@ import pytest
 import torch
 from pydantic import ValidationError
 
-from config.numerics import NumericsConfig
+from neurogen.config.numerics import NumericsConfig
 
 
 class _Recorder:
@@ -136,36 +136,36 @@ def test_autocast_context_enabled_uses_autocast_dtype(monkeypatch) -> None:
 
 
 def test_warns_when_autocast_fp16(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(autocast=True, autocast_dtype="fp16")
     assert "GradScaler" in caplog.text
 
 
 def test_warns_when_autocast_matches_dtype(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(autocast=True, autocast_dtype="bf16", dtype="bf16")
     assert "no-op" in caplog.text
 
 
 def test_warns_when_fp16_params_with_bf16_autocast(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(autocast=True, autocast_dtype="bf16", dtype="fp16")
     assert "mixes parameter" in caplog.text
 
 
 def test_warns_when_autocast_dtype_set_but_disabled(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(autocast=False, autocast_dtype="bf16")
     assert "ignored" in caplog.text
 
 
 def test_warns_when_cudnn_conv_overrides_coarse(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(cudnn_fp32_precision="tf32", cudnn_conv_fp32_precision="ieee")
     assert "overrides" in caplog.text
 
 
 def test_warns_when_conv_remains_tf32(caplog) -> None:
-    with caplog.at_level(logging.WARNING, logger="config.numerics"):
+    with caplog.at_level(logging.WARNING, logger="neurogen.config.numerics"):
         NumericsConfig(cudnn_fp32_precision="ieee", cudnn_conv_fp32_precision="tf32")
     assert "remains TF32" in caplog.text

@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-import training.engine as engine_module
-from training.engine import Engine
+import neurogen.training.engine as engine_module
+from neurogen.training.engine import Engine
 
 
 class _FakeLoader:

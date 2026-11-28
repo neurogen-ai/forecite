@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from data.preprocess.models import ModelSpec, ModelStore, register_model
+from neurogen.data.preprocess.models import ModelSpec, ModelStore, register_model
 
 
 class _NoWeightStore(ModelStore):

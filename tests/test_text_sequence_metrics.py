@@ -12,11 +12,11 @@ from contextlib import nullcontext
 import pytest
 import torch
 
-import training.strategies.base  # noqa: F401 — breaks circular import
-from config.numerics import NumericsConfig
-from data.datasets.types import TextSequenceBatch
-from training.strategies.text_sequence import TextSequenceStrategy
-from training.tracking import TextAutoencoderTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+from neurogen.config.numerics import NumericsConfig
+from neurogen.data.datasets.types import TextSequenceBatch
+from neurogen.training.strategies.text_sequence import TextSequenceStrategy
+from neurogen.training.tracking import TextAutoencoderTracker
 
 
 class RecordingTracker:

@@ -1,0 +1,437 @@
+"""Simple token-id text dataset for plain sequence classification.
+
+Unlike ``GraphDataset`` this dataset does **not** build a citation-graph
+neighbourhood; it only concatenates the requested token columns (e.g.
+``title abstract_tokens``) and returns a ``TextSequenceBatch`` suitable for
+``TransformerClass`` and the binary classification strategy.
+"""
+
+from __future__ import annotations
+
+import random
+from datetime import date, datetime
+from logging import getLogger
+from pathlib import Path
+from typing import Any, Self, override
+
+import polars as pl
+import torch
+import torch.nn as nn
+from pydantic import BaseModel, ConfigDict, model_validator
+from torch import Tensor
+from torch.utils.data import (  # type: ignore[reportUnknownVariableType]
+    Dataset,
+)
+
+from neurogen.data.datasets.ipc_cache import (
+    POST_CACHE_FIELDS,
+    config_manifest,
+    load_or_build,
+    source_stamp,
+)
+from neurogen.data.datasets.presence import assert_dataset_present
+from neurogen.data.datasets.tensor_extract import tensor_extractor
+from neurogen.data.datasets.truncation import (
+    TruncateMethod,
+    apply_min_length,
+    apply_truncation_policy,
+)
+from neurogen.data.datasets.types import TextSequenceBatch
+from neurogen.data.sources import DataSource
+from neurogen.data.tokenisers import load_tokenizer
+from neurogen.utils import component
+from neurogen.utils.logging import setup_logger
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
+
+
+class TextSequenceDatasetConfig(BaseModel):
+    loc: str
+    x: list[str]
+    id_col: str = "id"
+    meta_cols: list[str] = []
+    filter: pl.Expr | None = None
+    weights: Tensor | None = None
+    max_len: int
+    pad_token_id: int
+    add_special_tokens: bool = False
+    tokenizer_name: str | None = None
+    pad: bool = True
+    truncate: bool = True
+    truncate_method: TruncateMethod = "truncate"
+    min_length: int = 0
+    offset: int = 0
+    name: str
+    auto_remove: bool = False
+    silent: bool = False
+    time_col: str | None = "publication_date"
+    t_start: date | None = None
+    t_end: date | None = None
+    return_id: bool = True
+    subsample: int | None = None
+    theta: float = 0.0
+    return_date: bool = False
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+    @model_validator(mode="after")
+    def _require_tokenizer_name_for_specials(self) -> Self:
+        """Fail at config construction when BOS/EOS have no tokeniser to come from.
+
+        Mirrors the guard in :meth:`TextSequenceDataset.__init__`, but earlier:
+        a misspelled/omitted ``tokenizer_name`` fails while the config is built
+        rather than during the dataset build. ``add_special_tokens`` on its own
+        cannot resolve BOS/EOS ids.
+        """
+        if self.add_special_tokens and self.tokenizer_name is None:
+            raise ValueError(
+                f"{self.name}: add_special_tokens=True requires tokenizer_name "
+                "to resolve the BOS/EOS ids"
+            )
+        return self
+
+
+def is_byte_encoded(dtype: pl.DataType) -> bool:
+    """True when ``dtype`` is a raw-byte column (``pl.Binary`` or a list of it)."""
+    return dtype == pl.Binary or dtype == pl.List(pl.Binary)
+
+
+def validate_special_token_dtype(
+    dtype: pl.DataType,
+    *,
+    add_special_tokens: bool,
+    name: str,
+) -> None:
+    """Reject BOS/EOS injection for a non byte-encoded ``x`` column.
+
+    The tokenise op already writes BOS/EOS into token columns, so adding them
+    again at the dataset would double them. Only byte-encoded columns, which
+    carry no specials, are safe. ``dtype`` is the cached ``x`` column dtype.
+    """
+    if add_special_tokens and not is_byte_encoded(dtype):
+        raise ValueError(
+            f"{name}: add_special_tokens=True requires a byte-encoded x column "
+            f"(pl.Binary or pl.List(pl.Binary)) to avoid double special tokens; "
+            f"got {dtype}"
+        )
+
+
+CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
+    "truncate",
+    "truncate_method",
+    "silent",
+}
+
+
+def cache_manifest(
+    config: TextSequenceDatasetConfig,
+    *,
+    name: str,
+    dataset_class: str,
+    source: list[list[Any]],
+) -> dict[str, Any]:
+    """IPC manifest for :class:`TextSequenceDataset`.
+
+    ``truncate`` and ``truncate_method`` are excluded because only ``"drop"``
+    changes the cached frame: ``"truncate"`` and ``"random"`` keep every row
+    and truncate per item in ``__getitem__``. The effective behaviour is
+    recorded as ``drop_over_length`` instead, so a showcase copy built with
+    ``truncate=False`` fingerprints identically to the training dataset and
+    hits the same cache rather than rebuilding it. ``silent`` is a logging
+    flag and never shapes data. ``pad``/``pad_token_id`` are already excluded
+    by ``POST_CACHE_FIELDS``, so the ``pad=False`` copy also matches.
+    """
+    return config_manifest(
+        config,
+        exclude=CACHE_EXCLUDE,
+        extra={
+            "name": name,
+            "dataset_class": dataset_class,
+            "source": source,
+            "drop_over_length": bool(
+                config.truncate and config.truncate_method == "drop"
+            ),
+        },
+    )
+
+
+def offset_target(x: Tensor, *, offset: int, pad_token_id: int) -> Tensor:
+    """Shift ``x`` left by ``offset`` tokens, padding the tail.
+
+    Target position ``j`` becomes ``x[j + offset]``; the last ``offset``
+    positions are filled with ``pad_token_id``. Rows are right-padded, so a
+    short row's target keeps only its real tokens minus ``offset`` and the
+    rest is pad. ``offset <= 0`` returns ``x`` unchanged. Slicing is used
+    rather than ``torch.roll`` so the tail pads instead of wrapping around.
+    """
+    if offset <= 0:
+        return x
+    y = torch.full_like(x, pad_token_id)
+    if offset < x.size(0):
+        y[: x.size(0) - offset] = x[offset:]
+    return y
+
+
+@component
+class TextSequenceDataset(Dataset[TextSequenceBatch]):
+    """Token-id dataset for text classification.
+
+    Assumes the parquet source already contains tokenised list columns
+    (e.g. ``title abstract_tokens`` produced by the preprocess tokenise step).
+    The target column is treated as a scalar count and thresholded at
+    ``config.theta`` for binary classification.
+    """
+
+    config = TextSequenceDatasetConfig
+
+    def __init__(
+        self,
+        *,
+        config: TextTokenDatasetConfig,
+        source: DataSource,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        self.source = source
+        self.data_path = assert_dataset_present(source, config.name)
+        self.max_len = config.max_len
+        if config.min_length > config.max_len:
+            raise ValueError(
+                f"{config.name}: min_length ({config.min_length}) must be "
+                f"<= max_len ({config.max_len})"
+            )
+        self.min_length = config.min_length
+        if not 0 <= config.offset < config.max_len:
+            raise ValueError(
+                f"{config.name}: offset ({config.offset}) must satisfy "
+                f"0 <= offset < max_len ({config.max_len})"
+            )
+        self.offset = config.offset
+        self.pad_value = config.pad_token_id
+        self.pad = config.pad
+        self.truncate = config.truncate
+        self.truncate_method = config.truncate_method
+        self.name = config.name
+        self.return_id = config.return_id
+        self.id_col = config.id_col
+        self.return_date = config.return_date
+        self.time_col = config.time_col
+        if self.return_date and config.time_col is None:
+            raise ValueError(
+                f"{config.name}: return_date=True requires time_col to be set"
+            )
+        self.subsample = config.subsample
+        self.weights = config.weights
+        self.theta = config.theta
+
+        self.add_special_tokens = config.add_special_tokens
+        self.bos_id: int | None = None
+        self.eos_id: int | None = None
+        if config.add_special_tokens:
+            if config.tokenizer_name is None:
+                raise ValueError(
+                    f"{config.name}: add_special_tokens=True requires "
+                    "tokenizer_name to resolve the BOS/EOS ids"
+                )
+            tokenizer = load_tokenizer(config.tokenizer_name)
+            if tokenizer.bos_token_id is None or tokenizer.eos_token_id is None:
+                raise ValueError(
+                    f"{config.name}: tokeniser {config.tokenizer_name!r} has no "
+                    "BOS/EOS token; add_special_tokens=True requires both"
+                )
+            self.bos_id = tokenizer.bos_token_id
+            self.eos_id = tokenizer.eos_token_id
+
+        # Sorted so the concatenated row order (and the subsample slice) is
+        # reproducible; filesystem glob order is not guaranteed.
+        files = sorted(Path(self.data_path).glob("*.par*"))
+
+        # Stem -> source column for each cached ``.ipc`` file (see
+        # TextTokenDataset for the same layout).
+        parts: dict[str, str] = {"x": "x"}
+        if self.return_id:
+            parts["id"] = self.id_col
+        if self.return_date:
+            assert self.time_col is not None  # validated above
+            parts["date"] = self.time_col
+
+        def build() -> dict[str, pl.LazyFrame]:
+            columns = list(
+                set(
+                    config.x
+                    + config.meta_cols
+                    + ([config.id_col] if config.return_id else [])
+                )
+            )
+            if config.time_col:
+                columns.append(config.time_col)
+
+            lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
+
+            lf = lf.drop_nulls(columns)
+
+            if config.filter is not None:
+                lf = lf.filter(config.filter)
+
+            if config.t_start is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) >= config.t_start)
+            if config.t_end is not None and config.time_col:
+                lf = lf.filter(pl.col(config.time_col) < config.t_end)
+
+            # The time column stays in the frame when return_date is set, so
+            # __getitem__ can emit per-example publication dates for retrieval
+            # models that filter their vector search by date (delta filter).
+            if config.time_col and not self.return_date:
+                lf = lf.drop(config.time_col)
+            if config.meta_cols:
+                lf = lf.drop(list(set(config.meta_cols) - set(config.x)))
+
+            lf = lf.with_columns(
+                x=pl.concat_list(config.x),
+            )
+
+            lf = apply_min_length(
+                lf,
+                name=self.name,
+                col="x",
+                min_length=self.min_length,
+                silent=config.silent,
+            )
+
+            lf = apply_truncation_policy(
+                lf,
+                name=self.name,
+                limits={"x": self.max_len},
+                truncate=self.truncate,
+                method=config.truncate_method,
+                silent=config.silent,
+            )
+
+            if self.subsample is not None:
+                if not config.silent:
+                    logger.info(f"{self.name}: taking {self.subsample} subsamples")
+                lf = lf.slice(0, self.subsample)
+
+            return {stem: lf.select(column) for stem, column in parts.items()}
+
+        frames = load_or_build(
+            name=self.name,
+            columns=list(parts),
+            build=build,
+            manifest=cache_manifest(
+                config,
+                name=self.name,
+                dataset_class=type(self).__name__,
+                source=source_stamp(files),
+            ),
+            auto_remove=config.auto_remove,
+            silent=config.silent,
+        )
+        self.df_x = frames["x"]
+        self.df_id: pl.DataFrame | None = frames.get("id")
+        self.df_date: pl.DataFrame | None = frames.get("date")
+
+        # Row-value -> tensor extractors are chosen from the cached lazy
+        # schema once, so __getitem__ can wrap binary/text/sequence columns
+        # with the same call.
+        x_dtype = self.df_x.lazy().collect_schema()["x"]
+        validate_special_token_dtype(
+            x_dtype,
+            add_special_tokens=config.add_special_tokens,
+            name=config.name,
+        )
+        self.as_tensor = tensor_extractor(x_dtype)
+        self.as_tensor_id = (
+            tensor_extractor(self.df_id.lazy().collect_schema()[self.id_col])
+            if self.df_id is not None
+            else None
+        )
+        if not config.silent:
+            logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
+
+    def with_window(
+        self,
+        *,
+        t_start: date | None = None,
+        t_end: date | None = None,
+    ) -> Self:
+        """Return a new dataset over the same source with updated time bounds."""
+        new_config = self.config.model_copy(update={"t_start": t_start, "t_end": t_end})
+        return type(self)(config=new_config, source=self.source)
+
+    def with_config(self, **updates: Any) -> Self:
+        """New dataset over the same source with config fields replaced.
+
+        The IPC cache is keyed on the manifest, so a copy that only changes
+        post-cache fields (``pad``, ``truncate``, ``silent``) reuses the
+        original cache instead of rebuilding it. The original dataset is left
+        untouched, so callers keep the training-time ``pad``/``truncate``
+        without re-reading the config.
+        """
+        return type(self)(
+            config=self.config.model_copy(update=updates), source=self.source
+        )
+
+    def __len__(self) -> int:
+        return len(self.df_x)
+
+    @override
+    def __getitem__(self, idx: int) -> TextSequenceBatch:
+        # ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
+        # the embedding lookup and the cross-entropy target both need an
+        # integer type, so normalise every source to ``long``.
+        x: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
+
+        if self.add_special_tokens:
+            assert self.bos_id is not None and self.eos_id is not None
+            x = torch.cat(
+                [
+                    x.new_full((1,), self.bos_id),
+                    x,
+                    x.new_full((1,), self.eos_id),
+                ]
+            )
+
+        if self.pad and x.size(0) < self.max_len:
+            x = nn.functional.pad(
+                x, (0, self.max_len - x.size(0)), value=self.pad_value
+            )
+
+        if self.truncate and x.size(0) > self.max_len:
+            ind: int = 0
+            if self.truncate_method == "random":
+                ind = random.randint(0, x.size(0) - self.max_len)
+            x = x[ind : self.max_len + ind]
+
+        y: Tensor = offset_target(x, offset=self.offset, pad_token_id=self.pad_value)
+        mask = (x != self.pad_value).bool()
+        target_mask = (y != self.pad_value).bool()
+
+        id_out = torch.tensor(float("nan"))
+        if self.return_id:
+            assert self.df_id is not None  # cached when return_id
+            assert self.as_tensor_id is not None  # set when df_id is cached
+            id_out = self.as_tensor_id(self.df_id.row(idx)[0])
+
+        if self.return_date:
+            assert self.time_col is not None  # validated in __init__
+            assert self.df_date is not None  # cached when return_date
+            raw_date = self.df_date.row(idx)[0]
+            if raw_date is None:
+                raise ValueError(
+                    f"{self.name}: null {self.time_col} at row {idx}; "
+                    "return_date=True requires a publication date"
+                )
+            # Polars Date rows arrive as python ``date`` (Datetime as
+            # ``datetime``). Emit days since the Unix epoch so the unit
+            # matches the vector store's date encoding exactly.
+            if isinstance(raw_date, datetime):
+                raw_date = raw_date.date()
+
+        return TextSequenceBatch(
+            id=id_out,
+            x=x,
+            y=y,
+            mask=mask,
+            target_mask=target_mask,
+        )

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 _MODULE_PATH = (
-    Path(__file__).resolve().parents[1] / "src" / "models" / "rhlm_tokenizer.py"
+    Path(__file__).resolve().parents[1] / "src" / "neurogen" / "models" / "rhlm_tokenizer.py"
 )
 
 

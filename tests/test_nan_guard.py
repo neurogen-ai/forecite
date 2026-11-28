@@ -14,14 +14,14 @@ import pytest
 import torch
 import torch.nn as nn
 
-import training.strategies.base  # noqa: F401 — breaks circular import
-from data.datasets.types import TokenBatch
-from training.losses import BinaryCrossEntropyLoss
-from training.optimizers.specs import AdamWSpec
-from training.schedulers import WarmupCosineSpec
-from training.strategies.base import BaseStrategy, StrategyConfig
-from training.strategies.classification import ClassificationStrategy
-from training.tracking.base import MetricTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+from neurogen.data.datasets.types import TokenBatch
+from neurogen.training.losses import BinaryCrossEntropyLoss
+from neurogen.training.optimizers.specs import AdamWSpec
+from neurogen.training.schedulers import WarmupCosineSpec
+from neurogen.training.strategies.base import BaseStrategy, StrategyConfig
+from neurogen.training.strategies.classification import ClassificationStrategy
+from neurogen.training.tracking.base import MetricTracker
 
 
 class _StubStrategy(BaseStrategy):

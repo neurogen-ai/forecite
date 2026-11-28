@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import torch
 
-import training.strategies.base  # noqa: F401 — breaks circular import
-from training.tracking import MetricTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+from neurogen.training.tracking import MetricTracker
 
 
 def _make_tracker(export_loc: Path | None = None) -> MetricTracker:

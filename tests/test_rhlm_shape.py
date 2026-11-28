@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 _MODULE_PATH = (
-    Path(__file__).resolve().parents[1] / "src" / "models" / "rhlm_shape.py"
+    Path(__file__).resolve().parents[1] / "src" / "neurogen" / "models" / "rhlm_shape.py"
 )
 
 

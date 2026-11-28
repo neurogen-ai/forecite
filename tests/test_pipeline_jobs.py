@@ -8,20 +8,20 @@ from datetime import datetime
 import pytest
 import torch
 
-from config.env import Env
-from runtime.base import RunResult
-from training.pipeline import (
+from neurogen.config.env import Env
+from neurogen.runtime.base import RunResult
+from neurogen.training.pipeline import (
     EvalJob,
     TrainJob,
     effective_compile_mode,
     run_eval_pipeline,
 )
-from training.pipeline._common import (
+from neurogen.training.pipeline._common import (
     build_run_context,
     experiment_file,
     model_source_file,
 )
-from training.pipeline.eval import _dry_run_config
+from neurogen.training.pipeline.eval import _dry_run_config
 
 
 def _env() -> Env:
@@ -133,7 +133,7 @@ class TestHelpers:
 class TestEvalFailFast:
     def test_missing_eval_run_id_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
             "__post_init__",
             lambda self: None,
         )
@@ -143,12 +143,12 @@ class TestEvalFailFast:
 
     def test_no_experiment_file_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
             "__post_init__",
             lambda self: None,
         )
         monkeypatch.setattr(
-            "training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
             "experiment_file_exists",
             lambda self, *, run_id: False,
         )
@@ -158,7 +158,7 @@ class TestEvalFailFast:
 
 
 def test_model_source_file_resolves_engine() -> None:
-    from training.engine import Engine
+    from neurogen.training.engine import Engine
 
     file = model_source_file(Engine)
     assert file is not None

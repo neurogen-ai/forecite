@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 import torch
 
-from data.datasets.tensor_extract import tensor_extractor
+from neurogen.data.datasets.tensor_extract import tensor_extractor
 
 
 def test_binary_extractor_decodes_bytes() -> None:

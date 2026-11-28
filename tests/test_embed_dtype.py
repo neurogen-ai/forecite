@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from data.preprocess.embed_dtype import polars_dtype_for_shape
+from neurogen.data.preprocess.embed_dtype import polars_dtype_for_shape
 
 
 def test_vector_shape_is_flat_array() -> None:

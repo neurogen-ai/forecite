@@ -8,7 +8,7 @@ dataset.
 import polars as pl
 import torch
 
-from data.datasets.text_sequence_dataset import TextSequenceDataset, offset_target
+from neurogen.data.datasets.text_sequence_dataset import TextSequenceDataset, offset_target
 
 
 def test_offset_zero_returns_input_unchanged() -> None:

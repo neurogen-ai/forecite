@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
-from data.tokenisers import (
+from neurogen.data.tokenisers import (
     BOS_TOKEN_ID,
     EOS_TOKEN_ID,
     PAD_TOKEN_ID,
@@ -177,7 +177,7 @@ def test_resolve_tokenizer_local_scheme_uses_model_store(tmp_path) -> None:
             assert name == "demo"
             return tmp_path
 
-    with patch("data.preprocess.models.ModelStore", _FakeStore):
+    with patch("neurogen.data.preprocess.models.ModelStore", _FakeStore):
         resolved = resolve_tokenizer("local:demo")
 
     assert isinstance(resolved, PreTrainedTokenizerFast)
@@ -186,7 +186,7 @@ def test_resolve_tokenizer_local_scheme_uses_model_store(tmp_path) -> None:
 
 def test_resolve_tokenizer_hf_scheme_falls_back_to_auto() -> None:
     with patch(
-        "data.tokenisers.AutoTokenizer.from_pretrained", return_value="sentinel"
+        "neurogen.data.tokenisers.AutoTokenizer.from_pretrained", return_value="sentinel"
     ) as mocked:
         result = resolve_tokenizer("hf:some/tokenizer", cache_dir="/cache")
 
@@ -196,7 +196,7 @@ def test_resolve_tokenizer_hf_scheme_falls_back_to_auto() -> None:
 
 def test_resolve_tokenizer_falls_back_to_auto() -> None:
     with patch(
-        "data.tokenisers.AutoTokenizer.from_pretrained", return_value="sentinel"
+        "neurogen.data.tokenisers.AutoTokenizer.from_pretrained", return_value="sentinel"
     ) as mocked:
         result = resolve_tokenizer("some/hf-tokenizer", cache_dir="/cache")
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from data.preprocess.embed import SelectedOutputEmbedder, TextEmbedder, get_embedder
+from neurogen.data.preprocess.embed import SelectedOutputEmbedder, TextEmbedder, get_embedder
 
 
 class _FakeModel:
@@ -84,7 +84,7 @@ def test_selected_output_embedder_satisfies_protocol() -> None:
 
 
 MODEL_BODY = """
-from data.preprocess.embed import SelectedOutputEmbedder
+from neurogen.data.preprocess.embed import SelectedOutputEmbedder
 
 
 class _FakeModel:
@@ -113,7 +113,7 @@ def build_model(config, *, device=None, dtype=None, **embed_options):
 
 
 def test_get_embedder_local_end_to_end(tmp_path, monkeypatch) -> None:
-    from data.preprocess import models as models_mod
+    from neurogen.data.preprocess import models as models_mod
 
     (tmp_path / "config.json").write_text(json.dumps({"d_model": 3}))
     (tmp_path / "model.py").write_text(MODEL_BODY)

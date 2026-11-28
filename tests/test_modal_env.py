@@ -9,8 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from config.env import Env, ModalRuntimeConfig
-from runtime.modal_env import (
+from neurogen.config.env import Env, ModalRuntimeConfig
+from neurogen.runtime.modal_env import (
     assert_no_paths,
     container_env,
     remote_tracking_uri,

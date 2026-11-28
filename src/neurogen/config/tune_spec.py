@@ -1,0 +1,183 @@
+"""The sweep-spec library for the tune app.
+
+A sweep spec (``src/config/tune.py``, gitignored like the instance configs
+it points at) declares, per experiment, which base-config variables to sweep
+in one of two forms:
+
+- **dict of lists** (``{"_LR": [1e-3, 1e-4], ...}``): the grid is the
+  cartesian product of the values, in declaration order.
+- **list of dicts of lists** (``[{"_LR": [1e-3], "_N": [16, 32]}, ...]``):
+  the grid is the concatenation of each dict's cartesian product, in list
+  order. Use this to sweep different stages/regions of the space under one
+  experiment without cross-multiplying between stages.
+
+Validation is strict (AD4): a swept name must be a module-level assignment
+in the experiment's base config, and its target must be a scalar literal.
+Anything else — an unknown name, or a name bound to a constructed call such
+as ``FAMILY_SPEC = FamilySpec(...)`` — raises ``ValueError`` at load time,
+before anything launches.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+from itertools import product
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+# Package root is ``src/neurogen``; the builtin sweep spec and instance
+# configs sit under ``neurogen/config``.
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+_CONFIG_DIR = _PACKAGE_ROOT / "config"
+
+DEFAULT_SPEC_PATH = _CONFIG_DIR / "tune.py"
+
+
+def default_base_config(experiment: str) -> Path:
+    """The instance-config file for ``experiment``."""
+    return _CONFIG_DIR / "experiment_configs" / f"{experiment}.py"
+
+
+@dataclass(frozen=True)
+class SweepSpec:
+    """A sweep plan for one experiment.
+
+    Exactly one of ``variables`` (single dict-of-lists, cartesian) or
+    ``stages`` (list of dicts-of-lists, concatenated cartesian products)
+    is set.
+    """
+
+    experiment: str  # experiment module stem
+    variables: dict[str, list[Any]] = field(default_factory=dict)  # single-grid form
+    stages: tuple[dict[str, list[Any]], ...] | None = None  # staged form
+
+
+def _load_module(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        raise ValueError(f"cannot load module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_sweep(experiment: str, *, spec_path: Path | None = None) -> SweepSpec:
+    """Load the sweep spec for ``experiment`` from the owner's spec file."""
+    path = spec_path if spec_path is not None else DEFAULT_SPEC_PATH
+    module = _load_module(path, "_owner_tune_spec")
+    sweeps: dict[str, object] = getattr(module, "SWEEPS")
+    if experiment not in sweeps:
+        raise ValueError(f"no sweep declared for experiment {experiment!r} in {path}")
+    entry = sweeps[experiment]
+    if isinstance(entry, list):
+        for i, stage in enumerate(entry):
+            if not isinstance(stage, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) for k, v in stage.items()
+            ):
+                raise ValueError(
+                    f"sweep entry for {experiment!r} in {path} mixes forms: "
+                    f"element {i} is not a dict of name -> list of values"
+                )
+        return SweepSpec(experiment, stages=tuple(dict(s) for s in entry))
+    return SweepSpec(experiment, dict(entry))
+
+
+def _module_assignments(source: str) -> dict[str, ast.Assign | ast.AnnAssign]:
+    """Module-level single-target assignments of the config source."""
+    tree = ast.parse(source)
+    assignments: dict[str, ast.Assign | ast.AnnAssign] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            assignments[node.targets[0].id] = node
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assignments[node.target.id] = node
+    return assignments
+
+
+def _is_scalar_literal(node: ast.expr) -> bool:
+    """A scalar literal: ``1``, ``1.0``, ``"x"``, ``True``, ``None``, ``-1``."""
+    if isinstance(node, ast.Constant):
+        return True
+    return isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)) and isinstance(
+        node.operand, ast.Constant
+    )
+
+
+def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
+    """Strict AD4 validation, raising ``ValueError`` before anything launches."""
+    path = base_config if base_config is not None else default_base_config(spec.experiment)
+    assignments = _module_assignments(path.read_text(encoding="utf-8"))
+    names = (
+        [name for stage in spec.stages or () for name in stage]
+        if spec.stages is not None
+        else list(spec.variables)
+    )
+    for name in names:
+        if name not in assignments:
+            raise ValueError(
+                f"sweep variable {name!r} is not a module-level assignment in {path}"
+            )
+        value = assignments[name].value
+        if value is None or not _is_scalar_literal(value):
+            raise ValueError(
+                f"sweep variable {name!r} in {path} is not a scalar literal "
+                "(constructed calls and computed expressions cannot be swept)"
+            )
+
+
+def grid(spec: SweepSpec) -> list[dict[str, Any]]:
+    """The override combinations, in sweep order.
+
+    Staged form: the concatenation of each declared dict's cartesian
+    product, in list order -- stages never cross-multiply. Single-grid
+    form: the product of the swept values, in declaration order.
+    """
+    if spec.stages is not None:
+        combos: list[dict[str, Any]] = []
+        for stage in spec.stages:
+            names = list(stage)
+            combos.extend(
+                dict(zip(names, combo)) for combo in product(*(stage[n] for n in names))
+            )
+        return combos
+    names = list(spec.variables)
+    return [dict(zip(names, combo)) for combo in product(*(spec.variables[n] for n in names))]
+
+
+def combination_name(overrides: dict[str, Any]) -> str:
+    """``{"lr": 1e-3, "bs": 32}`` -> ``lr=0.001-bs=32``."""
+    return "-".join(f"{name}={_format_value(value)}" for name, value in overrides.items())
+
+
+def _format_value(value: Any) -> str:
+    if isinstance(value, str):
+        return repr(value)
+    return str(value)
+
+
+def render_config(
+    experiment: str, overrides: dict[str, Any], *, base_config: Path | None = None
+) -> bytes:
+    """Splice the swept assignments into the base config text.
+
+    Every non-swept line of the base config is inherited unchanged (the AD4
+    identity clause); only the swept assignment segments differ.
+    """
+    path = base_config if base_config is not None else default_base_config(experiment)
+    source = path.read_text(encoding="utf-8")
+    assignments = _module_assignments(source)
+    lines = source.splitlines(keepends=True)
+    for name, value in overrides.items():
+        if name not in assignments:
+            raise ValueError(f"sweep variable {name!r} is not a module-level assignment in {path}")
+        node = assignments[name]
+        v = node.value
+        assert v is not None
+        if v.end_lineno is None or v.end_lineno != v.lineno:
+            raise ValueError(f"cannot splice multi-line assignment {name!r} in {path}")
+        line = lines[v.lineno - 1]
+        lines[v.lineno - 1] = line[: v.col_offset] + _format_value(value) + line[v.end_col_offset :]
+    return "".join(lines).encode("utf-8")

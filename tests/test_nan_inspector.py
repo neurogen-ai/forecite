@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from training.diagnostics import (
+from neurogen.training.diagnostics import (
     NaNInspector,
     NaNDiagnosticsConfig,
     TensorProbe,

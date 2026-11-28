@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-import training.tracking.binary_classification_tracker as bct_module
-from training.tracking import BinaryClassificationTracker
+import neurogen.training.tracking.binary_classification_tracker as bct_module
+from neurogen.training.tracking import BinaryClassificationTracker
 
 
 def _make_tracker(monkeypatch: pytest.MonkeyPatch) -> BinaryClassificationTracker:

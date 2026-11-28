@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-import training.engine as engine_module
-from training.engine import Engine
-from training.tracking.best_metrics import (
+import neurogen.training.engine as engine_module
+from neurogen.training.engine import Engine
+from neurogen.training.tracking.best_metrics import (
     seed_best_from_history,
     resolve_direction,
     update_best,

@@ -13,13 +13,13 @@ from types import SimpleNamespace
 
 import torch
 
-import training.strategies.base  # noqa: F401 - breaks circular import
-import training.strategies.text_sequence as text_sequence_module
-from config.numerics import NumericsConfig
-from data.datasets.types import TextSequenceBatch
-from training.engine import Engine
-from training.strategies.text_sequence import TextSequenceStrategy
-from training.tracking.text_showcase import (
+import neurogen.training.strategies.base  # noqa: F401 - breaks circular import
+import neurogen.training.strategies.text_sequence as text_sequence_module
+from neurogen.config.numerics import NumericsConfig
+from neurogen.data.datasets.types import TextSequenceBatch
+from neurogen.training.engine import Engine
+from neurogen.training.strategies.text_sequence import TextSequenceStrategy
+from neurogen.training.tracking.text_showcase import (
     ComparisonRow,
     GenMode,
     ShowcaseConfig,
@@ -429,7 +429,7 @@ def test_continuation_reads_last_shifted_logit() -> None:
 
 
 def test_aligned_length_is_block_multiple() -> None:
-    from models.rhlm_shape import aligned_length
+    from neurogen.models.rhlm_shape import aligned_length
 
     assert aligned_length(16, [4, 4]) == 16
     assert aligned_length(17, [4, 4]) == 32
@@ -555,7 +555,7 @@ def test_showcase_config_subtree_is_never_logged() -> None:
     ``seed`` collides with the experiment seed and ``collect_scalars`` raises
     KeyError at run start.
     """
-    from training.tracking.params import collect_scalars
+    from neurogen.training.tracking.params import collect_scalars
 
     leaves = collect_scalars(
         ("strategy", {"showcase": ShowcaseConfig(target_offset=1, seed=42)}),
@@ -574,7 +574,7 @@ def test_cache_manifest_ignores_per_item_truncation() -> None:
     Only ``method="drop"`` removes rows, so the showcase copy built with
     ``truncate=False`` must fingerprint identically and hit the same cache.
     """
-    from data.datasets.text_sequence_dataset import (
+    from neurogen.data.datasets.text_sequence_dataset import (
         TextSequenceDatasetConfig,
         cache_manifest,
     )
@@ -600,7 +600,7 @@ def test_cache_manifest_ignores_per_item_truncation() -> None:
 
 def test_with_config_returns_distinct_dataset(monkeypatch) -> None:
     """``with_config`` copies the dataset and leaves the original untouched."""
-    from data.datasets.text_sequence_dataset import (
+    from neurogen.data.datasets.text_sequence_dataset import (
         TextSequenceDataset,
         TextSequenceDatasetConfig,
     )

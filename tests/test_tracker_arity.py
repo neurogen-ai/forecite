@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 import torch
-import training.strategies.base  # noqa: F401 — breaks circular import
-import training.tracking.binary_classification_tracker as bct_module
-from training.tracking import BinaryClassificationTracker
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+import neurogen.training.tracking.binary_classification_tracker as bct_module
+from neurogen.training.tracking import BinaryClassificationTracker
 
 SYNTH_BASELINE = Path("/tmp/binary_synth_baseline.json")
 

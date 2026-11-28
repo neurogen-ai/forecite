@@ -5,8 +5,8 @@ segment of the leaf's origin; the key set is a pure function of the leaves
 and the table.
 """
 
-from training.tracking.param_keys import SUFFIX_RULES, resolve_keys
-from training.tracking.params import Leaf
+from neurogen.training.tracking.param_keys import SUFFIX_RULES, resolve_keys
+from neurogen.training.tracking.params import Leaf
 
 
 def test_bare_keys_from_nested_origins():

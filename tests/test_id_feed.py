@@ -10,9 +10,9 @@ from contextlib import nullcontext
 
 import torch
 
-from config.numerics import NumericsConfig
-from data.datasets.types import TokenBatch
-from strategies.classification import ClassificationStrategy
+from neurogen.config.numerics import NumericsConfig
+from neurogen.data.datasets.types import TokenBatch
+from neurogen.training.strategies.classification import ClassificationStrategy
 
 
 class RecordingTracker:
@@ -56,7 +56,9 @@ class StubModel:
 
 class StubLoss:
     def __call__(self, out: object, batch: TokenBatch) -> torch.Tensor:  # noqa: ARG002
-        return torch.tensor(0.5)
+        # Carries grad so the strategy's ``loss.backward()`` works without a
+        # real model; the optimizer is never stepped in these tests.
+        return torch.tensor(0.5, requires_grad=True)
 
 
 def _make_strategy() -> tuple[ClassificationStrategy, RecordingTracker]:

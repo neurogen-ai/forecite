@@ -10,9 +10,9 @@ from contextlib import nullcontext
 
 import torch
 
-import training.strategies.base  # noqa: F401 — breaks circular import
-from config.numerics import NumericsConfig
-from training.strategies.base import BaseStrategy
+import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
+from neurogen.config.numerics import NumericsConfig
+from neurogen.training.strategies.base import BaseStrategy
 
 
 class _StubStrategy(BaseStrategy):

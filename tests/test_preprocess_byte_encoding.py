@@ -13,8 +13,8 @@ import polars as pl
 import pytest
 import typer
 
-from src.apps.preprocess_ops import _parse_ops
-from data.preprocess.steps import (
+from neurogen.apps.preprocess_ops import _parse_ops
+from neurogen.data.preprocess.steps import (
     ByteEncodingStep,
     step_from_dict,
     step_to_dict,
@@ -61,7 +61,7 @@ def test_byte_encoding_parses_suffix() -> None:
 
 
 def test_byte_encoding_handler_casts_to_binary() -> None:
-    from data.preprocess.pipeline import HANDLERS, _run_byte_encoding
+    from neurogen.data.preprocess.pipeline import HANDLERS, _run_byte_encoding
 
     assert HANDLERS[ByteEncodingStep] is _run_byte_encoding
 
@@ -99,7 +99,7 @@ def test_byte_encoding_handler_casts_to_binary() -> None:
 
 
 def test_byte_encoding_binary_input_is_identity() -> None:
-    from data.preprocess.pipeline import _run_byte_encoding
+    from neurogen.data.preprocess.pipeline import _run_byte_encoding
 
     lf = pl.LazyFrame({"raw": [b"\xff\xfe", b"ok", None]})
     out = _run_byte_encoding(lf, ByteEncodingStep(cols=("raw",))).collect()
@@ -107,7 +107,7 @@ def test_byte_encoding_binary_input_is_identity() -> None:
 
 
 def test_byte_encoding_custom_suffix() -> None:
-    from data.preprocess.pipeline import _run_byte_encoding
+    from neurogen.data.preprocess.pipeline import _run_byte_encoding
 
     lf = pl.LazyFrame({"text": ["hi"]})
     out = _run_byte_encoding(

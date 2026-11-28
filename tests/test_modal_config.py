@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from config.env import (
+from neurogen.config.env import (
     Env,
     Path,
     assert_staged_volume_matches_source,
@@ -136,7 +136,7 @@ class TestLoadModalRuntimeSection:
     def test_missing_file_returns_empty_when_tolerated(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import config.env as env_mod
+        import neurogen.config.env as env_mod
 
         monkeypatch.setattr(
             env_mod, "_config_toml_path", lambda: tmp_path / "config.toml"
@@ -146,7 +146,7 @@ class TestLoadModalRuntimeSection:
     def test_missing_file_raises_by_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import config.env as env_mod
+        import neurogen.config.env as env_mod
 
         monkeypatch.setattr(
             env_mod, "_config_toml_path", lambda: tmp_path / "config.toml"
@@ -157,7 +157,7 @@ class TestLoadModalRuntimeSection:
     def test_reads_section_when_present(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import config.env as env_mod
+        import neurogen.config.env as env_mod
 
         path = tmp_path / "config.toml"
         path.write_text('[runtime.modal]\nproject = "probe"\ntrain_gpu = "L4"\n')

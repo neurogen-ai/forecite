@@ -12,10 +12,10 @@ from types import SimpleNamespace
 
 import torch
 
-from config.numerics import NumericsConfig
-from training.pipeline.train import _is_config_instance, compose_train_params
-from training.tracking import collect_scalars, log_params_guarded, resolve_keys
-from training.tracking.param_keys import SUFFIX_RULES
+from neurogen.config.numerics import NumericsConfig
+from neurogen.training.pipeline.train import _is_config_instance, compose_train_params
+from neurogen.training.tracking import collect_scalars, log_params_guarded, resolve_keys
+from neurogen.training.tracking.param_keys import SUFFIX_RULES
 
 
 @dataclass
@@ -384,7 +384,7 @@ def test_log_params_guarded_exported_contract():
     import sys
     import types
 
-    import training.tracking.params as params_mod
+    import neurogen.training.tracking.params as params_mod
 
     fake_mlflow = types.ModuleType("mlflow")
     fake_run = SimpleNamespace(info=SimpleNamespace(run_id="r1"))

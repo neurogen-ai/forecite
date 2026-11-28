@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from training.tracking.params import (
+from neurogen.training.tracking.params import (
     MLFLOW_MAX_PARAM_KEY_LENGTH,
     MLFLOW_MAX_PARAM_VALUE_LENGTH,
     Leaf,
@@ -262,7 +262,7 @@ def test_train_val_rows_allow_differing_dataset_and_loader_leaves():
 
 
 def test_train_val_rows_emit_suffixed_keys_from_origin_segments():
-    from training.tracking.param_keys import resolve_keys
+    from neurogen.training.tracking.param_keys import resolve_keys
 
     leaves = collect_scalars(
         ("train.dataset", {"name": "train-retrieval", "t_end": "2015-01-01"}),
@@ -278,7 +278,7 @@ def test_train_val_rows_emit_suffixed_keys_from_origin_segments():
 
 
 def test_equal_values_through_different_origins_still_dedup_silently():
-    from training.tracking.param_keys import resolve_keys
+    from neurogen.training.tracking.param_keys import resolve_keys
 
     leaves = collect_scalars(
         ("train.loader", {"shuffle": True, "num_workers": 2}),

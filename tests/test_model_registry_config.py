@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from config.env import Env
-from data.preprocess import models as models_mod
-from data.preprocess.embed import get_embedder
-from data.preprocess.models import ModelStore, register_models
-from runtime.factory import build_runtime
-from runtime.local import LocalRuntime
+from neurogen.config.env import Env
+from neurogen.data.preprocess import models as models_mod
+from neurogen.data.preprocess.embed import get_embedder
+from neurogen.data.preprocess.models import ModelStore, register_models
+from neurogen.runtime.factory import build_runtime
+from neurogen.runtime.local import LocalRuntime
 
 MODEL_BODY = '''
-from data.preprocess.embed import SelectedOutputEmbedder
+from neurogen.data.preprocess.embed import SelectedOutputEmbedder
 
 
 class _FakeModel:
@@ -111,7 +111,7 @@ def test_register_models_keeps_absolute_paths(tmp_path, registry) -> None:
 
 
 def test_register_models_defaults_base_to_repo_root(tmp_path, registry) -> None:
-    from utils.get_root_dir import get_root_dir
+    from neurogen.utils.get_root_dir import get_root_dir
 
     _write_model(tmp_path)
     register_models(_entry(tmp_path))

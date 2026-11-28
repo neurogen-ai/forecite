@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from config.env import Env, _deep_update
+from neurogen.config.env import Env, _deep_update
 
 
 def test_deep_update_replaces_nested_values() -> None:
@@ -42,7 +42,7 @@ def test_env_models_are_exposed() -> None:
 
 
 def test_load_env_returns_models_mapping() -> None:
-    from config.env import load_env
+    from neurogen.config.env import load_env
 
     env = load_env()
     # The real config.toml may or may not carry [models]; it must be a dict.
@@ -50,7 +50,7 @@ def test_load_env_returns_models_mapping() -> None:
 
 
 def test_load_env_rejects_non_table_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    import config.env as env_mod
+    import neurogen.config.env as env_mod
 
     monkeypatch.setattr(env_mod, "_load_toml", lambda: {"env": {}, "models": "nope"})
     with pytest.raises(ValueError, match=r"\[models\] must be a table"):

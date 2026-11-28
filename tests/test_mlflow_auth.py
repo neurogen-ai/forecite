@@ -17,19 +17,19 @@ import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import CUSTOMER_UNAUTHORIZED, INTERNAL_ERROR
 
-from config.credentials import (
+from neurogen.config.credentials import (
     credential_summary,
     disable_mlflow_basic_auth,
     has_mlflow_credentials,
     load_dotenv_if_present,
 )
-from runtime.mlflow_auth import (
+from neurogen.runtime.mlflow_auth import (
     MlflowAuthError,
     check_tracking_access,
     configure_mlflow_auth,
     raise_for_auth_failure,
 )
-from runtime.mlflow_cf_access import register_cf_access_provider
+from neurogen.runtime.mlflow_cf_access import register_cf_access_provider
 
 _URI = "https://mlflow.example.com"
 _CRED_VARS = (

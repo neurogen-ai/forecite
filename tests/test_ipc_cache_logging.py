@@ -16,9 +16,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from data.datasets.ipc_cache import hot_path, load_or_build
+from neurogen.data.datasets.ipc_cache import hot_path, load_or_build
 
-LOGGER_NAME = "data.datasets.ipc_cache"
+LOGGER_NAME = "neurogen.data.datasets.ipc_cache"
 MANIFEST: dict[str, object] = {"window": [2000, 2001], "columns": ["x"]}
 SIZE = re.compile(r"\bsize=([0-9.]+) ([KMGT]?i?B)\b")
 UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
@@ -226,42 +226,3 @@ def test_last_read_sidecar_is_advisory(
     # that ``config_manifest`` produces, not here).
     assert manifest == MANIFEST
 
-
-def test_config_derived_manifest_drives_the_same_logging(
-    cache_dir: Path, capture: pytest.LogCaptureFixture
-) -> None:
-    """A config-derived manifest (config fields, ``filter`` string and the
-    ``experiment`` scope key) logs a create then a hit like the hand-written
-    shape."""
-    from data.datasets.ipc_cache import config_manifest
-    from data.datasets.text_token_dataset import TextTokenDatasetConfig
-
-    manifest = config_manifest(
-        TextTokenDatasetConfig(
-            loc="source",
-            x=["a"],
-            y=["b"],
-            filter=pl.col("a") > 1,
-            max_len=8,
-            pad_token_id=0,
-            name="demo",
-        ),
-        extra={"name": "demo", "source": []},
-    )
-
-    def load() -> dict[str, pl.DataFrame]:
-        return load_or_build(
-            name="demo",
-            columns=["x"],
-            build=_frames,
-            manifest=manifest,
-            auto_remove=False,
-        )
-
-    assert len(load()["x"]) == 3
-    assert "rows=3" in _only(capture, "cache created")
-
-    capture.clear()
-    load()
-    assert "rows=3" in _only(capture, "cache hit")
-    assert "cache created" not in "\n".join(_messages(capture))

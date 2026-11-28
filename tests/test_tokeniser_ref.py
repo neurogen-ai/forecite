@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from data.tokenisers.ref import (
+from neurogen.data.tokenisers.ref import (
     BUILTIN_SCHEME,
     DEFAULT_SCHEME,
     HF_SCHEME,
