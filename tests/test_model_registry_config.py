@@ -110,13 +110,16 @@ def test_register_models_keeps_absolute_paths(tmp_path, registry) -> None:
     assert spec.weights == tmp_path / "weights.pt"
 
 
-def test_register_models_defaults_base_to_repo_root(tmp_path, registry) -> None:
-    from neurogen.utils.get_root_dir import get_root_dir
-
+def test_register_models_defaults_base_to_project_root(
+    tmp_path, registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _write_model(tmp_path)
+    (tmp_path / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
     register_models(_entry(tmp_path))
-    root = get_root_dir(markers=("pyproject.toml",))
-    assert registry["demo"].config == root / "config.json"
+    assert registry["demo"].config == tmp_path / "config.json"
 
 
 def test_register_models_rejects_non_mapping(registry) -> None:

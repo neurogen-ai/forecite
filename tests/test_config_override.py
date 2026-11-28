@@ -23,7 +23,12 @@ import polars as pl
 import pytest
 
 from neurogen.config.experiment_configs.rhae import SOURCE_NAME
+from neurogen.config.loader import config_module_name
 from neurogen.config.override import config_override
+
+# The one stable identity the train/eval/tune call sites share: the config
+# module name derived from the resolved experiment module (section 7.5).
+_BUILTIN_CONFIG_MODULE = config_module_name("neurogen.experiments.rhae")
 
 
 def _config_module(stem: str) -> object:
@@ -33,9 +38,9 @@ def _config_module(stem: str) -> object:
 def test_override_pins_module_for_the_block_and_restores() -> None:
     # Seed the real config module first so the exit path restores it.
     real = _config_module("rhae")
-    key = "neurogen.config.experiment_configs.rhae"
+    key = _BUILTIN_CONFIG_MODULE
     source = b"experiment_name = 'Redirected'\n_X = 1\n"
-    with config_override("rhae", source):
+    with config_override(key, source):
         pinned = sys.modules[key]
         assert pinned is not real
         assert pinned.experiment_name == "Redirected"
@@ -46,7 +51,7 @@ def test_override_pins_module_for_the_block_and_restores() -> None:
 def test_override_without_prior_binding_is_unpinned_on_exit() -> None:
     key = "neurogen.config.experiment_configs.__no_such_experiment__"
     source = b"experiment_name = 'Nope'\n"
-    with config_override("__no_such_experiment__", source):
+    with config_override(key, source):
         assert key in sys.modules
     assert key not in sys.modules
 
@@ -57,7 +62,7 @@ def test_override_experiment_name_redirects_experiment_import() -> None:
     stem = "rhae"
     base = _config_module(stem)
     source = b"experiment_name = 'Redirected'\nPAD_TOKEN_ID = -1\n"
-    with config_override(stem, source):
+    with config_override(_BUILTIN_CONFIG_MODULE, source):
         # The ``from <module> import ...`` form is what experiment modules
         # use; it resolves through the pinned sys.modules entry.
         from neurogen.config.experiment_configs.rhae import (  # noqa: PLC0415
@@ -80,17 +85,19 @@ def test_override_experiment_name_redirects_experiment_import() -> None:
 )
 def test_non_string_experiment_name_raises(source: bytes) -> None:
     with pytest.raises(ValueError, match="'experiment_name'"):
-        with config_override("__probe_invalid__", source):
+        with config_override(
+            "neurogen.config.experiment_configs.__probe_invalid__", source
+        ):
             pass  # pragma: no cover - the manager raises before yielding
 
 
 def test_config_without_experiment_name_is_pinned() -> None:
     """Base instance configs may declare no ``experiment_name``; the override
-    must still pin their bytes, since the pin is keyed by the experiment
+    must still pin their bytes, since the pin is keyed by the config module
     argument, not the declaration."""
     key = "neurogen.config.experiment_configs.__probe_no_name__"
     source = b"_THETA = 0.75\n"
-    with config_override("__probe_no_name__", source):
+    with config_override(key, source):
         pinned = sys.modules[key]
         assert pinned._THETA == 0.75  # noqa: SLF001
     assert key not in sys.modules
@@ -151,7 +158,7 @@ def test_builtin_build_succeeds_with_one_overridden_config_value(
     from neurogen.config.runtime import RunContext
 
     runtime = RunContext(device=torch.device("cpu"), dtype=torch.float32)
-    with config_override(_BUILTIN_STEM, _overridden_config()):
+    with config_override(_BUILTIN_CONFIG_MODULE, _overridden_config()):
         experiment = load_experiment_from_path(
             _BUILTIN_EXPERIMENT, runtime, env=staged_env
         )
@@ -202,6 +209,7 @@ def test_train_run_logs_config_override_artifact(
         env=env,
         gpu=False,
         config_override=_overridden_config(),
+        config_module=_BUILTIN_CONFIG_MODULE,
         run_id=run.info.run_id,
     )
     result = run_train_pipeline(job)
