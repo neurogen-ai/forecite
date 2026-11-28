@@ -5,6 +5,11 @@
 # in pyproject.toml (the "v" prefix is optional). Only then are the sdist and
 # wheel built and uploaded with twine. Authentication is the PYPI_API_TOKEN
 # Forgejo secret, because Forgejo cannot use PyPI trusted publishing.
+#
+# The suite itself lives in tests.yml and is pulled in through workflow_call,
+# so a tag push runs the same matrix as a pull request rather than a second,
+# drifting copy of the pytest job. `publish` needs `tests`, so a red suite
+# stops the upload.
 
 name: release
 
@@ -13,8 +18,13 @@ on:
     tags: ["v*"]
 
 jobs:
+  tests:
+    name: test
+    uses: ./.forgejo/workflows/tests.yml
+
   publish:
-    name: test, guard, build, publish
+    name: guard, build, publish
+    needs: tests
     runs-on: ci
 
     env:
@@ -40,15 +50,10 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Sync dependencies (cpu + modal extras + dev and release groups)
+      - name: Sync the release group
         run: |
           export PATH="$HOME/.local/bin:$PATH"
-          uv sync --extra cpu --extra modal --group dev --group release
-
-      - name: Run tests
-        run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          uv run --no-sync pytest tests/ -q --color=no
+          uv sync --group release
 
       - name: Guard the checkout commit's tag against the declared version
         run: |

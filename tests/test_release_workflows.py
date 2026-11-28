@@ -3,12 +3,13 @@
 Forgejo Actions cannot run in this environment, so these tests read the
 committed workflow files and pin what the release depends on:
 
-- ``tests.yml`` covers both supported interpreters and smokes an installed
-  wheel from outside the source tree
+- ``tests.yml`` covers both supported interpreters, smokes an installed wheel
+  from outside the source tree, and is reusable via ``workflow_call``
 - ``version.yml`` runs the version guard on pull requests and pushes to main
-- ``release.yml`` runs the suite, then gates a ``v*`` tag on the checkout
-  commit being tagged with the version (``v`` prefix optional), builds both
-  distributions, and publishes with the PyPI token secret
+- ``release.yml`` calls ``tests.yml`` and gates ``publish`` on it, then gates a
+  ``v*`` tag on the checkout commit being tagged with the version (``v``
+  prefix optional), builds both distributions, and publishes with the PyPI
+  token secret
 
 The guard logic itself is covered in ``tests/test_release_guard.py``; these
 tests only assert that the workflows invoke it correctly.
@@ -58,6 +59,10 @@ class TestTestsWorkflow:
         text = _workflow("tests.yml")
         assert "--extra modal" in text
 
+    def test_is_reusable_so_release_does_not_duplicate_the_suite(self) -> None:
+        text = _workflow("tests.yml")
+        assert "workflow_call:" in text
+
 
 class TestVersionWorkflow:
     def test_runs_on_pull_requests_and_main(self) -> None:
@@ -85,15 +90,15 @@ class TestReleaseWorkflow:
         # The tag guard must run before any upload.
         assert text.index(f"{GUARD} tag") < text.index("twine upload")
 
-    def test_runs_the_suite_before_publishing(self) -> None:
+    def test_calls_the_canonical_suite_instead_of_duplicating_it(self) -> None:
         text = _workflow("release.yml")
-        assert "pytest tests/" in text
-        assert text.index("pytest tests/") < text.index("twine upload")
+        assert "uses: ./.forgejo/workflows/tests.yml" in text
+        # The pytest job must live only in tests.yml.
+        assert "pytest tests/" not in text
 
-    def test_syncs_the_modal_extra_so_the_deploy_tests_run(self) -> None:
-        """The publish gate must not skip the Modal deploy tests."""
+    def test_publish_is_gated_on_the_suite(self) -> None:
         text = _workflow("release.yml")
-        assert "--extra modal" in text
+        assert "needs: tests" in text
 
     def test_builds_both_distributions_and_publishes_with_twine(self) -> None:
         text = _workflow("release.yml")
