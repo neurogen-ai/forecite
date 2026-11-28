@@ -60,15 +60,6 @@ forecite/
 ├── config/
 │   └── config.toml             # experiment name + [env] machine settings
 ├── plans/                      # implementation plans
-├── production/
-│   ├── service.py              # modal inference image
-│   └── models/                 # config, architecture, and weights for production models
-│       └── examp-model/
-│           ├── model/
-│           │   ├── arch.py     # architecture and config schema
-│           │   └── config.py   # hyperparameter config
-│           ├── tokeniser/      # tokeniser (transformers)
-│           └── weights/        # model checkpoint (.pt)
 ├── src/
 │   ├── main.py                 # root Typer app: --experiment/-e selection
 │   ├── apps/                   # typer CLI argument parsing (train, eval, preprocess, describe, engineer, tune, cache)
