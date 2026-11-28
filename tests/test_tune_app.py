@@ -130,6 +130,9 @@ class _FakeCreateRun:
         return f"run-{len(self.calls)}"
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
 def _invoke_tune(
     monkeypatch: pytest.MonkeyPatch,
     fake_create_run: _FakeCreateRun,
@@ -137,8 +140,13 @@ def _invoke_tune(
     *,
     extra_args: list[str] | None = None,
     returncode: int = 0,
+    expect_cwd: Path = REPO_ROOT,
 ) -> str:
-    """Invoke ``tune`` with the launch loop stubbed; return CliRunner output."""
+    """Invoke ``tune`` with the launch loop stubbed; return CliRunner output.
+
+    ``expect_cwd`` is the directory the child launches from: the repo root by
+    default, or a project root when the caller chdirs into one.
+    """
     import neurogen.cli as main
 
     def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
@@ -155,6 +163,8 @@ def _invoke_tune(
     args = ["-e", "neurogen:rhae", "tune"] + list(extra_args or [])
     result = runner.invoke(main.app, args)
     assert result.exit_code == 0, result.output
+    for launch in launches:
+        assert str(launch["cwd"]) == str(expect_cwd)
     return result.output
 
 
@@ -180,6 +190,31 @@ def test_launches_one_train_subprocess_per_combination(
     assert sum(b"_TOP_K = 2" in c for c in configs) == 2
     # Non-swept lines inherit unchanged (AD4 identity clause).
     assert all(b'experiment_name: str = "RetrievalForecast-test"' in c for c in configs)
+
+
+def test_launch_inside_a_project_passes_the_project_root_path(
+    sweep_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child's ``--project`` flag takes the project's path, not the object.
+
+    ``ctx.obj["project"]`` is a resolved ``neurogen.project.Project`` dataclass;
+    forwarding it directly sends its repr, which the child's root callback
+    rejects as a path before the first train step.
+    """
+    project = tmp_path / "demo"
+    project.mkdir()
+    (project / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches, expect_cwd=project)
+    assert len(launches) == 4
+    for launch in launches:
+        cmd = launch["cmd"]
+        assert cmd[cmd.index("--project") + 1] == str(project)
+        assert "Project(" not in " ".join(cmd)
 
 
 def test_parent_run_created_with_default_and_override_name(

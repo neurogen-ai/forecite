@@ -127,7 +127,10 @@ def main(
     from neurogen.runtime.run_lifecycle import create_run
 
     experiment: str = ctx.find_root().obj["experiment_name"]
-    project_root = ctx.find_root().obj.get("project")
+    # ``ctx.obj["project"]`` is a resolved ``neurogen.project.Project``; the
+    # child's ``--project`` flag takes a path, so pass its ``root``.
+    project = ctx.find_root().obj.get("project")
+    project_root = project.root if project is not None else None
     experiment_spec = ctx.find_root().obj.get("experiment_spec") or experiment
 
     spec = load_sweep(experiment)
