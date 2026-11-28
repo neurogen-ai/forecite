@@ -237,9 +237,13 @@ def run_eval_pipeline(
     t_delta = _validate(job)
 
     # "<training-experiment>-EVAL" when the training module is known;
-    # otherwise fall back to a run-derived name.
+    # otherwise fall back to a run-derived name. ``read_experiment_name`` only
+    # reads the builtin experiments directory, so a project experiment's stem
+    # (``job.builtin`` False) must not be looked up there.
     training_experiment = (
-        read_experiment_name(job.module_name) if job.module_name else None
+        read_experiment_name(job.module_name)
+        if job.module_name and job.builtin
+        else None
     )
     mlflow_experiment = job.experiment_name or (
         f"{training_experiment}-EVAL"

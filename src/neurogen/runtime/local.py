@@ -96,8 +96,13 @@ class LocalRuntime:
         from neurogen.runtime.run_lifecycle import create_run
         from neurogen.training.pipeline.eval import run_eval_pipeline
 
+        # ``read_experiment_name`` only reads the builtin experiments directory;
+        # a project experiment's stem is not a builtin (D10), so fall back to
+        # the run-derived eval name there.
         training_experiment = (
-            read_experiment_name(job.module_name) if job.module_name else None
+            read_experiment_name(job.module_name)
+            if job.module_name and job.builtin
+            else None
         )
         eval_experiment = job.experiment_name or (
             f"{training_experiment}-EVAL"

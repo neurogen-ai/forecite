@@ -156,6 +156,62 @@ class TestEvalFailFast:
         with pytest.raises(ValueError, match="No experiment file found"):
             run_eval_pipeline(job)
 
+    def _record_experiment_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> list[str]:
+        """Reach the checkpoint processor and record its experiment name."""
+        from neurogen.data.datasets.ipc_cache import EXPERIMENT_ENV_VAR
+
+        # The pipeline stamps the module stem into the process environment;
+        # monkeypatch restores the previous value at teardown.
+        monkeypatch.setenv(EXPERIMENT_ENV_VAR, "")
+        recorded: list[str] = []
+        monkeypatch.setattr(
+            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "__post_init__",
+            lambda self: None,
+        )
+
+        def fake_exists(self: object, *, run_id: str) -> bool:
+            recorded.append(self.experiment_name)  # type: ignore[attr-defined]
+            return False
+
+        monkeypatch.setattr(
+            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "experiment_file_exists",
+            fake_exists,
+        )
+        return recorded
+
+    def test_builtin_experiment_names_the_checkpoint_processor(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorded = self._record_experiment_name(monkeypatch)
+        job = replace(
+            _eval_job(),
+            eval_run_id="eval-run-1",
+            module_name="rhae",
+            builtin=True,
+        )
+        with pytest.raises(ValueError, match="No experiment file found"):
+            run_eval_pipeline(job)
+        assert recorded == ["rhlm-embedding"]
+
+    def test_project_experiment_falls_back_to_the_run_derived_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A project stem is not a builtin experiment; the lookup must skip it."""
+        recorded = self._record_experiment_name(monkeypatch)
+        job = replace(
+            _eval_job(),
+            eval_run_id="eval-run-1",
+            module_name="example",
+            builtin=False,
+        )
+        with pytest.raises(ValueError, match="No experiment file found"):
+            run_eval_pipeline(job)
+        assert recorded == ["eval-abc123"]
+
 
 def test_model_source_file_resolves_engine() -> None:
     from neurogen.training.engine import Engine

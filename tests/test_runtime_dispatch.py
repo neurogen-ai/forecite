@@ -1,5 +1,8 @@
 """Tests for 2.0 step 4: runtime dispatch plumbing."""
 
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 
 from neurogen.config.loader import read_experiment_name
@@ -38,3 +41,65 @@ def test_job_progress_and_suffix_fields():
     assert "progress" in job_fields and "run_suffix" in job_fields
     assert "module_name" in EvalJob.__dataclass_fields__
     assert "progress" in EvalJob.__dataclass_fields__
+
+
+def _run_eval_with_fake_pipeline(
+    monkeypatch: pytest.MonkeyPatch, job: EvalJob, tmp_path: Path
+) -> list[dict]:
+    """Run ``LocalRuntime.run_eval`` with the pipeline and run creation stubbed."""
+    from neurogen.config.env import Env
+    from neurogen.runtime.base import RunResult
+    from neurogen.training.pipeline import eval as eval_pipeline
+
+    created: list[dict] = []
+
+    def fake_create_run(**kwargs: object) -> str:
+        created.append(kwargs)
+        return "eval-run-1"
+
+    monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake_create_run)
+    monkeypatch.setattr(
+        eval_pipeline,
+        "run_eval_pipeline",
+        lambda job, progress=None: RunResult(run_id=job.eval_run_id, status="completed"),
+    )
+    env = Env(tracking_uri="http://127.0.0.1:5000", artifact_loc=tmp_path / "artifacts")
+    result = LocalRuntime(env).run_eval(replace(job, env=env))
+    assert result.status == "completed"
+    return created
+
+
+def _eval_job(**overrides: object) -> EvalJob:
+    from datetime import datetime
+
+    from neurogen.config.env import Env
+
+    fields: dict = {
+        "run_id": "train-run-1",
+        "epoch": 0,
+        "start_date": datetime(2020, 1, 1),
+        "interval": 1,
+        "progress": False,
+        "env": Env(tracking_uri="http://127.0.0.1:5000", artifact_loc=Path("/tmp/a")),
+    }
+    fields.update(overrides)
+    return EvalJob(**fields)
+
+
+def test_local_run_eval_keeps_the_builtin_eval_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    created = _run_eval_with_fake_pipeline(
+        monkeypatch, _eval_job(module_name="rhae", builtin=True), tmp_path
+    )
+    assert created[0]["experiment_name"] == "rhlm-embedding-EVAL"
+
+
+def test_local_run_eval_accepts_a_project_experiment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A project experiment's stem is not a builtin; eval must not look it up."""
+    created = _run_eval_with_fake_pipeline(
+        monkeypatch, _eval_job(module_name="example", builtin=False), tmp_path
+    )
+    assert created[0]["experiment_name"] == "eval-train-run-1"
