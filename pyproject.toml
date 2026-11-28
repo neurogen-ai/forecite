@@ -14,7 +14,7 @@ neurogen = "neurogen.cli:app"
 
 [project]
 name = 'neurogen'
-description = 'Forecast outcomes from text corpora over time, with NLP'
+description = 'CLI driven pytorch framework with local/modal execution'
 
 version = '0.1.0'
 requires-python = '>=3.12,<3.14'
@@ -22,7 +22,7 @@ requires-python = '>=3.12,<3.14'
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = 'Felix Noble', email = 'felix.noble@live.co.uk' }]
+authors = [{ name = 'Felix Noble', email = 'felix.noble@ngenesis.co.uk' }]
 
 dependencies = [
     'polars==1.38.1',
