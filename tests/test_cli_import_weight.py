@@ -1,6 +1,6 @@
 """Structural import-weight pins for the lazy-import release.
 
-Per the how-spec §3.5 (plans/releases/2.5.0.md): fresh-interpreter subprocess
+Per the how-spec §3.5 (plans/legacy/releases/2.5.0.md): fresh-interpreter subprocess
 probes so nothing leaks across tests and the pins measure real module-scope
 weight, not the pytest process's own imports.
 

@@ -1,6 +1,6 @@
 """Cross-epoch best-metric tracking (v2.6b test implementation).
 
-Implements plans/proposals/v2.6-best-metric-logging.md: ``top.<metric>`` and
+Implements plans/legacy/proposals/v2.6-best-metric-logging.md: ``top.<metric>`` and
 ``top.<metric>-epoch`` run tags, written as a best changes and flushed at
 end of fit, plus resume seeding from a prior run's metric history.
 

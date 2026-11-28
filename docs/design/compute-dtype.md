@@ -1,6 +1,6 @@
 # Compute dtype policy
 
-Promoted from the v2.4.0 compute-dtype proposal (plans/releases/v2.4.0 and
+Promoted from the v2.4.0 compute-dtype proposal (plans/legacy/releases/v2.4.0 and
 v2.4.1.md). This is the standing rule for any new dtype work.
 
 - Dtypes are explicit end to end. No GradScaler anywhere in the training

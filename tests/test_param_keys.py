@@ -1,4 +1,4 @@
-"""Unit tests for the param key scheme (plans/implementation/v2.3.1.md,
+"""Unit tests for the param key scheme (plans/legacy/implementation/v2.3.1.md,
 v2.3.1-param-walker commit 2). Every leaf emits its bare key; leaves named
 in SUFFIX_RULES also emit "<leaf>-<suffix>" when the suffix appears as a
 segment of the leaf's origin; the key set is a pure function of the leaves

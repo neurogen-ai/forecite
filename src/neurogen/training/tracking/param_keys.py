@@ -2,7 +2,7 @@
 
 The rename table owns every non-bare key (AD10). A new ambiguous leaf or a
 key rename is one table row; no caller edits, and every suffixed key is
-visible in one list. Contract: plans/implementation/v2.3.1.md (Foundational
+visible in one list. Contract: plans/legacy/implementation/v2.3.1.md (Foundational
 contracts).
 """
 

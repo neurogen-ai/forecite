@@ -1,4 +1,4 @@
-"""Unit tests for the scalar param walker (plans/implementation/v2.3.1.md,
+"""Unit tests for the scalar param walker (plans/legacy/implementation/v2.3.1.md,
 v2.3.1-param-walker commit 1). collect_scalars keeps str/int/float/bool,
 stringifies other objects as their class name with None as "None" (except
 unset numerics precision fields, which render as "TORCH DEFAULT" and pull

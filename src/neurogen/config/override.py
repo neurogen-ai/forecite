@@ -1,6 +1,6 @@
 """Exec-and-pin redirect for experiment config modules.
 
-The redirect seam for tune's temp instance configs (plans/implementation/
+The redirect seam for tune's temp instance configs (plans/legacy/implementation/
 v2.6a.md, branch A): every experiment module imports its instance config from
 a module named by convention, so a run targeting a caller-supplied config
 needs that import to resolve to different bytes for one process.

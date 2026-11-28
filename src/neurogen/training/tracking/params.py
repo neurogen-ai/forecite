@@ -5,7 +5,7 @@ the call site, a new field on any config dataclass or pydantic model is
 picked up with no code change, and a new exotic field type is one branch in
 the scalar filter. Nothing outside this module knows how collection works.
 
-Contracts live in plans/implementation/v2.3.1.md (Foundational contracts);
+Contracts live in plans/legacy/implementation/v2.3.1.md (Foundational contracts);
 the guarded log exists because the train pipeline reuses job.run_id on
 resume (AD9), and MLflow params are immutable per run.
 """
