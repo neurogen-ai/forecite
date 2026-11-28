@@ -67,8 +67,8 @@ def read_experiment_config(name: str) -> bytes:
 
     Every experiment module unconditionally imports
     ``neurogen.config.experiment_configs.<stem>``, so a missing file cannot build. The
-    trigger reads these bytes and ships them in the job payload, which keeps
-    the Modal image free of the gitignored instance configs.
+    trigger reads these bytes and ships them in the job payload, so a run can
+    override the baked public default without rebuilding the image.
     """
     path = experiment_config_path(name)
     if not path.is_file():

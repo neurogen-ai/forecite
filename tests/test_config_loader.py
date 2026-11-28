@@ -259,10 +259,10 @@ class TestModuleSeed:
 class TestReadExperimentConfig:
     """The trigger reads instance-config bytes to ship in the job payload.
 
-    The Modal image no longer bakes the gitignored
-    ``src/neurogen/config/experiment_configs/`` files, so ``apps/train.py`` and
-    ``apps/eval.py`` read them client-side and carry the bytes to the
-    container.
+    The Modal image bakes only the public default configs, so
+    ``apps/train.py`` and ``apps/eval.py`` read the chosen
+    ``src/neurogen/config/experiment_configs/`` bytes client-side and carry
+    them to the container.
     """
 
     def test_path_is_the_config_package_sibling(

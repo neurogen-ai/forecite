@@ -155,13 +155,13 @@ def _image_env() -> dict[str, str]:
 
 
 # Training shares the preprocessing image: pyproject deps + src layout.
-# The root config/ is not baked, and the gitignored per-experiment instance
-# configs under src/neurogen/config/experiment_configs/ are excluded from the
-# src layer below. Modal's add_local_dir does not honor .gitignore (ignore
-# defaults to []), so the exclusion is explicit: without it, editing any
-# instance config would change the src layer hash and rebuild the image.
-# Instance configs ride the job payload instead, and __init__.py is kept so
-# the neurogen.config.experiment_configs package still resolves.
+# The root config/ is not baked, and the per-experiment configs under
+# src/neurogen/config/experiment_configs/ are excluded from the src layer
+# below. Modal's add_local_dir does not honor .gitignore (ignore defaults to
+# []), so the exclusion is explicit: without it, editing any config would
+# change the src layer hash and rebuild the image. The configs ride the job
+# payload instead, and __init__.py is kept so the
+# neurogen.config.experiment_configs package still resolves.
 # src/neurogen/experiments/, src/neurogen/models/, and src/neurogen/training/
 # stay baked: run_eval_pipeline AST-reads the experiment modules in-container,
 # and the rest is framework code. The client still reads [runtime.modal] for

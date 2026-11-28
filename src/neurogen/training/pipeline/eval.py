@@ -258,7 +258,7 @@ def run_eval_pipeline(
     )
     # Install the trigger-carried instance config so the downloaded experiment
     # file's hardcoded neurogen.config.experiment_configs.<stem> import resolves
-    # in-container (the image no longer bakes the gitignored configs). The dry
+    # in-container (the image bakes only the public default configs). The dry
     # run appends a SUBSAMPLE override to those same bytes; subsample is
     # config-owned, not a runtime concern.
     override_source = (

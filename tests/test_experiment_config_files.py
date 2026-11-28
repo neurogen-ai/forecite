@@ -1,10 +1,10 @@
 """Loader surface vs the per-experiment config package.
 
 The config files live in ``src/neurogen/config/experiment_configs/``
-(gitignored, one per experiment module) precisely so the loader's directory
+(one per experiment module) precisely so the loader's directory
 glob over ``src/neurogen/experiments/`` never sees them: a config file must
-never be a selectable experiment. These tests run with the seeded config
-files present (the design makes them required for loading).
+never be a selectable experiment. These tests run with the shipped public
+default config files present; a builtin experiment cannot load without them.
 
 The import check is exhaustive over the surviving builtin set: every module
 under ``src/neurogen/experiments/`` must import and expose its
@@ -42,7 +42,7 @@ def test_config_files_are_not_selectable_experiments() -> None:
         for p in config_dir.glob("*.py")
         if p.name != "__init__.py"
     }
-    assert config_stems, "seeded config files must be present"
+    assert config_stems, "shipped config files must be present"
     # The loader globs only the experiments directory; the config package is
     # never scanned even though the file stems are identical by convention.
     from neurogen.config.loader import _EXPERIMENTS_DIR
