@@ -413,9 +413,12 @@ def run_train_pipeline(
             )
             print('compiled')
 
-        # Activation capture is opt-in per run; the strategy still probes
-        # weights and accumulated gradients on every non-finite loss.
-        exp.strategy.set_nan_diagnostics(job.diagnose_nan)
+        # Activation capture is opt-in per run. Only opt in here, so an
+        # experiment that already enabled ``StrategyConfig.nan_diagnostics``
+        # is not switched back off; weights and accumulated gradients are
+        # probed on every non-finite loss regardless.
+        if job.diagnose_nan:
+            exp.strategy.set_nan_diagnostics(True)
 
         if job.load_id and job.load_epoch is not None:
             checkpoint = exp.checkpoints.load(
