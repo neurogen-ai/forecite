@@ -321,7 +321,7 @@ Before raising, the strategy emits a report through
   first diverged is visible.
 - **Activations** are opt-in. `--diagnose-nan` (carried on
   `TrainJob.diagnose_nan`, handed to `StrategyConfig.nan_diagnostics`) installs a
-  forward hook on every module; each hook keeps 0-dim summary tensors on the
+  forward hook on every named submodule; each hook keeps 0-dim summary tensors on the
   device and never calls `.item()`, so capture adds no host sync to the step,
   only the per-step forward-hook reductions. Because module hooks force graph
   breaks under `torch.compile`, a diagnostics run is forced uncompiled.
