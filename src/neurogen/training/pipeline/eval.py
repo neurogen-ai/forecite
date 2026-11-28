@@ -89,6 +89,9 @@ class EvalJob:
     temp_dir: str = "./.temp/"
     clean_up: bool = False
     config_override: bytes | None = None  # instance-config bytes; None = no override
+    # Fully-qualified name of the experiment's instance-config module; the
+    # ``config_override`` seam pins it. ``None`` for an inline-config experiment.
+    config_module: str | None = None
     env: Env
 
 
@@ -257,8 +260,8 @@ def run_eval_pipeline(
         run_id=job.run_id, dest=checkpoint_dir
     )
     # Install the trigger-carried instance config so the downloaded experiment
-    # file's hardcoded neurogen.config.experiment_configs.<stem> import resolves
-    # in-container (the image bakes only the public default configs). The dry
+    # file's hardcoded config-module import resolves in-container (the image
+    # bakes only the public default configs). The dry
     # run appends a SUBSAMPLE override to those same bytes; subsample is
     # config-owned, not a runtime concern.
     override_source = (
@@ -272,8 +275,8 @@ def run_eval_pipeline(
             "evaluating the experiment's configured dataset slice"
         )
     override = (
-        config_override(job.module_name, override_source)
-        if override_source is not None
+        config_override(job.config_module, override_source)
+        if override_source is not None and job.config_module is not None
         else nullcontext()
     )
     with override:

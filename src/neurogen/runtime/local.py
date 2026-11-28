@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from neurogen.builders import build_eval_example_progress, build_progress_bars
 from neurogen.data.sources.base import DataSource
 from .base import RunResult, Runtime, TextEmbedder
-from neurogen.config.loader import read_experiment_name
+from neurogen.config.loader import read_experiment_name, read_experiment_name_from_source
 
 if TYPE_CHECKING:
     from neurogen.config.env import Env
@@ -68,7 +68,7 @@ class LocalRuntime:
         from neurogen.runtime.run_lifecycle import create_run
         from neurogen.training.pipeline.train import run_train_pipeline
 
-        mlflow_experiment = read_experiment_name(job.experiment_name)
+        mlflow_experiment = read_experiment_name_from_source(job.experiment_source)
         provisional_name = (
             job.run_name or job.run_suffix or "train"
         )

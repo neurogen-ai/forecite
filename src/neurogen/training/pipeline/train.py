@@ -69,6 +69,10 @@ class TrainJob:
     progress: bool = True
     env: Env
     config_override: bytes | None = None  # instance-config bytes; None = no override
+    # Fully-qualified name of the module the experiment imports its instance
+    # config from; the ``config_override`` seam pins it in ``sys.modules``.
+    # ``None`` for an experiment with inline config (nothing to override).
+    config_module: str | None = None
     run_id: str = ""
     early_stop: EarlyStopConfig | None = None  # reference-run early stopping
 
@@ -77,24 +81,26 @@ def _load_experiment_with_override(
     job: TrainJob, path: Path, runtime: Any, *, env: Env
 ) -> tuple[Any, dict[str, str] | None]:
     """Load the experiment module, installing the job's config override
-    (if any) so its hardcoded ``neurogen.config.experiment_configs.<stem>`` import
-    resolves to the carried bytes. Also harvests the config module's
-    ``_TOP_DIRECTIONS`` mapping (v2.6b, AD3) inside the override window,
-    since the pinned module is popped from ``sys.modules`` on exit; returns
-    ``(experiment, top_directions)`` where the second element is ``None``
-    when the instance config declares no mapping.
+    (if any) so its hardcoded config-module import resolves to the carried
+    bytes. Also harvests the config module's ``_TOP_DIRECTIONS`` mapping
+    (v2.6b, AD3) inside the override window, since the pinned module is popped
+    from ``sys.modules`` on exit; returns ``(experiment, top_directions)``
+    where the second element is ``None`` when the instance config declares no
+    mapping.
     """
     import sys
 
     override = (
-        config_override(job.experiment_name, job.config_override)
-        if job.config_override is not None
+        config_override(job.config_module, job.config_override)
+        if job.config_override is not None and job.config_module is not None
         else nullcontext()
     )
     with override:
         exp = load_experiment_from_path(path, runtime, env=env)
-        module = sys.modules.get(
-            f"neurogen.config.experiment_configs.{job.experiment_name}"
+        module = (
+            sys.modules.get(job.config_module)
+            if job.config_module is not None
+            else None
         )
         declared = getattr(module, "_TOP_DIRECTIONS", None)
         top_directions = (
