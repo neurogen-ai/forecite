@@ -467,11 +467,19 @@ def test_render_escapes_html_and_marks_differences() -> None:
     assert 'class="diff-gen"' in document
 
 
+class _NoopInspector:
+    """Stand-in for the strategy's NaNInspector on partial-object stubs."""
+
+    def remove_hooks(self) -> None:
+        return
+
+
 def _make_strategy() -> TextSequenceStrategy:
     strategy = object.__new__(TextSequenceStrategy)
     strategy.numerics = NumericsConfig()
     strategy.device = torch.device("cpu")
     strategy.model = ZeroModel()
+    strategy.nan_inspector = _NoopInspector()  # type: ignore[assignment]
     strategy.tokenizer = RawTokenizer()
     strategy.showcase_config = ShowcaseConfig(
         n_examples=2, mode=GenMode.RECONSTRUCT, seed=0

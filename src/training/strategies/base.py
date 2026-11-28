@@ -1,6 +1,8 @@
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
+from logging import getLogger
 from typing import Any, Generic, Protocol, TypeVar, cast, runtime_checkable
 
 import torch
@@ -12,10 +14,13 @@ from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 
 from config.numerics import NumericsConfig
+from training.diagnostics import NaNDiagnosticsConfig, NaNInspector
 from training.optimizers.specs import OptimizerSpec
 from training.schedulers import LRSchedulerSpec
 from training.tracking.base import MetricTracker
 from training.tracking.text_showcase import ShowcaseConfig
+
+logger = getLogger(__name__)
 
 T_Batch = TypeVar("T_Batch")
 
@@ -44,6 +49,8 @@ class Strategy(Protocol[T_Batch]):
     def showcase(self, *, dataset: Any, epoch: int | None = None) -> None: ...
 
     def close(self) -> None: ...
+
+    def set_nan_diagnostics(self, enabled: bool) -> None: ...
 
     def scheduler_step(self) -> None: ...
 
@@ -79,6 +86,12 @@ class StrategyConfig(BaseModel):
     # existing runs and param collection unchanged; text strategies fall back
     # to ``ShowcaseConfig()`` defaults.
     showcase: ShowcaseConfig | None = None
+    # Failure-time diagnostics. Weights and accumulated gradients are always
+    # probed when a non-finite loss is detected; ``nan_diagnostics`` opts into
+    # activation capture on top of that (per-step forward-hook reductions), so
+    # it stays off on real runs unless a debug run asks for it.
+    nan_diagnostics: bool = False
+    nan_max_rows: int = 50
 
 
 class BaseStrategy(ABC, Generic[T_Batch]):
@@ -105,6 +118,17 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         self.examples_per_epoch = config.examples_per_epoch
 
         self.optimizer, self.scheduler = self.configure_optimizers()
+
+        self.nan_inspector = NaNInspector(
+            self.model,
+            config=NaNDiagnosticsConfig(
+                max_rows=config.nan_max_rows,
+                capture_activations=config.nan_diagnostics,
+            ),
+            logger=logger,
+        )
+        if config.nan_diagnostics:
+            self.nan_inspector.install_hooks()
 
         self.epoch_i: int | None = None
         self._batch_i: int | None = None
@@ -178,9 +202,43 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         """
         return
 
+    def set_nan_diagnostics(self, enabled: bool) -> None:
+        """Turn forward-hook activation capture on or off at runtime.
+
+        Weights and accumulated gradients are probed on every non-finite loss
+        regardless; this only controls the activation section. The train
+        pipeline calls this once, after the experiment is built, with the
+        ``--diagnose-nan`` flag so a debug run can opt in without rebuilding
+        the strategy.
+        """
+        self.nan_inspector.config.capture_activations = enabled
+        if enabled:
+            self.nan_inspector.install_hooks()
+        else:
+            self.nan_inspector.remove_hooks()
+
+    def guard_finite_loss(self, loss_cpu_item: float) -> None:
+        """Raise on a non-finite loss after emitting NaN diagnostics.
+
+        Call this immediately after ``backward`` and before the optimizer
+        step: a poisoned update must never be applied, and the accumulated
+        gradients are only still attached to the parameters before
+        ``zero_grad``. A diagnostics failure is logged, never allowed to mask
+        the original error.
+        """
+        if math.isfinite(loss_cpu_item):
+            return
+        try:
+            self.nan_inspector.report(
+                loss=loss_cpu_item, step=self._total_steps_i
+            )
+        except Exception:
+            logger.exception("NaN diagnostics failed")
+        raise RuntimeError("Loss is NaN, training collapsed")
+
     def close(self) -> None:
         """Release strategy-owned resources (default: nothing to release)."""
-        return
+        self.nan_inspector.remove_hooks()
 
     def scheduler_step(self) -> None:
         """Advance the learning-rate scheduler once per epoch."""

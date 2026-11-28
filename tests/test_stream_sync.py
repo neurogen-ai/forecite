@@ -72,6 +72,8 @@ def _stub_config(stream: object) -> SimpleNamespace:
         accumulation_steps=1,
         examples_per_epoch=1,
         numerics=NumericsConfig(),
+        nan_diagnostics=False,
+        nan_max_rows=50,
     )
 
 

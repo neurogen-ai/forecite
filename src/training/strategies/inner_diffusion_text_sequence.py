@@ -1,4 +1,3 @@
-import math
 from typing import Literal, Protocol, cast
 
 import torch
@@ -106,6 +105,12 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
         loss = loss / self.accumulation_steps
         loss.backward()
 
+        loss_cpu_item = loss_cpu.item()
+        # Guard before the optimizer step so a non-finite loss cannot poison
+        # the weights and the accumulated gradients are still attached for the
+        # diagnostics report.
+        self.guard_finite_loss(loss_cpu_item)
+
         if (
             self.batch_i + 1
         ) % self.accumulation_steps == 0 or self.examples_per_epoch - _batch_size(
@@ -113,12 +118,6 @@ class InnerDiffusionTextSequenceStrategy(TextSequenceStrategy):
         ) == self._batch_steps_i:
             self.optimizer.step()
             self.optimizer.zero_grad(set_to_none=True)
-
-        loss_cpu_item = loss_cpu.item()
-        # ``loss_cpu`` is the un-divided loss; it is materialised on the host
-        # for logging anyway, so check it here to avoid a pre-backward sync.
-        if not math.isfinite(loss_cpu_item):
-            raise RuntimeError("Loss is NaN, training collapsed")
 
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         if diffusion_loss is not None:

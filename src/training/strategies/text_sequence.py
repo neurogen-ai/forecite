@@ -1,5 +1,4 @@
 import math
-import sys
 from logging import getLogger
 from pathlib import Path
 from typing import Protocol, TypeVar, cast
@@ -28,26 +27,6 @@ logger = getLogger(__name__)
 # written here before upload so it can be opened while a run is still going and
 # survives an upload failure.
 _LOCAL_ARTIFACT_ROOT = Path("./.temp/mlartifacts")
-
-
-def make_hook(name):
-    def hook(module, grad_input, grad_output):
-        quit = False
-        for i, g in enumerate(grad_output):
-            if g is not None and not torch.isfinite(g).all():
-                print(f"\tNaN/Inf in grad_output: {name}, index={i}")
-                quit = True
-            else:
-                pass
-                # print(f"\t:: grad_output: {name}, {torch.sum(g)}")
-
-        for i, g in enumerate(grad_input):
-            if g is not None and not torch.isfinite(g).all():
-                print(f"\tNaN/Inf in grad_input: {name}, index={i}")
-        if quit:
-            sys.exit(1)
-
-    return hook
 
 
 class _ForwardOutput(Protocol):
@@ -275,11 +254,6 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         """One training step: forward, backward, optimizer step, logging."""
         self.model.train()
 
-        #        handles = []
-        #        for name, module in self.model.named_modules():
-        #            if name:
-        #                handles.append(module.register_full_backward_hook(make_hook(name)))
-        #
         batch = self.move_to_device(batch)
 
         with self.numerics_context():
@@ -293,9 +267,12 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         loss = loss / self.accumulation_steps
         loss.backward()
 
-        #        for handle in handles:
-        #            handle.remove()
-        #
+        loss_cpu_item = loss_cpu.item()
+        # Guard before the optimizer step so a non-finite loss cannot poison
+        # the weights and the accumulated gradients are still attached for the
+        # diagnostics report.
+        self.guard_finite_loss(loss_cpu_item)
+
         if (
             self.batch_i + 1
         ) % self.accumulation_steps == 0 or self.examples_per_epoch - _batch_size(
@@ -303,12 +280,6 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         ) == self._batch_steps_i:
             self.optimizer.step()
             self.optimizer.zero_grad(set_to_none=True)
-
-        loss_cpu_item = loss_cpu.item()
-        # The token-mean loss is materialised on the host for logging anyway;
-        # checking it here avoids a second device sync before ``backward``.
-        if not math.isfinite(loss_cpu_item):
-            raise RuntimeError("Loss is NaN, training collapsed")
 
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         self._log_text_metrics("train", out, batch, loss_cpu_item)
