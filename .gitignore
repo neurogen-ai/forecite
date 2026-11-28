@@ -28,10 +28,7 @@ mlartifacts/
 cmd.sh
 notes.md
 pyrightconfig.json
-temp/
 .temp/
-temp0/
-temp1/
 build/
 dist/
 README.html
