@@ -15,6 +15,10 @@ neurogen = "neurogen.cli:app"
 [project]
 name = 'neurogen'
 description = 'CLI driven pytorch framework with local/modal execution'
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
 
 version = '0.1.0'
 requires-python = '>=3.12,<3.14'
