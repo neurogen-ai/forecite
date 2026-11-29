@@ -12,6 +12,7 @@ import polars as pl
 import torch
 
 from neurogen.data.datasets.text_sequence_dataset import TextSequenceDataset
+from neurogen.data.datasets.truncation import random_truncation_offset
 
 
 def _dataset_for_row(
@@ -22,6 +23,8 @@ def _dataset_for_row(
     pad: bool = True,
     truncate: bool = True,
     pad_value: int = 0,
+    truncate_method: str = "truncate",
+    min_len: int = 0,
 ) -> TextSequenceDataset:
     """Minimal dataset instance: enough state for ``__getitem__`` only."""
     ds = object.__new__(TextSequenceDataset)
@@ -29,9 +32,10 @@ def _dataset_for_row(
     ds.as_tensor = lambda value: torch.tensor(value)  # type: ignore[method-assign]
     ds.pad = pad
     ds.max_len = max_len
+    ds.min_len = min_len
     ds.pad_value = pad_value
     ds.truncate = truncate
-    ds.truncate_method = "truncate"
+    ds.truncate_method = truncate_method
     ds.trunc_seed = 0
     ds.epoch_counter = multiprocessing.Value("i", 0)
     ds.offset = offset
@@ -115,3 +119,19 @@ def test_truncate_false_keeps_full_input() -> None:
 
     assert batch.x.tolist() == [1, 2, 3, 4, 5, 6, 7]
     assert batch.y.tolist() == [3, 4, 5, 6, 7]
+
+
+def test_random_truncation_keeps_target_unpadded() -> None:
+    """The random start leaves room for the target, so it needs no padding."""
+    row = list(range(1, 21))
+    start = random_truncation_offset(
+        seed=0, epoch=0, index=0, length=len(row), max_len=5, offset=2, min_len=3
+    )
+    batch = _dataset_for_row(
+        row, offset=2, max_len=5, truncate_method="random", min_len=3
+    )[0]
+
+    assert batch.x.tolist() == row[start : start + 5]
+    assert batch.y.tolist() == row[start + 2 : start + 7]
+    assert batch.target_mask is not None
+    assert batch.target_mask.all()

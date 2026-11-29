@@ -250,7 +250,7 @@ Its config (`TextSequenceDatasetConfig`) carries the knobs a run needs:
 
 - columns: `x` (token columns), `id_col`, `meta_cols`, `filter`
 - padding and truncation: `max_len`, `pad_token_id`, `pad`, `truncate`,
-  `truncate_method`, `min_length`, `add_special_tokens`, `tokenizer_name`
+  `truncate_method`, `min_len`, `add_special_tokens`, `tokenizer_name`
 - temporal windowing: `time_col`, `t_start`, `t_end`
 - targets and sampling: `theta`, `weights`, `offset`, `subsample`
 - outputs: `return_id`, `return_date`

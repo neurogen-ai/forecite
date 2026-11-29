@@ -28,10 +28,72 @@ def test_deterministic_for_same_inputs() -> None:
 def test_bounds() -> None:
     for epoch in range(5):
         for index in range(20):
-            offset = random_truncation_offset(
-                seed=7, epoch=epoch, index=index, length=32, max_len=8
+            start = random_truncation_offset(
+                seed=7,
+                epoch=epoch,
+                index=index,
+                length=32,
+                max_len=8,
+                offset=3,
             )
-            assert 0 <= offset <= 32 - 8
+            assert 0 <= start <= 32 - 8 - 3
+
+
+def test_offset_window_fits_in_source() -> None:
+    """The start leaves room for the whole shifted target window."""
+    for epoch in range(5):
+        for index in range(20):
+            start = random_truncation_offset(
+                seed=7,
+                epoch=epoch,
+                index=index,
+                length=32,
+                max_len=8,
+                offset=4,
+            )
+            assert start + 8 + 4 <= 32
+
+
+def test_min_len_is_the_start_floor() -> None:
+    for epoch in range(5):
+        for index in range(20):
+            start = random_truncation_offset(
+                seed=3,
+                epoch=epoch,
+                index=index,
+                length=64,
+                max_len=8,
+                offset=2,
+                min_len=5,
+            )
+            assert 5 <= start <= 64 - 8 - 2
+
+
+def test_min_len_returned_when_interval_is_empty() -> None:
+    # length - max_len - offset = 2, below the floor of 5, so the floor wins.
+    assert (
+        random_truncation_offset(
+            seed=0,
+            epoch=0,
+            index=0,
+            length=12,
+            max_len=8,
+            offset=2,
+            min_len=5,
+        )
+        == 5
+    )
+
+
+def test_no_room_for_offset_returns_zero() -> None:
+    # Length only covers the input window, so the target cannot fit and there
+    # is nothing to gain from truncating.
+    assert (
+        random_truncation_offset(
+            seed=1, epoch=0, index=0, length=10, max_len=8, offset=2
+        )
+        == 0
+    )
 
 
 def test_no_truncation_returns_zero() -> None:

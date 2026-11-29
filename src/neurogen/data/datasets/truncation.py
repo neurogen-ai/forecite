@@ -28,19 +28,29 @@ TruncateMethod = Literal["truncate", "drop", "random"]
 
 
 def random_truncation_offset(
-    *, seed: int, epoch: int, index: int, length: int, max_len: int
+    *,
+    seed: int,
+    epoch: int,
+    index: int,
+    length: int,
+    max_len: int,
+    offset: int = 0,
+    min_len: int = 0,
 ) -> int:
     """Deterministic random truncation start for one sample.
 
     Replaces the per-worker global-RNG ``randint`` with a value derived from
     ``(seed, epoch, index)`` so a checkpoint resume reproduces it without
-    capturing worker RNG state. Returns a value in ``[0, length - max_len]``;
-    when ``length <= max_len`` there is nothing to truncate and ``0`` is
-    returned.
+    capturing worker RNG state. ``min_len`` is the floor for the start and
+    ``offset`` the target's forward shift, so the start is drawn from
+    ``[min_len, length - max_len - offset]``: the target window then fits
+    inside the source and borrows right context instead of padding its tail.
+    When that interval is empty there is not enough room, and the floor
+    ``min_len`` is returned.
     """
-    span = length - max_len
-    if span <= 0:
-        return 0
+    upper = length - max_len - offset
+    if upper <= min_len:
+        return min_len
     # Python 3.13 ``random.Random`` only accepts int/float/str/bytes/None
     # seeds, so hash the triple to a stable integer first (blake2b is
     # version- and platform-stable, unlike ``hash`` for non-int types).
@@ -48,7 +58,7 @@ def random_truncation_offset(
         f"{seed}:{epoch}:{index}".encode(), digest_size=8
     ).digest()
     rng = random.Random(int.from_bytes(mixed, "big"))
-    return rng.randrange(span + 1)
+    return rng.randrange(min_len, upper + 1)
 
 
 def length_expr(col: str, dtype: pl.DataType) -> pl.Expr:
@@ -72,31 +82,31 @@ def length_expr(col: str, dtype: pl.DataType) -> pl.Expr:
     return expr.fill_null(0)
 
 
-def apply_min_length(
+def apply_min_len(
     lf: pl.LazyFrame,
     *,
     name: str,
     col: str,
-    min_length: int,
+    min_len: int,
     silent: bool = False,
 ) -> pl.LazyFrame:
-    """Drop rows whose ``col`` row-length is below ``min_length``.
+    """Drop rows whose ``col`` row-length is below ``min_len``.
 
     Lengths are measured by ``length_expr``, so byte-encoded columns count
     bytes, matching the tensor ``__getitem__`` builds. A row of exactly
-    ``min_length`` is kept. ``min_length <= 0`` disables the filter and
-    returns ``lf`` unchanged. The dropped count is logged, mirroring
+    ``min_len`` is kept. ``min_len <= 0`` disables the filter and returns
+    ``lf`` unchanged. The dropped count is logged, mirroring
     :func:`apply_truncation_policy`.
     """
-    if min_length <= 0:
+    if min_len <= 0:
         return lf
 
     schema = lf.collect_schema()
-    short = length_expr(col, schema[col]) < min_length
+    short = length_expr(col, schema[col]) < min_len
     n_short: int | None = lf.select(short.sum()).collect(engine="streaming").item()
     if not silent:
         logger.info(
-            f"{name}: dropping {n_short} rows shorter than {min_length} tokens in {col}"
+            f"{name}: dropping {n_short} rows shorter than {min_len} tokens in {col}"
         )
     return lf.filter(~short)
 

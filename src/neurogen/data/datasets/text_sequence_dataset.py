@@ -33,7 +33,7 @@ from neurogen.data.datasets.presence import assert_dataset_present
 from neurogen.data.datasets.tensor_extract import tensor_extractor
 from neurogen.data.datasets.truncation import (
     TruncateMethod,
-    apply_min_length,
+    apply_min_len,
     apply_truncation_policy,
     random_truncation_offset,
 )
@@ -61,7 +61,7 @@ class TextSequenceDatasetConfig(BaseModel):
     pad: bool = True
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
-    min_length: int = 0
+    min_len: int = 2
     offset: int = 0
     name: str
     auto_remove: bool = False
@@ -184,12 +184,12 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.epoch_counter = multiprocessing.Value("i", 0)
         self.data_path = assert_dataset_present(source, config.name)
         self.max_len = config.max_len
-        if config.min_length > config.max_len:
+        if config.min_len > config.max_len:
             raise ValueError(
-                f"{config.name}: min_length ({config.min_length}) must be "
+                f"{config.name}: min_len ({config.min_len}) must be "
                 f"<= max_len ({config.max_len})"
             )
-        self.min_length = config.min_length
+        self.min_len = config.min_len
         if not 0 <= config.offset < config.max_len:
             raise ValueError(
                 f"{config.name}: offset ({config.offset}) must satisfy "
@@ -278,11 +278,11 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 x=pl.concat_list(config.x),
             )
 
-            lf = apply_min_length(
+            lf = apply_min_len(
                 lf,
                 name=self.name,
                 col="x",
-                min_length=self.min_length,
+                min_len=self.min_len,
                 silent=config.silent,
             )
 
@@ -403,6 +403,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                     index=idx,
                     length=x.size(0),
                     max_len=self.max_len,
+                    offset=self.offset,
+                    min_len=self.min_len,
                 )
 
         # Select the target first, as the input window shifted ``offset``

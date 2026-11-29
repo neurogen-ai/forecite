@@ -9,7 +9,7 @@ from __future__ import annotations
 import polars as pl
 
 from neurogen.data.datasets.truncation import (
-    apply_min_length,
+    apply_min_len,
     apply_truncation_policy,
     length_expr,
 )
@@ -58,28 +58,28 @@ def test_truncate_keeps_over_length_byte_rows() -> None:
     assert out["b"].to_list() == [[b"x" * 10], [b"ok"]]
 
 
-def test_min_length_removes_short_byte_rows() -> None:
+def test_min_len_removes_short_byte_rows() -> None:
     lf = pl.LazyFrame({"b": [[b"x" * 10], [b"ok"]]})
-    out = apply_min_length(lf, name="test", col="b", min_length=3).collect()
+    out = apply_min_len(lf, name="test", col="b", min_len=3).collect()
     assert out["b"].to_list() == [[b"x" * 10]]
 
 
-def test_min_length_counts_bytes_not_elements() -> None:
+def test_min_len_counts_bytes_not_elements() -> None:
     # Two elements but ten bytes; a byte threshold of 3 must keep the row.
     lf = pl.LazyFrame({"b": [[b"hello", b"world"]]})
-    out = apply_min_length(lf, name="test", col="b", min_length=3).collect()
+    out = apply_min_len(lf, name="test", col="b", min_len=3).collect()
     assert len(out) == 1
     # The element-count reading would have dropped it.
     old = lf.select((pl.col("b").list.len() < 3).alias("n")).collect()
     assert old["n"].to_list() == [True]
 
 
-def test_min_length_drops_short_int_list_rows() -> None:
+def test_min_len_drops_short_int_list_rows() -> None:
     lf = pl.LazyFrame({"l": [[1, 2, 3], [1]]})
-    out = apply_min_length(lf, name="test", col="l", min_length=2).collect()
+    out = apply_min_len(lf, name="test", col="l", min_len=2).collect()
     assert out["l"].to_list() == [[1, 2, 3]]
 
 
-def test_min_length_zero_is_noop() -> None:
+def test_min_len_zero_is_noop() -> None:
     lf = pl.LazyFrame({"b": [[b"ok"], [b"x" * 10]]})
-    assert apply_min_length(lf, name="test", col="b", min_length=0) is lf
+    assert apply_min_len(lf, name="test", col="b", min_len=0) is lf
