@@ -156,23 +156,6 @@ def cache_manifest(
     )
 
 
-def offset_target(x: Tensor, *, offset: int, pad_token_id: int) -> Tensor:
-    """Shift ``x`` left by ``offset`` tokens, padding the tail.
-
-    Target position ``j`` becomes ``x[j + offset]``; the last ``offset``
-    positions are filled with ``pad_token_id``. Rows are right-padded, so a
-    short row's target keeps only its real tokens minus ``offset`` and the
-    rest is pad. ``offset <= 0`` returns ``x`` unchanged. Slicing is used
-    rather than ``torch.roll`` so the tail pads instead of wrapping around.
-    """
-    if offset <= 0:
-        return x
-    y = torch.full_like(x, pad_token_id)
-    if offset < x.size(0):
-        y[: x.size(0) - offset] = x[offset:]
-    return y
-
-
 @component
 class TextSequenceDataset(Dataset[TextSequenceBatch]):
     """Token-id dataset for text classification.
@@ -409,13 +392,10 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 ]
             )
 
-        if self.pad and x.size(0) < self.max_len:
-            x = nn.functional.pad(
-                x, (0, self.max_len - x.size(0)), value=self.pad_value
-            )
-
+        # Pick the window start on the unpadded source so the input and its
+        # offset target below are two views of the same tokens.
+        ind: int = 0
         if self.truncate and x.size(0) > self.max_len:
-            ind: int = 0
             if self.truncate_method == "random":
                 ind = random_truncation_offset(
                     seed=self.trunc_seed,
@@ -424,9 +404,36 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                     length=x.size(0),
                     max_len=self.max_len,
                 )
-            x = x[ind : self.max_len + ind]
 
-        y: Tensor = offset_target(x, offset=self.offset, pad_token_id=self.pad_value)
+        # Select the target first, as the input window shifted ``offset``
+        # tokens ahead: ``y[j] = x[j + offset]``. Reading it from the source
+        # before ``x`` is overwritten lets the target borrow the tokens to the
+        # right of the window instead of always padding its tail; only a
+        # source that runs out (or a ``truncate=False`` copy) leaves it short.
+        if self.truncate:
+            y = x[ind + self.offset : self.max_len + ind + self.offset]
+            x = x[ind : self.max_len + ind]
+        else:
+            y = x[self.offset :]
+
+        # Pad both: a short source, or a target window that runs off the end,
+        # takes ``pad_token_id`` in its tail. Padding ``y`` up to ``x`` (not
+        # ``max_len``) keeps the two aligned when ``truncate=False`` leaves
+        # ``x`` longer than a window.
+        if self.pad:
+            if x.size(0) < self.max_len:
+                x = nn.functional.pad(
+                    x, (0, self.max_len - x.size(0)), value=self.pad_value
+                )
+            if y.size(0) < x.size(0):
+                y = nn.functional.pad(
+                    y, (0, x.size(0) - y.size(0)), value=self.pad_value
+                )
+
+        # ``offset=0`` is a plain autoencoder: the target is the input.
+        if self.offset == 0:
+            y = x
+
         mask = (x != self.pad_value).bool()
         target_mask = (y != self.pad_value).bool()
 

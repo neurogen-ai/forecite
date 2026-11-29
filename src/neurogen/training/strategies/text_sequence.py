@@ -85,6 +85,11 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         self.showcase_config: ShowcaseConfig = config.showcase or ShowcaseConfig()
         self._showcase_rows: list[ComparisonRow] = []
 
+        # Offset-target alignment, bound from the dataset by the engine before
+        # training. ``None`` means "not bound"; the offset is then recovered
+        # from the batch whenever the target tail is padded.
+        self.dataset_offset: int | None = None
+
     def move_to_device(self, batch: TextSequenceBatch) -> TextSequenceBatch:
         """Move a NamedTuple batch to the strategy device via the CUDA stream."""
         batch_type = type(batch)
@@ -92,6 +97,19 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             moved = tuple(self._to_device(item, self.device) for item in batch)
         self.stream_sync()
         return cast(TextSequenceBatch, batch_type(*moved))  # type: ignore[call-overload]
+
+    def bind_dataset(self, dataset: object) -> None:
+        """Capture ``dataset.offset`` for the tail accuracies.
+
+        A target that borrows right context has no padded tail, so the batch
+        no longer encodes the offset. The engine hands the dataset over
+        before training; ``offset`` may live on the dataset or its config.
+        """
+        offset = getattr(dataset, "offset", None)
+        if offset is None:
+            offset = getattr(getattr(dataset, "config", None), "offset", None)
+        if offset is not None:
+            self.dataset_offset = int(offset)
 
     def _log_text_metrics(
         self,
@@ -158,36 +176,36 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
                 n_scored_rows,
             )
 
-            # ``TextSequenceDataset`` shifts the target left by
-            # ``dataset.config.offset`` and pads its tail, so a row's real
-            # target count drops by exactly the offset. That makes the offset
-            # recoverable from the batch even though the strategy never sees
-            # the dataset. A plain offset-0 autoencoder (no ``target_mask``)
-            # has no offset region to score.
-            if batch.target_mask is not None:
+            # Prefer the offset bound from the dataset: an offset target that
+            # borrows right context carries no padding to infer from. Fall
+            # back to recovering it from a padded target tail, where the real
+            # token count drops by exactly the offset. A plain offset-0
+            # autoencoder scores no offset region.
+            offset = self.dataset_offset
+            if offset is None and batch.target_mask is not None:
                 offset = int(
                     (batch.mask.sum(dim=1) - target_counts)
                     .clamp(min=0)
                     .max()
                     .item()
                 )
-                if offset > 0:
-                    # Rank real targets from the end (1 = last); the final
-                    # ``offset`` ranks are the model's next-``offset``
-                    # predictions. Mean over those positions, each predicted
-                    # token weighted equally.
-                    from_end = mask.flip(1).long().cumsum(dim=1).flip(1)
-                    tail = mask & (from_end <= offset)
-                    n_tail = int(tail.sum().item())
-                    if n_tail > 0:
-                        tail_correct = int(
-                            ((preds == batch.y) & tail).sum().item()
-                        )
-                        self.tracker.log_metric(
-                            f"{prefix}_offset-tokens-accuracy",
-                            tail_correct / n_tail,
-                            n_tail,
-                        )
+            if offset:
+                # Rank real targets from the end (1 = last); the final
+                # ``offset`` ranks are the model's next-``offset``
+                # predictions. Mean over those positions, each predicted
+                # token weighted equally.
+                from_end = mask.flip(1).long().cumsum(dim=1).flip(1)
+                tail = mask & (from_end <= offset)
+                n_tail = int(tail.sum().item())
+                if n_tail > 0:
+                    tail_correct = int(
+                        ((preds == batch.y) & tail).sum().item()
+                    )
+                    self.tracker.log_metric(
+                        f"{prefix}_offset-tokens-accuracy",
+                        tail_correct / n_tail,
+                        n_tail,
+                    )
 
         # The tracker ignores the train prefix; validation predictions are
         # buffered for epoch-end corpus ROUGE/BLEU.

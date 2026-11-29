@@ -122,6 +122,7 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
     strategy._batch_i = 0
     strategy._batch_steps_i = 0
     strategy._total_steps_i = 0
+    strategy.dataset_offset = None
     return strategy, tracker
 
 
@@ -306,6 +307,42 @@ def test_offset_tokens_accuracy_skipped_without_offset() -> None:
 
     assert "val_last-token-accuracy" in tracker.metrics
     assert "val_offset-tokens-accuracy" not in tracker.metrics
+
+
+def test_offset_tokens_accuracy_uses_bound_offset_without_padding() -> None:
+    """An explicit dataset offset scores the tail even with no padded target."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    strategy.dataset_offset = 2
+    y = torch.tensor([[0, 1, 2, 3], [1, 2, 3, 0]])
+    batch = TextSequenceBatch(
+        id=torch.tensor([1.0, 2.0]),
+        x=torch.full_like(y, 7),
+        y=y,
+        mask=torch.ones(2, 4, dtype=torch.bool),
+        target_mask=torch.ones(2, 4, dtype=torch.bool),  # no padding at all
+    )
+    strategy.model.logits = _make_logits(y)
+    # Row 1 misses both tail positions; row 0 gets both.
+    _make_wrong(strategy.model.logits, 1, 3, int(y[1, 3]))
+    _make_wrong(strategy.model.logits, 1, 2, int(y[1, 2]))
+
+    strategy.validation_step(batch)
+
+    accuracy, weight = tracker.metrics["val_offset-tokens-accuracy"]
+    assert accuracy == pytest.approx(0.5)
+    assert weight == 4
+
+
+def test_bind_dataset_reads_offset_from_dataset_or_config() -> None:
+    strategy, _ = _make_strategy(loss_value=0.5)
+    strategy.dataset_offset = None
+
+    strategy.bind_dataset(type("D", (), {"offset": 3})())
+    assert strategy.dataset_offset == 3
+
+    config = type("C", (), {"offset": 5})()
+    strategy.bind_dataset(type("D", (), {"config": config})())
+    assert strategy.dataset_offset == 5
 
 
 def test_log_text_metrics_weights_by_target_mask() -> None:

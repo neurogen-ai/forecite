@@ -47,6 +47,8 @@ class Strategy(Protocol[T_Batch]):
 
     def flush_metrics(self) -> None: ...
 
+    def bind_dataset(self, dataset: Any) -> None: ...
+
     def showcase(self, *, dataset: Any, epoch: int | None = None) -> None: ...
 
     def close(self) -> None: ...
@@ -191,6 +193,16 @@ class BaseStrategy(ABC, Generic[T_Batch]):
 
         Strategies that compute metrics on a background worker override this
         so the engine can drain them before ``report``/``clear``.
+        """
+        return
+
+    def bind_dataset(self, dataset: Any) -> None:  # noqa: ARG002
+        """Record the dataset the run draws batches from (default: nothing).
+
+        Called by the engine before training so a strategy can read
+        dataset-level config the batch does not carry. Text-sequence
+        strategies override this to capture ``dataset.offset`` for their
+        offset-token metrics.
         """
         return
 

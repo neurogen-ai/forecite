@@ -129,6 +129,19 @@ class Engine[T_Batch: _HasBatchSize]:
         return int(seq.shape[0])
 
     @staticmethod
+    def _bind_dataset(loader: DataLoader[T_Batch], strategy: object) -> None:
+        """Hand the dataset to a strategy that reads dataset-level config.
+
+        ``TextSequenceStrategy`` uses this to capture ``dataset.offset`` for
+        its offset-token metrics, which the batch cannot carry once the
+        target borrows right context instead of padding its tail. No-op for
+        strategies without the hook.
+        """
+        bind = getattr(strategy, "bind_dataset", None)
+        if callable(bind):
+            bind(getattr(loader, "dataset", None))
+
+    @staticmethod
     def _set_dataset_epoch(loader: DataLoader[T_Batch], epoch: int) -> None:
         """Tell an epoch-aware dataset which virtual epoch it is drawing.
 
@@ -145,6 +158,7 @@ class Engine[T_Batch: _HasBatchSize]:
         strategy = self.experiment.strategy
         strategy.start_epoch(epoch=epoch)
         self._set_dataset_epoch(self.experiment.train_loader, epoch)
+        self._bind_dataset(self.experiment.train_loader, strategy)
 
         self._reset(
             0,
@@ -177,6 +191,7 @@ class Engine[T_Batch: _HasBatchSize]:
         loader = loader or self.experiment.val_loader
         strategy = self.experiment.strategy
         self._set_dataset_epoch(loader, epoch)
+        self._bind_dataset(loader, strategy)
 
         self._reset(
             1,
