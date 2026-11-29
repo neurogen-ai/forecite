@@ -9,6 +9,7 @@ is restored from the checkpoint.
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,8 +19,10 @@ from torch.utils.data import DataLoader, Dataset, RandomSampler
 
 import neurogen.training.engine as engine_module
 from neurogen.data.datasets.truncation import random_truncation_offset
-from neurogen.training.checkpointing.rng import capture_rng_state, restore_rng_state
+from neurogen.training.checkpointing import Checkpoint
+from neurogen.training.checkpointing.rng import restore_rng_state
 from neurogen.training.engine import Engine
+from neurogen.training.pipeline.train import _log_resume_context
 
 
 class _EpochCounter:
@@ -217,3 +220,49 @@ def test_dedicated_generator_keeps_base_seed_off_global_rng() -> None:
     sampler_only = torch.get_rng_state()
 
     assert torch.equal(with_generator, sampler_only)
+
+
+def test_resume_logging_reports_seed_and_rng_state(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = SimpleNamespace(load_id="run-x", load_epoch=3, model_only=False)
+    exp = SimpleNamespace(seed=7)
+    checkpoint = Checkpoint(
+        model={}, optimizer=None, scheduler=None, epoch=3, rng={"torch_cpu": None}
+    )
+
+    with caplog.at_level(
+        logging.INFO, logger="neurogen.training.pipeline.train"
+    ):
+        _log_resume_context(
+            job=job, exp=exp, checkpoint=checkpoint, start_epoch=4
+        )
+
+    assert "run_id=run-x" in caplog.text
+    assert "start_epoch=4" in caplog.text
+    assert "seed=7" in caplog.text
+    assert "rng_state=restored" in caplog.text
+
+
+def test_resume_logging_warns_when_rng_absent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    job = SimpleNamespace(load_id="run-y", load_epoch=1, model_only=True)
+    exp = SimpleNamespace(seed=None)
+    checkpoint = Checkpoint(
+        model={}, optimizer=None, scheduler=None, epoch=1, rng=None
+    )
+
+    with caplog.at_level(
+        logging.INFO, logger="neurogen.training.pipeline.train"
+    ):
+        _log_resume_context(
+            job=job, exp=exp, checkpoint=checkpoint, start_epoch=2
+        )
+
+    assert "rng_state=absent" in caplog.text
+    assert any(
+        record.levelno == logging.WARNING for record in caplog.records
+    )
+    assert "no RNG state" in caplog.text
+    assert "seed None" in caplog.text

@@ -17,7 +17,11 @@ from neurogen.runtime.base import RunResult
 from neurogen.runtime.mlflow_auth import check_tracking_access
 from neurogen.runtime.run_lifecycle import set_run_name
 from neurogen.training.callbacks.early_stop import EarlyStopConfig, EarlyStopper
-from neurogen.training.checkpointing import CheckpointRef, restore_rng_state
+from neurogen.training.checkpointing import (
+    Checkpoint,
+    CheckpointRef,
+    restore_rng_state,
+)
 from neurogen.training.checkpointing.base import ExperimentFileStore
 from neurogen.training.engine import Engine, ProgressBars
 from neurogen.training.tracking.best_metrics import seed_best_from_history
@@ -140,6 +144,42 @@ def _resolve_start_epoch(job: TrainJob) -> int:
     if job.load_epoch is not None:
         return job.load_epoch + 1
     return 1
+
+
+def _log_resume_context(
+    *,
+    job: TrainJob,
+    exp: Any,
+    checkpoint: Checkpoint,
+    start_epoch: int,
+) -> None:
+    """Log the seed/epoch context of a checkpoint resume.
+
+    A resume only reproduces the original run when the experiment seed and
+    the checkpointed RNG state line up; this line makes both discoverable so
+    a silent divergence (edited experiment, different seed) can be spotted in
+    the run log. A checkpoint without the optional RNG payload logs a warning
+    because sampling restarts from the base seed.
+    """
+    seed = getattr(exp, "seed", None)
+    logger.info(
+        "Resume: run_id=%s checkpoint_epoch=%d start_epoch=%d seed=%s "
+        "model_only=%s rng_state=%s",
+        job.load_id,
+        job.load_epoch,
+        start_epoch,
+        seed,
+        job.model_only,
+        "restored" if checkpoint.rng is not None else "absent",
+    )
+    if checkpoint.rng is None:
+        logger.warning(
+            "Resume: checkpoint run_id=%s epoch=%d has no RNG state; "
+            "sampling restarts from seed %s",
+            job.load_id,
+            job.load_epoch,
+            seed,
+        )
 
 
 def _effective_early_stop_config(
@@ -464,6 +504,12 @@ def run_train_pipeline(
                     scheduler=checkpoint.scheduler,
                 )
             restore_rng_state(checkpoint.rng)
+            _log_resume_context(
+                job=job,
+                exp=exp,
+                checkpoint=checkpoint,
+                start_epoch=_resolve_start_epoch(job),
+            )
 
         mlflow.set_tracking_uri(job.env.tracking_uri)
         check_tracking_access(job.env.tracking_uri)
