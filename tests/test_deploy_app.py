@@ -15,16 +15,17 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from neurogen import __version__
 from neurogen.apps import deploy
 from neurogen.cli import app as cli_app
 from neurogen.project import Project
 
 runner = CliRunner()
 
-WHEEL_NAME = "neurogen-0.1.0-py3-none-any.whl"
+WHEEL_NAME = f"neurogen-{__version__}-py3-none-any.whl"
 
 
-def _write_wheel(directory: Path, version: str = "0.1.0") -> Path:
+def _write_wheel(directory: Path, version: str = __version__) -> Path:
     """Write a minimal wheel whose core metadata names ``version``."""
     directory.mkdir(parents=True, exist_ok=True)
     wheel = directory / f"neurogen-{version}-py3-none-any.whl"
