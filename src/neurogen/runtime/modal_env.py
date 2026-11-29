@@ -30,11 +30,15 @@ def remote_tracking_uri(env: Env, cfg: ModalRuntimeConfig) -> str:
     if cfg.tracking_uri:
         return cfg.tracking_uri
     uri = env.tracking_uri
+    scheme = urlparse(uri).scheme
     host = urlparse(uri).hostname
-    if host in ("127.0.0.1", "localhost"):
+    # sqlite/file URIs are local to the dispatching machine and cannot be
+    # opened from a Modal container; loopback HTTP is unreachable for the
+    # same reason.
+    if scheme in ("sqlite", "file") or host in ("127.0.0.1", "localhost"):
         raise ValueError(
             "Modal runs need a network-reachable MLflow tracking URI. "
-            f"env.tracking_uri resolves to loopback {uri!r}; set "
+            f"env.tracking_uri resolves to local-only {uri!r}; set "
             "[runtime.modal].tracking_uri in config.toml to a remote "
             "tracking server."
         )

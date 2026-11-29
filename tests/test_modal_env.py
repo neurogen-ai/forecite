@@ -61,6 +61,12 @@ def test_remote_tracking_uri_rejects_loopback_host() -> None:
             remote_tracking_uri(_env(tracking_uri=uri), _cfg())
 
 
+def test_remote_tracking_uri_rejects_local_store_schemes() -> None:
+    for uri in ("sqlite:///mlflow.db", "file:///tmp/mlruns"):
+        with pytest.raises(ValueError, match="network-reachable"):
+            remote_tracking_uri(_env(tracking_uri=uri), _cfg())
+
+
 def test_remote_tracking_uri_override_wins_over_loopback() -> None:
     cfg = _cfg(tracking_uri="https://mlflow.example.com")
     assert remote_tracking_uri(_env(), cfg) == "https://mlflow.example.com"
