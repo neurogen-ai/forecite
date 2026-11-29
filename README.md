@@ -67,6 +67,7 @@ demo/
 ├── README.md
 └── demo/
     ├── __init__.py
+    ├── config/example.py       # project instance config for the example
     ├── experiments/example.py  # the importable example experiment
     ├── models/tiny.py
     ├── datasets/tiny.py
@@ -81,7 +82,9 @@ table in `pyproject.toml`. The CLI walks up from the working directory to find
 one, prepends the project root to `sys.path`, and imports the experiment
 directly as `<package>.experiments.<name>`. There is no plugin registry and no
 editable install: drop a module under `demo/models/` and import it from an
-experiment module.
+experiment module. Project instance configs live under `demo/config/`; the
+generated example imports `demo.config.example`, and `--config-file` can
+override that module for a single run.
 
 `--project PATH` overrides discovery. `-e`/`--experiment` accepts four forms:
 

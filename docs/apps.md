@@ -215,12 +215,14 @@ through the experiment's configured processor (local, MLflow store, or S3).
 `--runtime` to select the execution backend (overrides `[runtime].default`).
 
 `--config-file <path>` runs the experiment against a caller-selected instance
-config instead of the tracked base config under
-`src/neurogen/config/experiment_configs/`. The file's bytes are carried on the `TrainJob`,
-exec-and-pinned in place of the base config module for the run (so the
-experiment file's hardcoded config import resolves to them), and logged onto
-the run as the `config_override.py` artifact next to `experiment.py`. A path
-that is not a file raises a parameter error. This is how `tune` feeds each
+config instead of the base config module. The path is resolved relative to the
+current working directory. For a builtin experiment the base config lives under
+`src/neurogen/config/experiment_configs/`; for a project experiment it lives at
+`<project_root>/<package>/config/<stem>.py`. The file's bytes are carried on
+the `TrainJob`, exec-and-pinned in place of the base config module for the run
+(so the experiment file's hardcoded config import resolves to them), and logged
+onto the run as the `config_override.py` artifact next to `experiment.py`. A
+path that is not a file raises a parameter error. This is how `tune` feeds each
 temp config to its train launches; it can also be used directly for a one-off
 run against a hand-written config variant.
 

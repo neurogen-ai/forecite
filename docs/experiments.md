@@ -144,8 +144,13 @@ a `TextSequenceStrategy`, so they run with no project once a source is staged.
 - `rhae_gen_base.py` - the generative-base variant (`RHAEGenBase`).
 - `rhlm.py` - text language-model experiment (`RH_LM`) over tokenised text.
 
-Each experiment pairs with a shipped default config in
-`src/neurogen/config/experiment_configs/`; copy one into a project to edit it.
+Each builtin experiment pairs with a shipped default config in
+`src/neurogen/config/experiment_configs/`. A project experiment's instance
+config lives at `<project_root>/<package>/config/<stem>.py` and is imported as
+`<package>.config.<stem>`. `neurogen init` scaffolds a project `config/`
+package with an `example.py` config module; copy that layout for a custom
+experiment. `--config-file` overrides the base config for one run and accepts a
+path relative to the current working directory.
 
 `rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
 their runs land in one MLflow experiment namespace. That is deliberate: the
