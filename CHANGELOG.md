@@ -3,6 +3,31 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
+## 0.2.0
+
+Deterministic resume. A resumed run continues the original random streams
+instead of restarting from the experiment seed.
+
+- Checkpoints carry the main-process RNG state (torch CPU and CUDA, python
+  `random`, numpy) in a new optional `Checkpoint.rng` field, captured at save
+  time and restored before `Engine.fit`, so sampler order and dropout continue
+  where the run left off.
+- `Checkpoint.rng` defaults to `None`, so checkpoints written before the field
+  existed still load. Such a resume restarts sampling from the base seed and
+  logs a warning.
+- Each DataLoader gets a dedicated `torch.Generator`, so the multiprocessing
+  `_base_seed` draw stays out of the global RNG and a resume does not shift the
+  sampler stream by one draw.
+- `TextSequenceDataset` derives the `truncate_method="random"` offset from
+  `(trunc_seed, epoch, sample index)` instead of a per-worker global draw. The
+  engine calls `Dataset.set_epoch` before each epoch and shares the epoch with
+  persistent workers through a `multiprocessing.Value`, so worker RNG state is
+  not captured.
+- `trunc_seed` propagates to the copies returned by `with_bounds` and
+  `with_config`.
+- A resume logs the run id, checkpoint epoch, start epoch, seed, and whether
+  the checkpoint carried RNG state.
+
 ## 0.1.0
 
 First public release, published to PyPI as `neurogen`.
