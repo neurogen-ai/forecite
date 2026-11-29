@@ -17,7 +17,7 @@ from neurogen.runtime.base import RunResult
 from neurogen.runtime.mlflow_auth import check_tracking_access
 from neurogen.runtime.run_lifecycle import set_run_name
 from neurogen.training.callbacks.early_stop import EarlyStopConfig, EarlyStopper
-from neurogen.training.checkpointing import CheckpointRef
+from neurogen.training.checkpointing import CheckpointRef, restore_rng_state
 from neurogen.training.checkpointing.base import ExperimentFileStore
 from neurogen.training.engine import Engine, ProgressBars
 from neurogen.training.tracking.best_metrics import seed_best_from_history
@@ -113,6 +113,22 @@ def _load_experiment_with_override(
             dict(declared) if isinstance(declared, dict) else None
         )
     return exp, top_directions
+
+
+def _install_rng_isolation(exp: Any) -> None:
+    """Keep multiprocessing worker seeding out of the process-global RNG.
+
+    ``DataLoader`` draws ``_base_seed`` from the global torch RNG when a
+    multiprocessing iterator is built. A resumed run builds a new iterator,
+    so that draw would shift the sampler stream by one RNG step. Giving each
+    loader a dedicated generator keeps the main-process RNG purely sampler +
+    model, matching the checkpointed state.
+    """
+    seed = getattr(exp, "seed", None)
+    if seed is None:
+        return
+    for loader in (exp.train_loader, exp.val_loader):
+        loader.generator = torch.Generator().manual_seed(seed)
 
 
 def _resolve_start_epoch(job: TrainJob) -> int:
@@ -417,6 +433,7 @@ def run_train_pipeline(
         exp, top_directions = _load_experiment_with_override(
             job, path, runtime, env=job.env
         )
+        _install_rng_isolation(exp)
 
         if runtime.compile_mode:
             print(f'compiling with {runtime.compile_mode}')
@@ -443,6 +460,7 @@ def run_train_pipeline(
                     optimizer=checkpoint.optimizer,
                     scheduler=checkpoint.scheduler,
                 )
+            restore_rng_state(checkpoint.rng)
 
         mlflow.set_tracking_uri(job.env.tracking_uri)
         check_tracking_access(job.env.tracking_uri)

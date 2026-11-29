@@ -19,7 +19,7 @@ from torch.utils.data import DataLoader
 from neurogen.config.experiment import Experiment
 from neurogen.config.runtime import RunContext
 from neurogen.training.callbacks.early_stop import EarlyStopper
-from neurogen.training.checkpointing import Checkpoint
+from neurogen.training.checkpointing import Checkpoint, capture_rng_state
 from neurogen.training.tracking.best_metrics import BestState, update_best
 from neurogen.training.tracking.log_lrs import log_lrs
 from neurogen.utils.logging import setup_logger
@@ -261,6 +261,7 @@ class Engine[T_Batch: _HasBatchSize]:
                     optimizer=strategy.optimizer.state_dict(),
                     scheduler=strategy.scheduler.state_dict(),
                     epoch=epoch,
+                    rng=capture_rng_state(),
                 )
                 _ = self.experiment.checkpoints.save(
                     state=state, run_id=run_id

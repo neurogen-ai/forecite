@@ -70,6 +70,7 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
             slim_state["optimizer"] = state.optimizer
         if self.include_scheduler:
             slim_state["scheduler"] = state.scheduler
+        slim_state["rng"] = state.rng
         return slim_state
 
     def _load_raw(self, path: Path, map_location: torch.device) -> Checkpoint:
@@ -81,6 +82,7 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
             optimizer=raw.get("optimizer"),
             scheduler=raw.get("scheduler"),
             epoch=raw["epoch"],
+            rng=raw.get("rng"),
         )
 
     def save(self, *, state: Checkpoint, run_id: str) -> str:

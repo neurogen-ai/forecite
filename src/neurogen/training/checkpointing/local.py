@@ -60,4 +60,5 @@ class LocalCheckpointProcessor(CheckpointProcessor):
             optimizer=raw.get("optimizer"),
             scheduler=raw.get("scheduler"),
             epoch=raw["epoch"],
+            rng=raw.get("rng"),
         )

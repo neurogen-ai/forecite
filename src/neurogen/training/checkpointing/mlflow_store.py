@@ -61,6 +61,7 @@ class MlflowCheckpointProcessor(CheckpointProcessor, ExperimentFileStore):
             slim_state["optimizer"] = state.optimizer
         if self.include_scheduler:
             slim_state["scheduler"] = state.scheduler
+        slim_state["rng"] = state.rng
 
         path = self._local_path(run_id, state.epoch)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,6 +104,7 @@ class MlflowCheckpointProcessor(CheckpointProcessor, ExperimentFileStore):
             optimizer=raw.get("optimizer"),
             scheduler=raw.get("scheduler"),
             epoch=raw["epoch"],
+            rng=raw.get("rng"),
         )
 
     def save_experiment_file(self, *, path: Path) -> None:

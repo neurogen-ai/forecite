@@ -13,6 +13,7 @@ class Checkpoint(NamedTuple):
     optimizer: dict[str, Any] | None
     scheduler: dict[str, Any] | None
     epoch: int
+    rng: dict[str, Any] | None = None
 
 
 class CheckpointRef(NamedTuple):
