@@ -605,9 +605,10 @@ def test_with_config_returns_distinct_dataset(monkeypatch) -> None:
         TextSequenceDatasetConfig,
     )
 
-    def fake_init(self, *, config, source):
+    def fake_init(self, *, config, source, trunc_seed=0):
         self.config = config
         self.source = source
+        self.trunc_seed = trunc_seed
 
     monkeypatch.setattr(TextSequenceDataset, "__init__", fake_init)
 
@@ -616,6 +617,7 @@ def test_with_config_returns_distinct_dataset(monkeypatch) -> None:
         loc="dummy", name="val", x=["a"], max_len=8, pad_token_id=0
     )
     original.source = object()
+    original.trunc_seed = 9
 
     copy = original.with_config(pad=False, truncate=False, silent=True)
 
@@ -625,6 +627,7 @@ def test_with_config_returns_distinct_dataset(monkeypatch) -> None:
     assert copy.config.silent is True
     assert copy.config.name == "val"
     assert copy.source is original.source
+    assert copy.trunc_seed == 9
     assert original.config.pad is True
     assert original.config.truncate is True
 
