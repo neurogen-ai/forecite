@@ -1,4 +1,4 @@
-# Neurogen 0.3 proposal: Modal config cleanup
+# Neurogen 0.x proposal: Modal config cleanup
 
 Status: proposed. Depends on 0.1.
 

@@ -1,4 +1,4 @@
-# Neurogen 0.2 proposal: custom code on Modal images
+# Neurogen 0.x proposal: custom code on Modal images
 
 Status: proposed. Depends on 0.1.0. This doc presents a recommended shape plus
 the alternatives and tradeoffs, so the owner can decide before implementation.
