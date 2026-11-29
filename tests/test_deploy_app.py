@@ -28,15 +28,9 @@ def _write_wheel(directory: Path, version: str = "0.1.0") -> Path:
     """Write a minimal wheel whose core metadata names ``version``."""
     directory.mkdir(parents=True, exist_ok=True)
     wheel = directory / f"neurogen-{version}-py3-none-any.whl"
-    metadata = (
-        "Metadata-Version: 2.1\n"
-        "Name: neurogen\n"
-        f"Version: {version}\n"
-    )
+    metadata = f"Metadata-Version: 2.1\nName: neurogen\nVersion: {version}\n"
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr(
-            f"neurogen-{version}.dist-info/METADATA", metadata
-        )
+        archive.writestr(f"neurogen-{version}.dist-info/METADATA", metadata)
     return wheel
 
 
@@ -117,7 +111,10 @@ def _source_root(tmp_path: Path) -> Path:
 def test_shim_path_is_rooted_in_the_resolved_project(tmp_path: Path) -> None:
     root = _project(tmp_path)
     project = Project(
-        root=root, package="demo", experiments="demo.experiments", marker=root / "neurogen.toml"
+        root=root,
+        package="demo",
+        experiments="demo.experiments",
+        marker=root / "neurogen.toml",
     )
     assert deploy.shim_path(project) == (root / deploy.SHIM_NAME).resolve()
 
