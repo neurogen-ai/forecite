@@ -5,9 +5,10 @@ logic the unit tests exercise (plans/releases/0.1.md section 9):
 
 ``version``
     Fail when ``pyproject.toml`` declares a version that a reachable release
-    tag already used. Run on pull requests and pushes to ``main`` so a
-    forgotten version bump cannot land. A repository with no release tag
-    passes, because the first release has nothing to compare against.
+    tag already used, unless the checkout commit is that tag. Run on pull
+    requests and pushes to ``main`` so a forgotten version bump cannot land.
+    A repository with no release tag passes, because the first release has
+    nothing to compare against.
 
 ``tag``
     Fail when the checkout commit carries no release tag, or carries one whose
@@ -103,20 +104,31 @@ def _git_tags(repo: Path, *args: str) -> list[str]:
 
 
 def check_version_not_released(
-    version: str, released_versions: Sequence[str]
+    version: str,
+    released_versions: Sequence[str],
+    tagged_versions: Sequence[str] = (),
 ) -> GuardResult:
     """Decide whether ``version`` may be published as the next release.
 
     ``released_versions`` holds the versions already reachable as tags, in any
-    order.
+    order. ``tagged_versions`` holds the versions tagged at the checkout commit
+    (a subset of ``released_versions``).
 
+    - the checkout commit is tagged with ``version``: pass, the tag and the
+      manifest are already in lockstep, so this is the release commit
     - no released version: pass, this would be the first release
-    - ``version`` equals the newest released version: fail, the version was not
-      bumped since the last release
+    - ``version`` equals the newest released version but the checkout commit is
+      not that tag: fail, the version was not bumped since the last release
     - ``version`` equals an older released version: fail, a released version
       must be unique
     - otherwise: pass
     """
+    if version in tagged_versions:
+        return GuardResult(
+            True,
+            f"checkout commit is tagged {release_tag(version)}, matching "
+            f"[project].version {version}",
+        )
     if not released_versions:
         return GuardResult(
             True,
@@ -237,7 +249,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     version = read_project_version(args.pyproject)
     if args.command == "version":
         result = check_version_not_released(
-            version, reachable_release_versions(args.repo)
+            version,
+            reachable_release_versions(args.repo),
+            commit_release_versions(args.repo),
         )
     else:
         result = check_commit_tag_matches_version(

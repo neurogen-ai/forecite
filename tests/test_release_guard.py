@@ -136,6 +136,21 @@ class TestVersionGuard:
         descending = guard.check_version_not_released("1.0.0", ["2.0.0", "1.0.0"])
         assert not ascending.ok and not descending.ok
 
+    def test_tagged_at_the_checkout_commit_passes(self) -> None:
+        """The release commit is tagged with its own version; that is not a
+        forgotten bump, so the guard is satisfied."""
+        result = guard.check_version_not_released("0.1.0", ["0.1.0"], ["0.1.0"])
+        assert result.ok, result.reason
+        assert "tagged v0.1.0" in result.reason
+
+    def test_shared_version_with_a_later_tag_still_fails(self) -> None:
+        """A tag at the checkout commit only excuses that same version."""
+        result = guard.check_version_not_released(
+            "1.0.0", ["1.0.0", "1.1.0"], ["1.1.0"]
+        )
+        assert not result.ok
+        assert "already released" in result.reason
+
     def test_prerelease_tags_are_not_releases(self) -> None:
         assert guard.release_versions(
             ["v1.0.0", "v1.0.0-rc1", "release-1", "v2.0.0", "0.9.0"]
@@ -228,10 +243,23 @@ class TestCommitVersions:
 
 
 class TestMainExitCodes:
-    def test_version_guard_fails_when_the_version_is_still_tagged(
+    def test_version_guard_passes_when_the_checkout_commit_is_tagged(
         self, repo: Path
     ) -> None:
         _git(repo, "tag", "v1.0.0")
+        pyproject = _write_pyproject(repo, "1.0.0")
+        code = guard.main(
+            ["--pyproject", str(pyproject), "version", "--repo", str(repo)]
+        )
+        assert code == 0
+
+    def test_version_guard_fails_when_an_ancestor_holds_the_version(
+        self, repo: Path
+    ) -> None:
+        _git(repo, "tag", "v1.0.0")
+        (repo / "next.txt").write_text("next\n", encoding="utf-8")
+        _git(repo, "add", "next.txt")
+        _git(repo, "commit", "-q", "-m", "next")
         pyproject = _write_pyproject(repo, "1.0.0")
         code = guard.main(
             ["--pyproject", str(pyproject), "version", "--repo", str(repo)]
