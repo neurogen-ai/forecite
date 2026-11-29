@@ -140,7 +140,8 @@ in the MLflow UI.
 
 The image carries the builtin framework and pinned torch only. Packaging a
 **user project** into the image is not part of 0.1; that is the subject of the
-[0.2 proposal](plans/releases/0.2.md). A project experiment still runs locally
+[custom-code-on-Modal plan](plans/releases/modal-custom-code.md). A project
+experiment still runs locally
 (`--runtime local`). Re-deploy after changing `neurogen` itself; a project code
 change does not reach the builtin image. `--wheel PATH` installs a prebuilt
 `neurogen` wheel instead of building one from the checkout.
@@ -169,7 +170,7 @@ neurogen/
 │       └── utils/
 ├── plans/
 │   ├── legacy/                 # archived pre-0.1 plans
-│   └── releases/               # 0.1.md (this release), 0.2.md, and 0.3.md
+│   └── releases/               # feature plans; shipped plans move to archive/
 └── tests/
 ```
 
@@ -187,5 +188,6 @@ neurogen/
 - [CHANGELOG.md](CHANGELOG.md) — releases, starting at 0.1.0.
 - [docs/](docs/index.md) — apps, experiments, data pipeline, and training
   internals.
-- [plans/releases/0.1.md](plans/releases/0.1.md) — this release's plan.
+- [plans/releases/archive/0.1.md](plans/releases/archive/0.1.md) - the 0.1.0
+  release plan.
 - [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-0.1 history.
