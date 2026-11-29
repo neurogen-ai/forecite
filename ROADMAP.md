@@ -30,6 +30,14 @@ code does not run on Modal. The deployed image carries the builtins only. Full
 details are in
 [`plans/releases/archive/0.1.md`](plans/releases/archive/0.1.md).
 
+### 0.2.0 - deterministic resume
+
+A resumed run continues the original random streams instead of restarting from
+the experiment seed. Checkpoints carry the main-process RNG state, each loader
+gets its own generator, and the random truncation offset is derived from
+`(trunc_seed, epoch, index)` rather than a worker RNG draw. Full details are in
+[`plans/releases/archive/0.2.0.md`](plans/releases/archive/0.2.0.md).
+
 ## Active plans
 
 ### Custom code on Modal images
