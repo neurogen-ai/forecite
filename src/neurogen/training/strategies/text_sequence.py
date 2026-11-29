@@ -102,10 +102,12 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
     ) -> None:
         """Log one batch's text metrics.
 
-        Perplexity and token accuracy are cheap and computed inline. The
-        expensive corpus metrics (ROUGE, BLEU) are validation-only and owned
-        by the tracker: the batch's predictions are handed over for buffering
-        and scored at the epoch boundary in
+        Perplexity and token accuracy are cheap and computed inline, along
+        with the tail accuracies (``last-token`` and, when the batch carries
+        an offset target, ``offset-tokens``). The expensive corpus metrics
+        (ROUGE, BLEU) are validation-only and owned by the tracker: the
+        batch's predictions are handed over for buffering and scored at the
+        epoch boundary in
         :meth:`~training.tracking.text_autoencoder_tracker.TextAutoencoderTracker.calc_metrics`.
         """
         with torch.no_grad():
@@ -128,6 +130,64 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         self.tracker.log_metric(
             f"{prefix}_token_accuracy", correct / n_tokens, n_tokens
         )
+
+        # Tail accuracies. ``mask`` is the target mask, so only "predicted"
+        # (real target) positions count: input-only positions and an offset
+        # target's dropped tail never enter these numbers.
+        n_rows = int(mask.shape[0])
+        target_counts = mask.sum(dim=1)
+        has_target = target_counts > 0
+        n_scored_rows = int(has_target.sum().item())
+        if n_scored_rows > 0:
+            row_idx = torch.arange(n_rows, device=preds.device)
+            # Index of the final real target per row, read from the mask
+            # itself so any padding layout (not just a contiguous tail) is
+            # respected. Rows with no target fall back to position 0 and are
+            # masked out by ``has_target``.
+            last_idx = (
+                mask.shape[1]
+                - 1
+                - mask.flip(1).long().argmax(dim=1)
+            )
+            last_hit = (
+                preds[row_idx, last_idx] == batch.y[row_idx, last_idx]
+            ) & has_target
+            self.tracker.log_metric(
+                f"{prefix}_last-token-accuracy",
+                int(last_hit.sum().item()) / n_scored_rows,
+                n_scored_rows,
+            )
+
+            # ``TextSequenceDataset`` shifts the target left by
+            # ``dataset.config.offset`` and pads its tail, so a row's real
+            # target count drops by exactly the offset. That makes the offset
+            # recoverable from the batch even though the strategy never sees
+            # the dataset. A plain offset-0 autoencoder (no ``target_mask``)
+            # has no offset region to score.
+            if batch.target_mask is not None:
+                offset = int(
+                    (batch.mask.sum(dim=1) - target_counts)
+                    .clamp(min=0)
+                    .max()
+                    .item()
+                )
+                if offset > 0:
+                    # Rank real targets from the end (1 = last); the final
+                    # ``offset`` ranks are the model's next-``offset``
+                    # predictions. Mean over those positions, each predicted
+                    # token weighted equally.
+                    from_end = mask.flip(1).long().cumsum(dim=1).flip(1)
+                    tail = mask & (from_end <= offset)
+                    n_tail = int(tail.sum().item())
+                    if n_tail > 0:
+                        tail_correct = int(
+                            ((preds == batch.y) & tail).sum().item()
+                        )
+                        self.tracker.log_metric(
+                            f"{prefix}_offset-tokens-accuracy",
+                            tail_correct / n_tail,
+                            n_tail,
+                        )
 
         # The tracker ignores the train prefix; validation predictions are
         # buffered for epoch-end corpus ROUGE/BLEU.

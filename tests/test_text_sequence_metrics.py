@@ -214,6 +214,100 @@ def test_log_text_metrics_buffers_val_only_in_real_tracker() -> None:
     assert len(tracker._target_buffer) == 1
 
 
+def _offset_batch(*, real_targets: int, length: int = 4) -> TextSequenceBatch:
+    """Batch whose target drops ``length - real_targets`` trailing inputs.
+
+    The input mask is fully real, so the dropped tail is exactly the dataset
+    offset (``length - real_targets``).
+    """
+    y = torch.arange(real_targets).repeat(2, 1)
+    y = torch.nn.functional.pad(y, (0, length - real_targets), value=3)
+    target_mask = torch.zeros(2, length, dtype=torch.bool)
+    target_mask[:, :real_targets] = True
+    return TextSequenceBatch(
+        id=torch.tensor([1.0, 2.0]),
+        x=torch.full_like(y, 7),
+        y=y,
+        mask=torch.ones(2, length, dtype=torch.bool),
+        target_mask=target_mask,
+    )
+
+
+def _make_wrong(
+    logits: torch.Tensor, row: int, col: int, target: int
+) -> None:
+    """Force the argmax at ``(row, col)`` to a token other than ``target``."""
+    wrong = (int(target) + 1) % logits.shape[-1]
+    logits[row, col, :] = -1.0
+    logits[row, col, wrong] = 5.0
+
+
+def test_last_token_accuracy_uses_final_real_target() -> None:
+    """Only the final predicted token per row is scored."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    batch = _offset_batch(real_targets=3)
+    strategy.model.logits = _make_logits(batch.y)
+    # Wrong at row 1's final target (index 2); the earlier miss is ignored.
+    _make_wrong(strategy.model.logits, 1, 2, int(batch.y[1, 2]))
+
+    strategy.validation_step(batch)
+
+    accuracy, weight = tracker.metrics["val_last-token-accuracy"]
+    assert accuracy == pytest.approx(0.5)
+    assert weight == 2
+
+
+def test_last_token_is_found_from_the_mask() -> None:
+    """A padding gap must not be mistaken for the final predicted token."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    y = torch.tensor([[0, 1, 2], [3, 0, 1]])
+    # Row 0 has a real gap at index 1; the mask puts its last token at 2.
+    target_mask = torch.tensor([[True, False, True], [True, True, True]])
+    batch = TextSequenceBatch(
+        id=torch.tensor([1.0, 2.0]),
+        x=torch.full_like(y, 7),
+        y=y,
+        mask=target_mask.clone(),
+        target_mask=target_mask,
+    )
+    strategy.model.logits = _make_logits(y)
+    # Wrong at the padding gap (0, 1); if the count were used the metric
+    # would score this position instead of the real last token at (0, 2).
+    _make_wrong(strategy.model.logits, 0, 1, int(y[0, 1]))
+
+    strategy.validation_step(batch)
+
+    accuracy, weight = tracker.metrics["val_last-token-accuracy"]
+    assert accuracy == pytest.approx(1.0)
+    assert weight == 2
+
+
+def test_offset_tokens_accuracy_averages_last_offset_predictions() -> None:
+    """With offset 2 the last two real target positions are averaged."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+    batch = _offset_batch(real_targets=2)
+    strategy.model.logits = _make_logits(batch.y)
+    # Row 1 is wrong at its final target (index 1) and right at index 0:
+    # three of four scored tokens are correct.
+    _make_wrong(strategy.model.logits, 1, 1, int(batch.y[1, 1]))
+
+    strategy.validation_step(batch)
+
+    accuracy, weight = tracker.metrics["val_offset-tokens-accuracy"]
+    assert accuracy == pytest.approx(3 / 4)
+    assert weight == 4
+
+
+def test_offset_tokens_accuracy_skipped_without_offset() -> None:
+    """An offset-0 autoencoder has no offset region but still scores tails."""
+    strategy, tracker = _make_strategy(loss_value=0.5)
+
+    strategy.validation_step(_make_batch())
+
+    assert "val_last-token-accuracy" in tracker.metrics
+    assert "val_offset-tokens-accuracy" not in tracker.metrics
+
+
 def test_log_text_metrics_weights_by_target_mask() -> None:
     """An offset target pads its tail, so metrics follow ``target_mask``.
 
