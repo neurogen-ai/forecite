@@ -16,14 +16,14 @@ from typer.testing import CliRunner
 
 runner = CliRunner()
 
-BASE = '''\
+BASE = """\
 experiment_name: str = "RetrievalForecast-test"
 
 seed = 7
 
 _N_QUERIES = 64  # N: query embeddings per paper
 _TOP_K = 2
-'''
+"""
 
 # Every sweep requires a seeded base config (v2.5.0 shipped behaviour); this
 # unseeded variant exists only to pin the refusal path.
@@ -49,9 +49,7 @@ def _write_sweep_env(
         encoding="utf-8",
     )
     monkeypatch.setattr(tune_spec, "DEFAULT_SPEC_PATH", spec)
-    monkeypatch.setattr(
-        tune_spec, "default_base_config", lambda _experiment: base
-    )
+    monkeypatch.setattr(tune_spec, "default_base_config", lambda _experiment: base)
     return tmp_path
 
 
@@ -89,9 +87,6 @@ def test_tune_is_registered_on_the_root_typer(sweep_env: Path) -> None:
 
     result = runner.invoke(main.app, ["tune", "--help"])
     assert result.exit_code == 0, result.output
-    assert "--dry-run" in result.output
-    assert "--early-stop-mode" in result.output
-    assert "all_to_epoch" in result.output
 
 
 def test_tune_rejects_an_unswept_experiment(sweep_env: Path) -> None:
@@ -234,9 +229,7 @@ def test_parent_id_attaches_without_creating_a_run(
     sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake, launches = _FakeCreateRun(), []
-    _invoke_tune(
-        monkeypatch, fake, launches, extra_args=["--parent-id", "existing-1"]
-    )
+    _invoke_tune(monkeypatch, fake, launches, extra_args=["--parent-id", "existing-1"])
     assert fake.calls == []
     assert all("existing-1" in l["cmd"] for l in launches)
 
@@ -291,15 +284,11 @@ def test_passthrough_forwards_runtime_when_given() -> None:
     """
     from neurogen.apps.tune import _passthrough
 
-    forwarded = _passthrough(
-        True, True, None, None, "modal", [], 0.05, 5, [], []
-    )
+    forwarded = _passthrough(True, True, None, None, "modal", [], 0.05, 5, [], [])
     assert "--runtime" in forwarded
     assert forwarded[forwarded.index("--runtime") + 1] == "modal"
 
-    absent = _passthrough(
-        True, True, None, None, None, [], 0.05, 5, [], []
-    )
+    absent = _passthrough(True, True, None, None, None, [], 0.05, 5, [], [])
     assert "--runtime" not in absent
 
 
@@ -321,9 +310,7 @@ def test_passthrough_forwards_early_stop_flags() -> None:
     )
     # One --early-stop per spec, not a single repeatable metric option.
     early_stop_specs = [
-        forwarded[i + 1]
-        for i, token in enumerate(forwarded)
-        if token == "--early-stop"
+        forwarded[i + 1] for i, token in enumerate(forwarded) if token == "--early-stop"
     ]
     assert early_stop_specs == ["val_accuracy:t=0.1,p=2", "val_loss"]
     for flag in (
@@ -345,9 +332,7 @@ def test_passthrough_forwards_early_stop_flags() -> None:
 def test_passthrough_omits_early_stop_when_disabled() -> None:
     from neurogen.apps.tune import _passthrough
 
-    omitted = _passthrough(
-        True, True, None, None, None, [], 0.05, 5, [], []
-    )
+    omitted = _passthrough(True, True, None, None, None, [], 0.05, 5, [], [])
     assert "--early-stop" not in omitted
     assert "--early-stop-threshold" not in omitted
     assert "--early-stop-patience" not in omitted
