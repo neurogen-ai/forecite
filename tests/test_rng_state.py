@@ -8,8 +8,10 @@ not captured; see ``checkpointing/rng.py``.
 from __future__ import annotations
 
 import random
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 
 from neurogen.training.checkpointing import (
@@ -21,6 +23,7 @@ from neurogen.training.checkpointing.rng import (
     capture_rng_state,
     restore_rng_state,
 )
+from neurogen.training.pipeline.train import _install_rng_isolation
 
 
 def test_restore_none_is_noop() -> None:
@@ -92,3 +95,41 @@ def test_local_checkpoint_persists_rng(tmp_path) -> None:
     _ = torch.rand(10)
     restore_rng_state(loaded.rng)
     assert torch.equal(torch.rand(5), expected)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_restore_after_cuda_map_location() -> None:
+    """A checkpoint loaded with ``map_location=cuda`` moves the RNG
+    ByteTensors off CPU; restore must coerce them back or
+    ``torch.set_rng_state`` raises ``TypeError``."""
+    torch.manual_seed(11)
+    state = capture_rng_state()
+    moved: dict[str, object] = {
+        "torch_cpu": state["torch_cpu"].cuda(),
+        "python": state["python"],
+        "torch_cuda": [s.cuda() for s in state.get("torch_cuda", [])],
+    }
+    if "numpy" in state:
+        moved["numpy"] = state["numpy"]
+
+    restore_rng_state(moved)  # type: ignore[arg-type]
+
+
+def test_install_rng_isolation_sets_generator_and_trunc_seed() -> None:
+    dataset = SimpleNamespace(trunc_seed=0)
+    loader = SimpleNamespace(dataset=dataset, generator=None)
+    exp = SimpleNamespace(seed=42, train_loader=loader, val_loader=loader)
+
+    _install_rng_isolation(exp)
+
+    assert isinstance(loader.generator, torch.Generator)
+    assert dataset.trunc_seed == 42
+
+
+def test_install_rng_isolation_noop_without_seed() -> None:
+    loader = SimpleNamespace(dataset=object(), generator=None)
+    exp = SimpleNamespace(seed=None, train_loader=loader, val_loader=loader)
+
+    _install_rng_isolation(exp)
+
+    assert loader.generator is None

@@ -43,11 +43,16 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     ``None`` (pre-field checkpoints) is a no-op. CUDA state is restored only
     when the device count matches, so a CPU resume from a GPU checkpoint (or
     vice versa) still runs.
+
+    Checkpoints are loaded with ``map_location=runtime.device``, which moves
+    the RNG ByteTensors off CPU; the state is coerced back to CPU here because
+    both ``torch.set_rng_state`` and ``torch.cuda.set_rng_state_all`` require
+    CPU tensors.
     """
     if state is None:
         return
 
-    torch.set_rng_state(state["torch_cpu"])
+    torch.set_rng_state(state["torch_cpu"].cpu())
     random.setstate(state["python"])
 
     try:
@@ -63,7 +68,7 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     if cuda_state is not None:
         devices = torch.cuda.device_count() if torch.cuda.is_available() else 0
         if devices and len(cuda_state) == devices:
-            torch.cuda.set_rng_state_all(cuda_state)
+            torch.cuda.set_rng_state_all([s.cpu() for s in cuda_state])
         else:
             logger.warning(
                 "Skipping CUDA RNG restore: checkpoint has %d device state(s), "
