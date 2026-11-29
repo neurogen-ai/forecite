@@ -324,7 +324,7 @@ def test_tracking_uri_and_artifact_loc_are_never_logged():
         (
             "checkpoints",
             {
-                "tracking_uri": "file:///tmp/mlruns",
+                "tracking_uri": "http://127.0.0.1:5000",
                 "artifact_loc": "/tmp/artifacts",
                 "include_optimizer": True,
             },

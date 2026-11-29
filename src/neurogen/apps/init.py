@@ -54,7 +54,7 @@ _CONFIG = """\
 # Machine and source defaults for this project. Builtin resources still resolve
 # from the installed neurogen package; this file only supplies local values.
 [env]
-tracking_uri = "./mlruns"
+tracking_uri = "http://127.0.0.1:5000"
 artifact_loc = "./artifacts"
 
 [source]
