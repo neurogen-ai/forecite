@@ -4,7 +4,7 @@ The distribution installs exactly one top-level package, ``neurogen``. No
 compatibility shim packages (``config``, ``data``, ``models``, ...) may exist
 in the source tree — they would recreate top-level pollution, cannot ship in
 the wheel, and would duplicate module objects
-(plans/releases/0.1.md section 12). These tests probe a fresh interpreter so
+(plans/releases/archive/0.1.md section 12). These tests probe a fresh interpreter so
 nothing leaks from the pytest process's own imports.
 """
 

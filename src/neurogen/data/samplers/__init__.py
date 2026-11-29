@@ -5,5 +5,5 @@ module scope, and ``neurogen.data`` re-exports :class:`PortionSampler` and
 :class:`StratifiedClassSampler` lazily so that importing it does not pull
 torch (docs/design/lazy-import-boundary.md). This ``__init__`` exists so the
 directory is discovered as a package and ships in the wheel
-(plans/releases/0.1.md section 6).
+(plans/releases/archive/0.1.md section 6).
 """

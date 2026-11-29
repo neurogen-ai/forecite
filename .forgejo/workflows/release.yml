@@ -1,6 +1,6 @@
 # Publish neurogen to PyPI when a release tag is pushed.
 #
-# Guards before publishing (plans/releases/0.1.md section 9): the full test
+# Guards before publishing (plans/releases/archive/0.1.md section 9): the full test
 # suite runs, and a release tag on the checked-out commit must name the version
 # in pyproject.toml (the "v" prefix is optional). Only then are the sdist and
 # wheel built and uploaded with twine. Authentication is the PYPI_API_TOKEN

@@ -1,7 +1,7 @@
 # The canonical test suite. It runs on every push to main and on pull requests,
 # and it is exposed through workflow_call so release.yml can reuse this exact
 # job to gate a tag push instead of carrying a second copy of pytest. The suite
-# is defined once, here (plans/releases/0.1.md section 9).
+# is defined once, here (plans/releases/archive/0.1.md section 9).
 #
 # The `ci` label routes this job to the Forgejo runner whose image is
 # node:20-bookworm (Debian 12, no preinstalled Python). Dependencies therefore

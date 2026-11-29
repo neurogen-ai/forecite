@@ -1,7 +1,7 @@
 """Release guards shared by the Forgejo version and release workflows.
 
 Two guards, exposed as subcommands so the workflow files call exactly the
-logic the unit tests exercise (plans/releases/0.1.md section 9):
+logic the unit tests exercise (plans/releases/archive/0.1.md section 9):
 
 ``version``
     Fail when ``pyproject.toml`` declares a version that a reachable release

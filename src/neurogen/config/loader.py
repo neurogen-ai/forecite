@@ -1,7 +1,7 @@
 """Experiment module loading and name resolution.
 
 Builtin experiments resolve from the installed package (``neurogen.experiments``);
-user experiments resolve from the project root (plans/releases/0.1.md
+user experiments resolve from the project root (plans/releases/archive/0.1.md
 section 7). ``ExperimentRef`` is the one resolution result every caller shares,
 so the train/eval/tune ``config_override`` seam keys the same stable module
 name for a given input.
