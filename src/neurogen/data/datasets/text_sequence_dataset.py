@@ -362,7 +362,9 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
     ) -> Self:
         """Return a new dataset over the same source with updated time bounds."""
         new_config = self.config.model_copy(update={"t_start": t_start, "t_end": t_end})
-        return type(self)(config=new_config, source=self.source)
+        return type(self)(
+            config=new_config, source=self.source, trunc_seed=self.trunc_seed
+        )
 
     def with_config(self, **updates: Any) -> Self:
         """New dataset over the same source with config fields replaced.
@@ -374,7 +376,9 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         without re-reading the config.
         """
         return type(self)(
-            config=self.config.model_copy(update=updates), source=self.source
+            config=self.config.model_copy(update=updates),
+            source=self.source,
+            trunc_seed=self.trunc_seed,
         )
 
     def __len__(self) -> int:

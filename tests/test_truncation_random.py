@@ -6,6 +6,12 @@ function of ``(seed, epoch, index)`` and stay within the truncation range.
 
 from __future__ import annotations
 
+import polars as pl
+
+from neurogen.data.datasets.text_sequence_dataset import (
+    TextSequenceDataset,
+    TextSequenceDatasetConfig,
+)
 from neurogen.data.datasets.truncation import random_truncation_offset
 
 
@@ -46,3 +52,30 @@ def test_varies_with_epoch_and_index() -> None:
         for index in range(10)
     }
     assert len(offsets) > 1
+
+
+def _config() -> TextSequenceDatasetConfig:
+    return TextSequenceDatasetConfig(
+        loc="source", x=["text_bytes"], max_len=8, pad_token_id=0, name="train"
+    )
+
+
+def _patch_io(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_sequence_dataset.assert_dataset_present",
+        lambda source, name: tmp_path,
+    )
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_sequence_dataset.load_or_build",
+        lambda **kwargs: {"x": pl.DataFrame({"x": [[1, 2, 3]]})},
+    )
+
+
+def test_derived_copies_keep_trunc_seed(tmp_path, monkeypatch) -> None:
+    _patch_io(monkeypatch, tmp_path)
+    dataset = TextSequenceDataset(
+        config=_config(), source=object(), trunc_seed=9
+    )
+
+    assert dataset.with_window(t_start=None, t_end=None).trunc_seed == 9
+    assert dataset.with_config(silent=True).trunc_seed == 9
