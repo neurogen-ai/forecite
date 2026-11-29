@@ -32,7 +32,7 @@ dependencies = [
     'polars==1.38.1',
     'python-dotenv==1.2.3',
     'pandas==2.3.3',
-    'mlflow==3.9.0',
+    'mlflow==3.18.0',
     'transformers==4.48.0',
     'scikit-learn==1.8.0',
     'typer==0.23.1',
