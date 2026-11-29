@@ -17,11 +17,13 @@ check, so the loop behaves identically either way.
 `fit(start_epoch, run_id)` runs this per epoch, in order:
 
 1. Log current LRs to MLflow
-2. `train_epoch()` - iterate `experiment.train_loader`, calling
+2. `train_epoch()` - tell an epoch-aware dataset which virtual epoch it is
+   (`Dataset.set_epoch`), then iterate `experiment.train_loader`, calling
    `strategy.training_step(batch)` per batch
 3. `strategy.scheduler_step()`
 4. Checkpoint every `experiment.checkpoint_interval` epochs: model + optimizer +
-   scheduler state dicts go to `experiment.checkpoints.save(state, run_id)`
+   scheduler state dicts plus the main-process RNG state (`torch` CPU/CUDA,
+   python `random`, numpy) go to `experiment.checkpoints.save(state, run_id)`
 5. Eval every `experiment.eval_interval` epochs via `eval_epoch()`
 6. Compute `train_*` metrics, call `tracker.report()`, log the returned dict to
    MLflow, then `tracker.clear()`
@@ -76,6 +78,32 @@ Modal resumes locally and vice versa with no new code paths: the same
 `MlflowCheckpointProcessor` uploads on save (`artifact_loc` is in-container
 scratch on the checkpoint volume) and downloads on load. Resume with
 `--load-id <run> --load-epoch <n>` from either venue.
+
+### Deterministic resume
+
+A resume continues the original run's random streams instead of restarting from
+the experiment seed:
+
+- The checkpoint carries the main-process RNG state (`checkpointing/rng.py`),
+  captured at save time and restored by `run_train_pipeline` before
+  `Engine.fit`. This reproduces sampler index order and model dropout.
+- Each loader gets a dedicated `torch.Generator`, so the multiprocessing
+  `_base_seed` draw never touches the global RNG. Without it, resume would
+  build a fresh iterator and shift the sampler stream by one draw.
+- DataLoader worker RNG is deliberately not captured. The only worker-side
+  randomness in this tree is the `truncate_method="random"` offset, which
+  `TextSequenceDataset` derives deterministically from
+  `(trunc_seed, epoch, sample index)`. The engine calls `Dataset.set_epoch`
+  before each epoch, and the dataset reads the value from a shared
+  `multiprocessing.Value` the persistent workers inherit.
+
+`Checkpoint.rng` is optional and defaults to `None`, so checkpoints written
+before this field still load; such a resume restarts sampling from the base
+seed.
+
+The builtin experiments keep persistent workers so the per-worker RNG advances
+across virtual epochs instead of being reseeded each epoch. The shared epoch
+value makes truncation resume-exact without capturing per-worker RNG state.
 
 A missing staged dataset fails fast when the dataset is constructed:
 `assert_dataset_present` (in `data/datasets/presence.py`) resolves the source

@@ -201,7 +201,9 @@ Main training entry point. The app reads the experiment file's bytes into a
 `run_train_pipeline` loads the experiment from those bytes, optionally
 torch-compiles the model (`--compile mode`, `--fullgraph`), restores state from
 `--load-id` + `--load-epoch` if resuming (`--model-only` skips
-optimizer/scheduler), and runs `engine.fit()` inside the pre-created run.
+optimizer/scheduler), restores the checkpointed RNG state so sampling
+continues the original stream, and runs `engine.fit()` inside the pre-created
+run.
 
 Run naming: `--name` sets it explicitly, or `--suffix` produces
 `<ModelClass>-<suffix>`; exactly one of the two is required. The final name is

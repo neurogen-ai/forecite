@@ -7,7 +7,12 @@ from torch import Tensor
 
 class Checkpoint(NamedTuple):
     """Dict-style checkpoint (E2).  No backwards compatibility with old
-    model-only checkpoints (I3)."""
+    model-only checkpoints (I3).
+
+    ``rng`` carries the main-process RNG state captured at save time
+    (``checkpointing/rng.py``). It is optional so checkpoints written before
+    the field existed still load; those resume from the base seed.
+    """
 
     model: dict[str, Tensor]
     optimizer: dict[str, Any] | None
