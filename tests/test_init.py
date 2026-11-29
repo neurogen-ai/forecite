@@ -26,6 +26,8 @@ EXPECTED_FILES = {
     ".gitignore",
     "README.md",
     "demo/__init__.py",
+    "demo/config/__init__.py",
+    "demo/config/example.py",
     "demo/experiments/__init__.py",
     "demo/experiments/example.py",
     "demo/models/__init__.py",
@@ -121,11 +123,36 @@ def test_generated_package_imports_without_install(
     try:
         package = importlib.import_module("demo")
         assert package.__file__.startswith(str(root))
-        # The example imports the local model and dataset packages directly.
+        # The example imports the local config, model, and dataset packages.
         model = importlib.import_module("demo.models.tiny")
         dataset = importlib.import_module("demo.datasets.tiny")
+        config = importlib.import_module("demo.config.example")
         assert model.TinyConfig(vocab_size=8).pad_id == 258
         assert dataset.TinyTextDataset(name="train").name == "train"
+        assert config.EPOCHS == 1
+    finally:
+        for name in list(sys.modules):
+            if name == "demo" or name.startswith("demo."):
+                sys.modules.pop(name, None)
+
+
+def test_generated_example_resolves_its_config_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
+    monkeypatch.syspath_prepend(str(root))
+    try:
+        from neurogen.config.loader import resolve_experiment
+
+        project = find_project(root)
+        assert project is not None
+        ref = resolve_experiment("example", project=project)
+        assert ref.config_module == "demo.config.example"
+        assert ref.config_path == root / "demo" / "config" / "example.py"
     finally:
         for name in list(sys.modules):
             if name == "demo" or name.startswith("demo."):

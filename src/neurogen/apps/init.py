@@ -103,6 +103,10 @@ parent, adds the project root to `sys.path`, and imports
 `__PACKAGE__.experiments.example` directly. No plugin registry is involved
 either: add a module under `__PACKAGE__/models/` and import it.
 
+Experiment settings live in `__PACKAGE__/config/example.py`; the example
+imports them from `__PACKAGE__.config.example`. Override that module for one
+run with `neurogen train ... --config-file path/to/config.py`.
+
 `--project /path/to/project` overrides discovery.
 """
 
@@ -114,12 +118,31 @@ __version__ = "0.1.0"
 _EMPTY_INIT = '''"""__PACKAGE_SUBDIR__ for __PACKAGE__."""
 '''
 
+_EXAMPLE_CONFIG = '''\
+"""Instance config for the generated ``example`` experiment.
+
+The example experiment imports these values from ``__PACKAGE__.config.example``.
+Edit them here, or override this module for one run with ``--config-file``.
+"""
+
+from __future__ import annotations
+
+seed = 0
+
+PAD_TOKEN_ID = 258
+VOCAB_SIZE = 259
+MAX_LEN = 16
+BATCH_SIZE = 2
+EPOCHS = 1
+'''
+
 _EXAMPLE = '''\
 """A minimal, runnable neurogen experiment.
 
 Imports builtin components (the strategy, loss, tracker, optimizer and
-scheduler specs) plus the local model and dataset packages next to this file,
-so the generated project demonstrates both halves of the import story. Run it:
+scheduler specs) plus the local config, model, and dataset packages next to
+this file, so the generated project demonstrates both halves of the import
+story. Run it:
 
     neurogen train -e example --name demo --no-gpu
 """
@@ -143,17 +166,11 @@ from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import TextAutoencoderTracker
 from neurogen.training.tracking.text_showcase import ShowcaseConfig
 
+from __PACKAGE__.config.example import *
 from __PACKAGE__.datasets.tiny import TinyTextDataset
 from __PACKAGE__.models.tiny import TinyConfig, TinyModel
 
 experiment_name: str = "__PACKAGE__-example"
-seed = 0
-
-PAD_TOKEN_ID = 258
-VOCAB_SIZE = 259
-MAX_LEN = 16
-BATCH_SIZE = 2
-EPOCHS = 1
 
 
 def build(runtime: RunContext, env: Env) -> Experiment[TextSequenceBatch]:
@@ -331,7 +348,14 @@ def _package_name(raw: str) -> str:
 
 def _files(package: str) -> dict[str, str]:
     """Target files, keyed by path relative to the project root."""
-    subdirs = ("experiments", "models", "datasets", "strategies", "tokenisers")
+    subdirs = (
+        "config",
+        "experiments",
+        "models",
+        "datasets",
+        "strategies",
+        "tokenisers",
+    )
     files = {
         "neurogen.toml": _MARKER,
         "pyproject.toml": _PYPROJECT,
@@ -339,6 +363,7 @@ def _files(package: str) -> dict[str, str]:
         ".gitignore": _GITIGNORE,
         "README.md": _README,
         f"{package}/__init__.py": _PACKAGE_INIT,
+        f"{package}/config/example.py": _EXAMPLE_CONFIG,
         f"{package}/experiments/example.py": _EXAMPLE,
         f"{package}/models/tiny.py": _MODEL,
         f"{package}/datasets/tiny.py": _DATASET,
