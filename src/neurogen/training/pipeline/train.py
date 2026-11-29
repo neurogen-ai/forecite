@@ -129,6 +129,9 @@ def _install_rng_isolation(exp: Any) -> None:
         return
     for loader in (exp.train_loader, exp.val_loader):
         loader.generator = torch.Generator().manual_seed(seed)
+        dataset = getattr(loader, "dataset", None)
+        if dataset is not None and hasattr(dataset, "trunc_seed"):
+            dataset.trunc_seed = seed
 
 
 def _resolve_start_epoch(job: TrainJob) -> int:

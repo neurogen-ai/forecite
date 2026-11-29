@@ -11,6 +11,8 @@ byte-encoded columns are compared by byte count, matching the tensor
 
 from __future__ import annotations
 
+import hashlib
+import random
 from functools import reduce
 from logging import getLogger
 from typing import Literal, Mapping
@@ -23,6 +25,30 @@ logger = getLogger(__name__)
 _ = setup_logger(logger)
 
 TruncateMethod = Literal["truncate", "drop", "random"]
+
+
+def random_truncation_offset(
+    *, seed: int, epoch: int, index: int, length: int, max_len: int
+) -> int:
+    """Deterministic random truncation start for one sample.
+
+    Replaces the per-worker global-RNG ``randint`` with a value derived from
+    ``(seed, epoch, index)`` so a checkpoint resume reproduces it without
+    capturing worker RNG state. Returns a value in ``[0, length - max_len]``;
+    when ``length <= max_len`` there is nothing to truncate and ``0`` is
+    returned.
+    """
+    span = length - max_len
+    if span <= 0:
+        return 0
+    # Python 3.13 ``random.Random`` only accepts int/float/str/bytes/None
+    # seeds, so hash the triple to a stable integer first (blake2b is
+    # version- and platform-stable, unlike ``hash`` for non-int types).
+    mixed = hashlib.blake2b(
+        f"{seed}:{epoch}:{index}".encode(), digest_size=8
+    ).digest()
+    rng = random.Random(int.from_bytes(mixed, "big"))
+    return rng.randrange(span + 1)
 
 
 def length_expr(col: str, dtype: pl.DataType) -> pl.Expr:

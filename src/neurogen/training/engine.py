@@ -128,10 +128,23 @@ class Engine[T_Batch: _HasBatchSize]:
         seq = batch.x if hasattr(batch, "x") else batch.emb  # type: ignore[attr-defined]
         return int(seq.shape[0])
 
+    @staticmethod
+    def _set_dataset_epoch(loader: DataLoader[T_Batch], epoch: int) -> None:
+        """Tell an epoch-aware dataset which virtual epoch it is drawing.
+
+        ``TextSequenceDataset`` uses this to derive its random truncation offset
+        from ``(seed, epoch, index)``. No-op for datasets without the hook.
+        """
+        dataset = getattr(loader, "dataset", None)
+        set_epoch = getattr(dataset, "set_epoch", None)
+        if callable(set_epoch):
+            set_epoch(epoch)
+
     def train_epoch(self, epoch: int) -> None:
         """Run one training epoch and advance the train progress bar."""
         strategy = self.experiment.strategy
         strategy.start_epoch(epoch=epoch)
+        self._set_dataset_epoch(self.experiment.train_loader, epoch)
 
         self._reset(
             0,
@@ -163,6 +176,7 @@ class Engine[T_Batch: _HasBatchSize]:
         """Run one evaluation epoch and compute ``val_*`` metrics."""
         loader = loader or self.experiment.val_loader
         strategy = self.experiment.strategy
+        self._set_dataset_epoch(loader, epoch)
 
         self._reset(
             1,

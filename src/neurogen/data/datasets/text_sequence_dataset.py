@@ -8,7 +8,7 @@ neighbourhood; it only concatenates the requested token columns (e.g.
 
 from __future__ import annotations
 
-import random
+import multiprocessing
 from datetime import date, datetime
 from logging import getLogger
 from pathlib import Path
@@ -35,6 +35,7 @@ from neurogen.data.datasets.truncation import (
     TruncateMethod,
     apply_min_length,
     apply_truncation_policy,
+    random_truncation_offset,
 )
 from neurogen.data.datasets.types import TextSequenceBatch
 from neurogen.data.sources import DataSource
@@ -189,10 +190,15 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         *,
         config: TextSequenceDatasetConfig,
         source: DataSource,
+        trunc_seed: int = 0,
     ) -> None:
         super().__init__()
         self.config = config
         self.source = source
+        self.trunc_seed = trunc_seed
+        # Shared with persistent DataLoader workers so each virtual epoch
+        # varies the derived truncation offset without worker RNG capture.
+        self.epoch_counter = multiprocessing.Value("i", 0)
         self.data_path = assert_dataset_present(source, config.name)
         self.max_len = config.max_len
         if config.min_length > config.max_len:
@@ -374,6 +380,14 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
     def __len__(self) -> int:
         return len(self.df_x)
 
+    def set_epoch(self, epoch: int) -> None:
+        """Record the virtual epoch workers use for truncation offsets.
+
+        ``epoch_counter`` is a shared ``multiprocessing.Value`` inherited by
+        persistent DataLoader workers, so updating it here is visible to them.
+        """
+        self.epoch_counter.value = epoch
+
     @override
     def __getitem__(self, idx: int) -> TextSequenceBatch:
         # ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
@@ -399,7 +413,13 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         if self.truncate and x.size(0) > self.max_len:
             ind: int = 0
             if self.truncate_method == "random":
-                ind = random.randint(0, x.size(0) - self.max_len)
+                ind = random_truncation_offset(
+                    seed=self.trunc_seed,
+                    epoch=self.epoch_counter.value,
+                    index=idx,
+                    length=x.size(0),
+                    max_len=self.max_len,
+                )
             x = x[ind : self.max_len + ind]
 
         y: Tensor = offset_target(x, offset=self.offset, pad_token_id=self.pad_value)
