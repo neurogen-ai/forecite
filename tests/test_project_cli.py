@@ -76,9 +76,8 @@ def test_generated_project_runs_one_local_training_step(tmp_path: Path) -> None:
     )
     assert train.returncode == 0, train.stdout + train.stderr
     assert "completed" in train.stdout
-    # A real MLflow run was recorded under the project's tracking URI.
-    runs = list((project / "mlruns").rglob("meta.yaml"))
-    assert runs, "no MLflow run was written"
+    # A real MLflow run was recorded in the project's SQLite tracking store.
+    assert (project / "mlflow.db").exists(), "no MLflow run was written"
 
 
 def test_builtin_runs_with_no_project(tmp_path: Path) -> None:
@@ -107,14 +106,14 @@ def test_project_config_toml_supplies_env_defaults(
     )
     (tmp_path / "config.toml").write_text(
         "[env]\n"
-        'tracking_uri = "file://./custom-mlruns"\n'
+        'tracking_uri = "sqlite:///./custom-mlflow.db"\n'
         'artifact_loc = "./custom-artifacts"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     set_project_override(None)
     env = load_env()
-    assert env.tracking_uri == "file://./custom-mlruns"
+    assert env.tracking_uri == "sqlite:///./custom-mlflow.db"
     assert env.artifact_loc == Path("./custom-artifacts")
 
 

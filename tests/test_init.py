@@ -95,7 +95,7 @@ def test_gitignore_covers_the_directories_the_cli_writes(
     """A run inside the generated project leaves no untracked directories."""
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     lines = (tmp_path / "demo" / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for entry in ("mlruns/", "artifacts/", "data/", ".temp/", "logs/"):
+    for entry in ("mlflow.db*", "mlruns/", "artifacts/", "data/", ".temp/", "logs/"):
         assert entry in lines
 
 

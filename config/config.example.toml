@@ -10,7 +10,9 @@
 experiment = "rhae"
 
 [env]
-tracking_uri = "http://127.0.0.1:5000"
+# Local SQLite store by default: no server required. Use an HTTP tracking
+# server (e.g. "http://127.0.0.1:5000") when one is running.
+tracking_uri = "sqlite:///mlflow.db"
 artifact_loc = "/home/fnoble/experiment-tracking/artifacts"
 
 [source]

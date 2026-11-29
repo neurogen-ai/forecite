@@ -137,7 +137,7 @@ def staged_env(tmp_path_factory: pytest.TempPathFactory):
     root = tmp_path_factory.mktemp("config-override-probe")
     _stage_corpus(root)
     return Env(
-        tracking_uri=f"file://{root / 'mlruns'}",
+        tracking_uri=f"sqlite:///{root / 'mlflow.db'}",
         artifact_loc=root / "artifacts",
         source={"default": "local", "local": {"base_dir": str(root)}},
     )
@@ -189,7 +189,7 @@ def test_train_run_logs_config_override_artifact(
         lambda self, *, start_epoch, run_id: {},
     )
 
-    tracking_uri = f"file://{tmp_path / 'mlruns'}"
+    tracking_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
     mlflow.set_tracking_uri(tracking_uri)
     experiment_id = mlflow.create_experiment("config-override-artifact")
     run = MlflowClient().create_run(experiment_id)

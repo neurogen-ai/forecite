@@ -116,7 +116,7 @@ def load_env(
 
     return Env(
         tracking_uri=overrides.get(
-            "tracking_uri", env_data.get("tracking_uri", "http://127.0.0.1:5000")
+            "tracking_uri", env_data.get("tracking_uri", "sqlite:///mlflow.db")
         ),
         artifact_loc=Path(
             overrides.get(

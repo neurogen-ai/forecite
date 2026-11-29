@@ -109,7 +109,7 @@ Machine settings (`[env]`, `[source]`, `[runtime]`, `[models]`) are read from
 `neurogen.toml` marker or the `[tool.neurogen]` table. A project that predates
 the 0.1 layout may keep the file at `config/config.toml` instead. With no
 project marker, discovery finds nothing and the library defaults apply
-(`http://127.0.0.1:5000` for tracking, `/tmp/artifacts` for artifacts, no
+(`sqlite:///mlflow.db` for tracking, `/tmp/artifacts` for artifacts, no
 `[runtime.modal]` section), so a Modal run needs a project. `config/config.example.toml`
 in this repository is the reference for the accepted keys; copy it to
 `<project>/config.toml` and edit it there.
