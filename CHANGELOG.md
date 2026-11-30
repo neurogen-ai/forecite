@@ -3,6 +3,35 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
+## 0.4.0
+
+A classification dataset, per-item cache fixes, and a dateless eval pass.
+
+- `TextScalarDataset` is the classification sibling of `TextSequenceDataset`:
+  it concatenates the requested token columns into `x` and reads a dedicated
+  `y` column, passed through a per-row `formatter` supplied at construction
+  (`cast_scalar_target` by default, `ThresholdTargetFormater` for binary
+  labels). It returns a `TokenBatch` for `ClassificationStrategy`, and
+  `offset`/`theta`/`weights` are absent.
+- `TextSequenceDataset` drops `theta`, `weights`, and `return_date`, which
+  were stored but never read, and its docstrings now describe sequence-target
+  training rather than classification.
+- The dataset IPC cache manifest excludes `max_len` and `offset`, which are
+  applied in `__getitem__`, so a truncation-only change no longer rebuilds the
+  cache. `truncate_method="drop"` still records `drop_max_len` because it
+  filters rows during the build.
+- `neurogen eval` runs a single pass over the whole validation split when
+  `--start-date` is omitted, reusing the experiment's `val_loader` and logging
+  `exports/full`; `--interval`/`--end-date` now require `--start-date`.
+- `Engine.eval_epoch` calls `strategy.showcase` once at the start of the pass,
+  before the validation loop, and the hook's convention is documented in
+  `docs/training.md`.
+- Checkpoint processors expose `get_filesize` and the local/MLflow save logs
+  include the file size; `S3CheckpointProcessor.get_filesize` is a documented
+  stub.
+- Added `docs/design/naming-conventions.md` for dataset, batch, and strategy
+  names.
+
 ## 0.3.0
 
 Right-context offset targets and tail token metrics. The offset target now
