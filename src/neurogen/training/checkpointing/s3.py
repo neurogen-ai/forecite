@@ -31,3 +31,9 @@ class S3CheckpointProcessor(CheckpointProcessor):
 
     def download_experiment_file(self, *, run_id: str, dest: Path) -> Path:
         raise NotImplementedError("S3CheckpointProcessor.download_experiment_file is a stub")
+
+    def get_filesize(self, path: Path) -> int:
+        # Remote object stores have no local file to stat: a real S3
+        # implementation should report the object's ContentLength (or stored
+        # size metadata) rather than reusing the local-filesystem helper.
+        raise NotImplementedError("S3CheckpointProcessor.get_filesize is a stub")
