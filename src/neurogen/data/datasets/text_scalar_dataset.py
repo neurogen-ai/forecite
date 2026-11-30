@@ -212,8 +212,10 @@ class TextScalarDataset(Dataset[TokenBatch]):
         # reproducible; filesystem glob order is not guaranteed.
         files = sorted(Path(self.data_path).glob("*.par*"))
 
-        # Stem -> source column for each cached ``.ipc`` file.
-        parts: dict[str, str] = {"x": "x", "y": "y"}
+        # Stem -> source column for each cached ``.ipc`` file. The target
+        # column keeps its configured name in the cache; ``__getitem__`` reads
+        # it positionally from ``df_y``, so only the stem has to stay ``y``.
+        parts: dict[str, str] = {"x": "x", "y": config.y}
         if self.return_id:
             parts["id"] = self.id_col
 

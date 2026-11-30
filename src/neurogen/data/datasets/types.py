@@ -5,6 +5,7 @@ from datetime import date
 from typing import NamedTuple, Protocol, runtime_checkable
 
 from torch import Tensor
+from torch.utils.data import default_collate
 
 
 class TokenBatch(NamedTuple):
@@ -33,6 +34,25 @@ class TokenBatch(NamedTuple):
     mask: Tensor
     weight: Tensor | None
     date: Tensor | None = None
+
+
+def collate_token_batches(items: list["TokenBatch"]) -> "TokenBatch":
+    """Collate ``TokenBatch`` items for a ``DataLoader``.
+
+    ``torch.utils.data.default_collate`` cannot collate a named-tuple field
+    that is ``None`` for every item, but ``weight`` and ``date`` are ``None``
+    for datasets that do not emit them. Fields with a value are collated
+    normally; an all-``None`` field stays ``None``.
+    """
+    collated: dict[str, object] = {}
+    for field_name in TokenBatch._fields:
+        values = [getattr(item, field_name) for item in items]
+        collated[field_name] = (
+            None
+            if all(value is None for value in values)
+            else default_collate(values)
+        )
+    return TokenBatch(**collated)  # type: ignore[arg-type]
 
 
 @runtime_checkable

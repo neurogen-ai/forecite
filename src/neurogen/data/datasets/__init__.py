@@ -7,3 +7,7 @@ __all__ = [
     "TextSequenceDataset",
 ]
 # <<< build_helper:auto
+
+from .types import collate_token_batches
+
+__all__.append("collate_token_batches")

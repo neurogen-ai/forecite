@@ -207,3 +207,48 @@ def test_formatter_is_forwarded_through_config_copies(
 
     assert ds.with_config(pad=False).formatter is formatter
     assert ds.with_window(t_start=None, t_end=None).formatter is formatter
+
+
+# --- real build path ------------------------------------------------------
+
+
+def test_build_reads_the_configured_target_column(tmp_path) -> None:
+    """Regression: ``build`` selects ``config.y``, not a literal ``y`` column.
+
+    The dataset is built from a real parquet so the cache build path runs, and
+    the ``TokenBatch`` optional fields collate for a ``DataLoader``.
+    """
+    from neurogen.data.datasets.types import collate_token_batches
+    from neurogen.data.sources.local import LocalDataSource
+
+    dataset_dir = tmp_path / "example"
+    dataset_dir.mkdir()
+    pl.DataFrame(
+        {
+            "id": [1, 2],
+            "tokens": [[1, 2, 3], [4, 5]],
+            "targets": [0.0, 1.0],
+        }
+    ).write_parquet(dataset_dir / "data.parquet")
+
+    dataset = TextScalarDataset(
+        config=_config(
+            loc="example",
+            x=["tokens"],
+            y="targets",
+            name="example",
+            id_col="id",
+            time_col=None,
+            max_len=8,
+            pad_token_id=0,
+        ),
+        source=LocalDataSource(base_dir=tmp_path, name="example"),
+    )
+
+    batches = [dataset[index] for index in range(len(dataset))]
+    assert [batch.y.tolist() for batch in batches] == [[0.0], [1.0]]
+
+    collated = collate_token_batches(batches)
+    assert collated.weight is None
+    assert collated.date is None
+    assert collated.x.shape[0] == 2
