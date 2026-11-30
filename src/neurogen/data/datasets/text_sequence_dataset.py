@@ -1,15 +1,16 @@
-"""Simple token-id text dataset for plain sequence classification.
+"""Token-id text dataset for sequence-to-sequence (autoencoding) training.
 
 Unlike ``GraphDataset`` this dataset does **not** build a citation-graph
-neighbourhood; it only concatenates the requested token columns (e.g.
-``title abstract_tokens``) and returns a ``TextSequenceBatch`` suitable for
-``TransformerClass`` and the binary classification strategy.
+neighbourhood; it concatenates the requested token columns (e.g.
+``title abstract_tokens``) and returns a ``TextSequenceBatch`` whose target is
+the input window shifted by ``offset`` tokens. Pair it with
+``TextSequenceStrategy``.
 """
 
 from __future__ import annotations
 
 import multiprocessing
-from datetime import date, datetime
+from datetime import date
 from logging import getLogger
 from pathlib import Path
 from typing import Any, Self, override
@@ -53,7 +54,6 @@ class TextSequenceDatasetConfig(BaseModel):
     id_col: str = "id"
     meta_cols: list[str] = []
     filter: pl.Expr | None = None
-    weights: Tensor | None = None
     max_len: int
     pad_token_id: int
     add_special_tokens: bool = False
@@ -71,8 +71,6 @@ class TextSequenceDatasetConfig(BaseModel):
     t_end: date | None = None
     return_id: bool = True
     subsample: int | None = None
-    theta: float = 0.0
-    return_date: bool = False
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     @model_validator(mode="after")
@@ -166,12 +164,13 @@ def cache_manifest(
 
 @component
 class TextSequenceDataset(Dataset[TextSequenceBatch]):
-    """Token-id dataset for text classification.
+    """Token-id dataset for sequence-target text training.
 
     Assumes the parquet source already contains tokenised list columns
     (e.g. ``title abstract_tokens`` produced by the preprocess tokenise step).
-    The target column is treated as a scalar count and thresholded at
-    ``config.theta`` for binary classification.
+    The target is the input window shifted ``config.offset`` tokens ahead
+    (``offset=0`` is a plain autoencoder); pair it with
+    ``TextSequenceStrategy``.
     """
 
     config = TextSequenceDatasetConfig
@@ -211,15 +210,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.name = config.name
         self.return_id = config.return_id
         self.id_col = config.id_col
-        self.return_date = config.return_date
-        self.time_col = config.time_col
-        if self.return_date and config.time_col is None:
-            raise ValueError(
-                f"{config.name}: return_date=True requires time_col to be set"
-            )
         self.subsample = config.subsample
-        self.weights = config.weights
-        self.theta = config.theta
 
         self.add_special_tokens = config.add_special_tokens
         self.bos_id: int | None = None
@@ -247,9 +238,6 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         parts: dict[str, str] = {"x": "x"}
         if self.return_id:
             parts["id"] = self.id_col
-        if self.return_date:
-            assert self.time_col is not None  # validated above
-            parts["date"] = self.time_col
 
         def build() -> dict[str, pl.LazyFrame]:
             columns = list(
@@ -274,10 +262,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             if config.t_end is not None and config.time_col:
                 lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
-            # The time column stays in the frame when return_date is set, so
-            # __getitem__ can emit per-example publication dates for retrieval
-            # models that filter their vector search by date (delta filter).
-            if config.time_col and not self.return_date:
+            # The time column is only a filter input and is not cached.
+            if config.time_col:
                 lf = lf.drop(config.time_col)
             if config.meta_cols:
                 lf = lf.drop(list(set(config.meta_cols) - set(config.x)))
@@ -325,7 +311,6 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         )
         self.df_x = frames["x"]
         self.df_id: pl.DataFrame | None = frames.get("id")
-        self.df_date: pl.DataFrame | None = frames.get("date")
 
         # Row-value -> tensor extractors are chosen from the cached lazy
         # schema once, so __getitem__ can wrap binary/text/sequence columns
@@ -452,21 +437,6 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             assert self.df_id is not None  # cached when return_id
             assert self.as_tensor_id is not None  # set when df_id is cached
             id_out = self.as_tensor_id(self.df_id.row(idx)[0])
-
-        if self.return_date:
-            assert self.time_col is not None  # validated in __init__
-            assert self.df_date is not None  # cached when return_date
-            raw_date = self.df_date.row(idx)[0]
-            if raw_date is None:
-                raise ValueError(
-                    f"{self.name}: null {self.time_col} at row {idx}; "
-                    "return_date=True requires a publication date"
-                )
-            # Polars Date rows arrive as python ``date`` (Datetime as
-            # ``datetime``). Emit days since the Unix epoch so the unit
-            # matches the vector store's date encoding exactly.
-            if isinstance(raw_date, datetime):
-                raw_date = raw_date.date()
 
         return TextSequenceBatch(
             id=id_out,

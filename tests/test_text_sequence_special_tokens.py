@@ -59,7 +59,6 @@ def _dataset_for_row(
     ds.bos_id = BOS_ID if add_special_tokens else None
     ds.eos_id = EOS_ID if add_special_tokens else None
     ds.return_id = False
-    ds.return_date = False
     return ds
 
 

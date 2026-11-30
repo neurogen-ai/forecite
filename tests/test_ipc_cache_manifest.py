@@ -96,10 +96,12 @@ def test_cache_shaping_field_misses_but_post_cache_field_hits(
     load(_text_config())
     assert calls == 1
 
-    # A post-cache field (theta) does not shape the frame, so it still hits.
-    load(_text_config(theta=5.0))
+    # A post-cache field (pad_token_id) does not shape the frame, so it still
+    # hits.
+    load(_text_config(pad_token_id=1))
     assert calls == 1
 
-    # A cache-shaping field (max_len) forces a miss and rebuild.
-    load(_text_config(max_len=16))
+    # A cache-shaping field (the selected source column) forces a miss and
+    # rebuild.
+    load(_text_config(x=["b"]))
     assert calls == 2

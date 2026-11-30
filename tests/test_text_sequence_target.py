@@ -43,7 +43,6 @@ def _dataset_for_row(
     ds.bos_id = None
     ds.eos_id = None
     ds.return_id = False
-    ds.return_date = False
     return ds
 
 

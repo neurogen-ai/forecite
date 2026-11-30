@@ -23,7 +23,7 @@ class TokenBatch(NamedTuple):
         weight: ``(B,)`` float loss weights, or None when the dataset has no
             weights configured.
         date: ``(B,)`` float32 publication dates as days since the Unix epoch,
-            or None when the dataset has ``return_date=False``. Consumed by
+            or None when the dataset does not emit dates. Consumed by
             retrieval models for delta-filtered vector search.
     """
 

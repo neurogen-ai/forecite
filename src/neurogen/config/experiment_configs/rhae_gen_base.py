@@ -82,7 +82,6 @@ base_dataset_kwargs = {
     "time_col": None,
     "id_col": "id",
     "return_id": True,
-    "return_date": False,
     "add_special_tokens": False,
     "tokenizer_name": TOKENISER_NAME,
 }
