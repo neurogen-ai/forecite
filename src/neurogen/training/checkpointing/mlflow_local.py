@@ -105,7 +105,10 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
             except OSError:
                 pass
             raise
-        logger.info(f"Checkpoint saved to MLflow artifacts: {path}")
+        logger.info(
+            f"Checkpoint saved to MLflow artifacts: {path} "
+            f"({self.get_filesize(path):,} bytes)"
+        )
         return str(path)
 
     def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint:
