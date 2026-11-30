@@ -3,20 +3,33 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
-## Unreleased
+## 0.5.0
 
 Classification examples in `neurogen init`.
 
-- `neurogen init` scaffolds two classification examples over a generated
+- `neurogen init` now scaffolds two classification examples over a generated
   `data/example` parquet: `classification_example` uses builtin components
   only, and `custom_import_example` imports its strategy, model, and dataset
   from local modules. The former text-generation `example` is gone.
-- `neurogen init --no-examples` writes only the package directories and their
-  `__init__.py` files; `--no-gitignore` skips `.gitignore`.
+- The generated data is a single `data/example/data.parquet` (`id`, a
+  pre-tokenised `tokens` list, and a float binary `targets`), split train/val
+  by row id with distinct dataset names (`example_train`/`example_val`) so the
+  IPC caches no longer evict each other.
+- `neurogen init --examples/--no-examples` (default on) gates the example code
+  and data; `--no-examples` still writes the package directories with their
+  `__init__.py` files. `--no-gitignore` skips `.gitignore`.
 - An existing `.gitignore` is never overwritten: the neurogen defaults are
   appended in a marked block after confirmation, or unconditionally with
-  `--force`. The block ignores `<package>/config/*.py` while keeping
-  `<package>/config/__init__.py`.
+  `--force`, and a re-run replaces only that block. The block ignores
+  `<package>/config/*.py` while keeping `<package>/config/__init__.py`, with a
+  comment warning that a fresh clone therefore has no instance configs or
+  sample data until `init` is re-run.
+- The generated local `TinyScalarDataset` keeps the inherited
+  `TextScalarDataset` constructor so `with_config`/`with_window` copies work,
+  and takes `max_len`/`pad_token_id` from the example config instead of
+  hardcoding them. `TinyScalarDataset`, `TinyModel`, and
+  `TinyClassificationStrategy` carry tutorial docstrings for their inputs,
+  outputs, and dtypes.
 - Fix: `TextScalarDataset` selected a literal `y` column instead of
   `config.y`, breaking any dataset whose target column has another name.
 - Added `collate_token_batches`, because `default_collate` cannot collate the

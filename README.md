@@ -205,6 +205,8 @@ neurogen/
 - [CHANGELOG.md](CHANGELOG.md) — releases, starting at 0.1.0.
 - [docs/](docs/index.md) — apps, experiments, data pipeline, and training
   internals.
+- [plans/releases/0.5.0.md](plans/releases/0.5.0.md) — the v0.5.0 release
+  record (pending tag).
 - [plans/releases/archive/](plans/releases/archive/) — release records for
   0.1.0 through 0.4.0.
 - [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-0.1 history.
