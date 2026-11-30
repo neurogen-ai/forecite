@@ -11,7 +11,7 @@ from mlflow.tracking import MlflowClient
 
 from neurogen.utils.logging import setup_logger
 
-from .base import Checkpoint, CheckpointProcessor, CheckpointRef, ExperimentFileStore
+from .base import Checkpoint, CheckpointProcessor, CheckpointRef, ExperimentFileStore, get_filesize
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -31,6 +31,9 @@ class MlflowCheckpointProcessor(CheckpointProcessor, ExperimentFileStore):
     experiment_name: str
     include_optimizer: bool = True
     include_scheduler: bool = True
+
+    # Local processors share the on-disk size helper from the base interface.
+    get_filesize = staticmethod(get_filesize)
 
     _client: MlflowClient = field(init=False, repr=False)
 
@@ -83,7 +86,10 @@ class MlflowCheckpointProcessor(CheckpointProcessor, ExperimentFileStore):
             raise
 
         mlflow.log_artifact(str(path), artifact_path="", run_id=run_id)
-        logger.info(f"Checkpoint saved to MLflow run {run_id}: {path.name}")
+        logger.info(
+            f"Checkpoint saved to MLflow run {run_id}: {path.name} "
+            f"({self.get_filesize(path):,} bytes)"
+        )
         return str(path)
 
     def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint:
