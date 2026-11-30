@@ -8,7 +8,7 @@ import torch
 
 from neurogen.utils.logging import setup_logger
 
-from .base import Checkpoint, CheckpointProcessor, CheckpointRef
+from .base import Checkpoint, CheckpointProcessor, CheckpointRef, get_filesize
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -23,6 +23,9 @@ class LocalCheckpointProcessor(CheckpointProcessor):
     """
 
     artifact_loc: Path
+
+    # Local processors share the on-disk size helper from the base interface.
+    get_filesize = staticmethod(get_filesize)
 
     def _path(self, run_id: str, epoch: int) -> Path:
         return self.artifact_loc / run_id / f"epoch-{epoch}.pt"
@@ -47,7 +50,7 @@ class LocalCheckpointProcessor(CheckpointProcessor):
                 pass
             raise
 
-        logger.info(f"Checkpoint saved to {path}")
+        logger.info(f"Checkpoint saved to {path} ({self.get_filesize(path):,} bytes)")
         return str(path)
 
     def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint:
