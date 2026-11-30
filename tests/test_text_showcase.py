@@ -666,8 +666,8 @@ class _OrderTracker:
         self.events.append("calc_metrics")
 
 
-def test_engine_stages_showcase_before_calc_metrics() -> None:
-    """The hook runs after the val loop and before the tracker's reduction."""
+def test_engine_showcase_runs_at_eval_start() -> None:
+    """The hook runs before the val loop and before the tracker's reduction."""
     events: list[str] = []
     experiment = SimpleNamespace(
         strategy=_OrderStrategy(events),
@@ -679,8 +679,8 @@ def test_engine_stages_showcase_before_calc_metrics() -> None:
     engine.eval_epoch(epoch=1, loader=_EvalLoader())
 
     assert events == [
+        "showcase",
         "validation_step",
         "flush_metrics",
-        "showcase",
         "calc_metrics",
     ]
