@@ -172,14 +172,17 @@ artifact is the mitigation and the data source for that future fix.
 Evaluates a trained run over sliding time windows. Requires an MLflow `--run-id`
 and `--epoch` to load the checkpoint from, plus a window spec: `--start-date`,
 `--interval` (in years; the only unit currently supported) and optional
-`--end-date`.
+`--end-date`. Omitting `--start-date` (with `--interval`/`--end-date`) skips
+windowing and runs one evaluation pass over the whole validation split.
 
 The app builds an `EvalJob`; `LocalRuntime.run_eval` creates the eval run
 client-side in `<experiment>-EVAL` (or `eval-<run_id>` for a project
 experiment), then runs `run_eval_pipeline` locally. For each window it slices
 the validation dataset with `with_window`, runs one eval epoch through the
 Engine, and logs both metrics and prediction exports as MLflow artifacts
-(`exports/<year>`) on the eval run. The experiment file is downloaded from the
+(`exports/<year>`) on the eval run; a dateless single pass reuses the
+experiment's own `val_loader` and logs one window as `exports/full`. The
+experiment file is downloaded from the
 checkpoint store, so the exact training config is reproduced without CLI
 re-specification. The dataset must satisfy the `WindowedDataset` protocol
 (`data/datasets/types.py`), which the shipped `TextSequenceDataset` does.
