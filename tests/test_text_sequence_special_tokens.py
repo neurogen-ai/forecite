@@ -17,6 +17,7 @@ from neurogen.data.datasets.ipc_cache import POST_CACHE_FIELDS, config_manifest
 from neurogen.data.datasets.text_sequence_dataset import (
     TextSequenceDataset,
     TextSequenceDatasetConfig,
+    cache_manifest as text_sequence_cache_manifest,
     is_byte_encoded,
     validate_special_token_dtype,
 )
@@ -145,6 +146,23 @@ def test_manifest_excludes_special_token_fields() -> None:
     assert "tokenizer_name" not in manifest
     assert manifest["max_len"] == 8
     assert {"add_special_tokens", "tokenizer_name"} <= set(POST_CACHE_FIELDS)
+
+
+def test_dataset_manifest_excludes_per_item_fields() -> None:
+    # Unlike the generic ``config_manifest`` above, the dataset's own manifest
+    # drops max_len/offset because they are applied in ``__getitem__``.
+    config = _config(max_len=8, offset=0)
+
+    manifest = text_sequence_cache_manifest(
+        config,
+        name=config.name,
+        dataset_class="TextSequenceDataset",
+        source=[],
+    )
+
+    assert "max_len" not in manifest
+    assert "offset" not in manifest
+    assert "truncate" not in manifest
 
 
 def _patch_dataset_io(monkeypatch: pytest.MonkeyPatch, tmp_path, x: pl.DataFrame) -> None:

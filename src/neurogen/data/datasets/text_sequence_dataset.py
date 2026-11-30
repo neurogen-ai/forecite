@@ -121,6 +121,8 @@ CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
     "truncate",
     "truncate_method",
     "silent",
+    "max_len",
+    "offset",
 }
 
 
@@ -139,9 +141,16 @@ def cache_manifest(
     recorded as ``drop_over_length`` instead, so a showcase copy built with
     ``truncate=False`` fingerprints identically to the training dataset and
     hits the same cache rather than rebuilding it. ``silent`` is a logging
-    flag and never shapes data. ``pad``/``pad_token_id`` are already excluded
-    by ``POST_CACHE_FIELDS``, so the ``pad=False`` copy also matches.
+    flag and never shapes data. ``max_len`` is applied per item in
+    ``__getitem__`` and no longer invalidates the cache; the one exception is
+    ``method="drop"``, which filters rows during the build, so the effective
+    limit is recorded as ``drop_max_len`` only in that case (otherwise a
+    changed ``max_len`` would serve a frame dropped at the old limit).
+    ``offset`` is only read in ``__getitem__`` and never shapes the frame.
+    ``pad``/``pad_token_id`` are already excluded by ``POST_CACHE_FIELDS``, so
+    the ``pad=False`` copy also matches.
     """
+    drop_over_length = bool(config.truncate and config.truncate_method == "drop")
     return config_manifest(
         config,
         exclude=CACHE_EXCLUDE,
@@ -149,9 +158,8 @@ def cache_manifest(
             "name": name,
             "dataset_class": dataset_class,
             "source": source,
-            "drop_over_length": bool(
-                config.truncate and config.truncate_method == "drop"
-            ),
+            "drop_over_length": drop_over_length,
+            "drop_max_len": config.max_len if drop_over_length else None,
         },
     )
 
