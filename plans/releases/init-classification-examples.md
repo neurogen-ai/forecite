@@ -35,8 +35,12 @@ also imports a local dataset, strategy, and config.
 (pre-tokenised `list[int]`), and `targets` (float, binary `0.0`/`1.0` for
 classification). Both examples read it through `TextScalarDataset` and split
 train/val by row id (`id % 5 != 0` / `== 0`) rather than shipping two files.
-Targets are binary, not continuous `[0, 1]`: continuous targets are a
-regression task and do not fit `ClassificationStrategy`.
+The two splits carry distinct dataset names (`example_train`/`example_val`)
+so they keep separate IPC caches. `TinyScalarDataset` does not override
+`__init__`, so the base `with_config`/`with_window` copies keep working; a
+`for_split` classmethod builds the train or val config. Targets are binary,
+not continuous `[0, 1]`: continuous targets are a regression task and do not
+fit `ClassificationStrategy`.
 
 ### Example gate and `.gitignore`
 

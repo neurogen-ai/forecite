@@ -259,7 +259,11 @@ SOURCE_NAME = "example"
 
 
 def _dataset_config(*, split: str) -> TextScalarDatasetConfig:
-    """Train/val configs sharing one parquet, split deterministically by id."""
+    """Train/val configs sharing one parquet, split deterministically by id.
+
+    ``split`` names the dataset ``<source>_<split>`` so the two splits keep
+    separate IPC caches instead of evicting each other.
+    """
     expr = pl.col("id") % 5 != 0 if split == "train" else pl.col("id") % 5 == 0
     return TextScalarDatasetConfig(
         loc=SOURCE_NAME,
@@ -269,7 +273,7 @@ def _dataset_config(*, split: str) -> TextScalarDatasetConfig:
         filter=expr,
         max_len=MAX_LEN,
         pad_token_id=PAD_TOKEN_ID,
-        name=SOURCE_NAME,
+        name=f"{SOURCE_NAME}_{split}",
         time_col=None,
         silent=True,
     )
@@ -398,8 +402,12 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
     dtype = runtime.dtype
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
-    train_dataset = TinyScalarDataset(name=SOURCE_NAME, split="train", source=source)
-    val_dataset = TinyScalarDataset(name=SOURCE_NAME, split="val", source=source)
+    train_dataset = TinyScalarDataset.for_split(
+        loc=SOURCE_NAME, split="train", source=source
+    )
+    val_dataset = TinyScalarDataset.for_split(
+        loc=SOURCE_NAME, split="val", source=source
+    )
     train_loader = DataLoader(
         train_dataset,
         batch_size=BATCH_SIZE,
@@ -505,7 +513,11 @@ _DATASET = '''\
 """A tiny local scalar-target dataset used by ``custom_import_example``.
 
 Subclasses the builtin ``TextScalarDataset`` and fills in the generated
-``data/example`` schema, so the experiment only names the split it wants.
+``data/example`` schema. It deliberately does not override ``__init__``: the
+base class's ``with_config``/``with_window`` copies rebuild the dataset with
+``type(self)(config=..., source=..., trunc_seed=..., formatter=...)``, so a
+subclass that keeps the inherited constructor stays copyable. ``for_split`` is
+the extra convenience the experiment uses.
 """
 
 from __future__ import annotations
@@ -529,28 +541,42 @@ _SPLIT_FILTERS: dict[str, pl.Expr] = {
 
 
 class TinyScalarDataset(TextScalarDataset):
-    """``TextScalarDataset`` preconfigured for the generated example data."""
+    """``TextScalarDataset`` preconfigured for the generated example data.
 
-    def __init__(self, *, name: str, split: str, source) -> None:
+    The inherited constructor takes ``config``, ``source``, ``trunc_seed``,
+    and ``formatter``; :meth:`for_split` builds the train or val config for
+    the generated parquet.
+    """
+
+    @classmethod
+    def for_split(
+        cls, *, loc: str, split: str, source
+    ) -> "TinyScalarDataset":
+        """Build the train or val dataset over the ``loc`` parquet.
+
+        ``split`` selects the row-id filter and names the dataset
+        ``<loc>_<split>`` so the two splits get separate IPC caches.
+        """
         if split not in _SPLIT_FILTERS:
             raise ValueError(
                 f"unknown split {split!r}; expected one of "
                 f"{sorted(_SPLIT_FILTERS)}"
             )
-        config = TextScalarDatasetConfig(
-            loc=name,
-            x=X_COLS,
-            y=Y_COL,
-            id_col="id",
-            filter=_SPLIT_FILTERS[split],
-            max_len=MAX_LEN,
-            pad_token_id=PAD_TOKEN_ID,
-            name=name,
-            time_col=None,
-            silent=True,
+        return cls(
+            config=TextScalarDatasetConfig(
+                loc=loc,
+                x=X_COLS,
+                y=Y_COL,
+                id_col="id",
+                filter=_SPLIT_FILTERS[split],
+                max_len=MAX_LEN,
+                pad_token_id=PAD_TOKEN_ID,
+                name=f"{loc}_{split}",
+                time_col=None,
+                silent=True,
+            ),
+            source=source,
         )
-        super().__init__(config=config, source=source)
-        self.split = split
 '''
 
 _STRATEGY = '''\
