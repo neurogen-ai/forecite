@@ -130,6 +130,16 @@ def test_gitignore_covers_config_and_runtime_dirs(
         assert entry in lines
 
 
+def test_gitignore_warns_about_the_fresh_clone_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ignore block warns that instance configs are not in a fresh clone."""
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    gitignore = (tmp_path / "demo" / ".gitignore").read_text(encoding="utf-8")
+    assert "fresh clone" in gitignore
+    assert "data/example" in gitignore
+
+
 def test_existing_gitignore_is_never_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
