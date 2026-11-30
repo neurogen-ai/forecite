@@ -147,10 +147,15 @@ a `TextSequenceStrategy`, so they run with no project once a source is staged.
 Each builtin experiment pairs with a shipped default config in
 `src/neurogen/config/experiment_configs/`. A project experiment's instance
 config lives at `<project_root>/<package>/config/<stem>.py` and is imported as
-`<package>.config.<stem>`. `neurogen init` scaffolds a project `config/`
-package with an `example.py` config module; copy that layout for a custom
-experiment. `--config-file` overrides the base config for one run and accepts a
-path relative to the current working directory.
+`<package>.config.<stem>`. `neurogen init` scaffolds two classification
+examples: `classification_example` uses builtin components only, and
+`custom_import_example` imports its strategy, model, and dataset from the
+local `strategies/tiny.py`, `models/tiny.py`, and `datasets/tiny.py` modules.
+Both read the generated `data/example/data.parquet` (`tokens` plus a float
+`targets` column) through `TextScalarDataset` and train with
+`ClassificationStrategy`. Copy that layout for a custom experiment.
+`--config-file` overrides the base config for one run and accepts a path
+relative to the current working directory.
 
 `rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
 their runs land in one MLflow experiment namespace. That is deliberate: the
