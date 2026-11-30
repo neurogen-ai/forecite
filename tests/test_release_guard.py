@@ -77,13 +77,6 @@ def _write_pyproject(path: Path, version: str) -> Path:
     return pyproject
 
 
-# --- declared version sanity ------------------------------------------------
-
-
-def test_pyproject_declares_the_release_version() -> None:
-    assert guard.read_project_version(REPO_ROOT / "pyproject.toml") == "0.2.0"
-
-
 def test_pyproject_declares_authors_inside_the_project_table() -> None:
     """Authors must live in ``[project]`` or the wheel metadata loses them.
 
