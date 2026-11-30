@@ -27,13 +27,24 @@ def main(
         None, "--epoch", "-e", help="Epoch to load checkpoint from"
     ),
     start_date: datetime | None = typer.Option(
-        None, "--start-date", "-s", help="Datetime to start eval from"
+        None,
+        "--start-date",
+        "-s",
+        help=(
+            "Datetime to start eval from; omit to evaluate the whole "
+            "validation set once"
+        ),
     ),
     end_date: datetime | None = typer.Option(
-        None, "--end-date", help="Datetime to end eval at"
+        None,
+        "--end-date",
+        help="Datetime to end eval at (requires --start-date)",
     ),
     interval: int | None = typer.Option(
-        None, "--interval", "-i", help="Interval to loop over successive time segments"
+        None,
+        "--interval",
+        "-i",
+        help="Interval to loop over successive time segments (requires --start-date)",
     ),
     interval_unit: str = typer.Option(
         "y", "--interval-unit", help="Unit of interval quantity"
@@ -63,13 +74,15 @@ def main(
     ),
     gpu: bool = typer.Option(True, "--gpu/--no-gpu", help="Use GPU as device"),
 ) -> None:
-    """Evaluate a run over sliding time windows using its experiment file."""
+    """Evaluate a run over time windows, or once when no dates are given."""
     assert run_id, "Provide a run id"
     assert epoch is not None, "Provide an epoch to load checkpoint from"
-    assert start_date is not None, "Provide a start date"
-    assert interval is not None, "Provide an interval"
-    assert start_date or not interval, "Specify an interval with start_date"
-    assert interval or not end_date, "Specify an end_date with interval"
+    if start_date is None:
+        assert interval is None and end_date is None, (
+            "--interval/--end-date require a start date"
+        )
+    else:
+        assert interval is not None, "Provide an interval"
 
     from neurogen.runtime.factory import build_runtime
     from neurogen.training.pipeline.eval import EvalJob

@@ -64,7 +64,11 @@ def _dry_run_config(source: bytes) -> bytes:
 
 @dataclass(frozen=True, kw_only=True)
 class EvalJob:
-    """Everything needed to evaluate one training run over time windows.
+    """Everything needed to evaluate one training run.
+
+    With ``start_date``/``interval`` (and optional ``end_date``) the run slides
+    over time windows; with all of them absent it evaluates the whole
+    validation split once.
 
     ``experiment_name`` is the *training* run's MLflow experiment (needed to
     locate its artifacts); the eval run lands in
@@ -75,7 +79,7 @@ class EvalJob:
 
     run_id: str                 # training run to evaluate
     epoch: int
-    start_date: datetime
+    start_date: datetime | None = None
     end_date: datetime | None = None
     interval: int | None = None
     interval_unit: str = "y"
@@ -101,7 +105,17 @@ class EvalJob:
     builtin: bool = False
 
 
-def _validate(job: EvalJob) -> _DateTimeVals:
+def _validate(job: EvalJob) -> _DateTimeVals | None:
+    """Return the window step, or None for a single full-dataset pass.
+
+    Date arguments are optional as a group: omitting ``start_date`` (and with
+    it ``interval``/``end_date``) runs one evaluation epoch over the whole
+    validation split instead of sliding time windows.
+    """
+    if job.start_date is None:
+        assert job.interval is None, "Provide a start date with interval"
+        assert job.end_date is None, "Provide a start date with end_date"
+        return None
     assert job.interval is not None, "Provide an interval"
     assert job.interval_unit in _T_DELTA_MAP, (
         f"Interval unit must be one of: {list(_T_DELTA_MAP.keys())}"
@@ -217,6 +231,9 @@ def run_eval_pipeline(
 ) -> RunResult:
     """Evaluate a checkpoint over sliding time windows.
 
+    With no date arguments (``start_date is None``) the checkpoint is evaluated
+    once over the experiment's full validation split instead.
+
     Identical on local and Modal.  Prediction exports are written to a local
     temp dir per window and logged to the eval run as ``exports/<year>``
     MLflow artifacts — the export channel on every venue.
@@ -309,14 +326,8 @@ def run_eval_pipeline(
     export_root.mkdir(parents=True, exist_ok=True)
 
     base_dataset = exp.val_loader.dataset
-    if not isinstance(base_dataset, WindowedDataset):
-        raise TypeError(
-            f"Eval windows require a re-windowable dataset: "
-            f"{type(base_dataset).__name__} does not provide with_window"
-        )
 
     last_metrics: dict[str, float] = {}
-    current_t_start = job.start_date
 
     mlflow.set_tracking_uri(job.env.tracking_uri)
     check_tracking_access(job.env.tracking_uri)
@@ -331,81 +342,134 @@ def run_eval_pipeline(
                 "eval.source_run_id": job.run_id,
                 "eval.epoch": job.epoch,
                 "eval.prefix": job.prefix,
-                "eval.start_date": job.start_date.isoformat(),
+                "eval.start_date": (
+                    job.start_date.isoformat() if job.start_date else ""
+                ),
                 "eval.end_date": (
                     job.end_date.isoformat() if job.end_date else ""
                 ),
-                "eval.interval": job.interval,
+                "eval.interval": (
+                    job.interval if job.interval is not None else ""
+                ),
                 "eval.dry_run": job.dry_run,
             }
         )
 
-        while True:
-            next_t = datetime(
-                current_t_start.year + t_delta.year,
-                current_t_start.month + t_delta.month,
-                current_t_start.day + t_delta.day,
-            )
-            t_end = (
-                min(next_t, job.end_date)
-                if job.end_date is not None
-                else next_t
-            )
-
-            windowed = base_dataset.with_window(
-                t_start=current_t_start.date(),
-                t_end=t_end.date(),
-            )
-            window_loader = DataLoader(
-                dataset=windowed,
-                batch_size=16,  # HOTFIX: fixed windowed batch (was exp.val_loader.batch_size)
-                num_workers=exp.val_loader.num_workers,
-                prefetch_factor=exp.val_loader.prefetch_factor,
-                persistent_workers=exp.val_loader.persistent_workers,
-                pin_memory=exp.val_loader.pin_memory,
-                shuffle=False,
-                drop_last=exp.val_loader.drop_last,
-                collate_fn=exp.val_loader.collate_fn,
-            )
-
-            export_dir = export_root / f"{current_t_start.year}"
+        if t_delta is None:
+            # No date args: one pass over the whole validation split. The
+            # experiment's own ``val_loader`` carries the configured batch
+            # size and collate_fn, so reuse it unchanged.
+            export_dir = export_root / "full"
             # A no-op tracker (e.g. TextAutoencoderTracker) gathers no stores
-            # and so never creates the per-year export dir; log_artifacts
-            # requires it to exist.
+            # and so never creates the export dir; log_artifacts requires it.
             export_dir.mkdir(parents=True, exist_ok=True)
             exp.tracker.export = True
             exp.tracker.export_loc = export_dir
 
-            engine.eval_epoch(epoch=current_t_start.year, loader=window_loader)
+            engine.eval_epoch(epoch=0, loader=exp.val_loader)
             metrics = exp.tracker.report(
                 progress_bar=(
                     progress[0] if progress is not None else None
                 ),
-                epoch=current_t_start.year,
+                epoch=0,
             )
             if metrics:
                 mlflow.log_metrics(
                     metrics,
-                    step=current_t_start.year,
-                    timestamp=current_t_start.year,
+                    step=0,
                     synchronous=False,
                     run_id=job.eval_run_id,
                 )
             mlflow.log_metric(
                 "examples",
-                len(windowed),
-                step=current_t_start.year,
+                len(base_dataset),
+                step=0,
                 run_id=job.eval_run_id,
             )
-            mlflow.log_artifacts(
-                str(export_dir), artifact_path=f"exports/{current_t_start.year}"
-            )
+            mlflow.log_artifacts(str(export_dir), artifact_path="exports/full")
             exp.tracker.clear()
             last_metrics = dict(metrics) if metrics else {}
+        else:
+            if not isinstance(base_dataset, WindowedDataset):
+                raise TypeError(
+                    f"Eval windows require a re-windowable dataset: "
+                    f"{type(base_dataset).__name__} does not provide with_window"
+                )
 
-            current_t_start = t_end
-            if job.end_date is not None and current_t_start >= job.end_date:
-                break
+            current_t_start = job.start_date
+            assert current_t_start is not None
+            while True:
+                next_t = datetime(
+                    current_t_start.year + t_delta.year,
+                    current_t_start.month + t_delta.month,
+                    current_t_start.day + t_delta.day,
+                )
+                t_end = (
+                    min(next_t, job.end_date)
+                    if job.end_date is not None
+                    else next_t
+                )
+
+                windowed = base_dataset.with_window(
+                    t_start=current_t_start.date(),
+                    t_end=t_end.date(),
+                )
+                window_loader = DataLoader(
+                    dataset=windowed,
+                    batch_size=16,  # HOTFIX: fixed windowed batch (was exp.val_loader.batch_size)
+                    num_workers=exp.val_loader.num_workers,
+                    prefetch_factor=exp.val_loader.prefetch_factor,
+                    persistent_workers=exp.val_loader.persistent_workers,
+                    pin_memory=exp.val_loader.pin_memory,
+                    shuffle=False,
+                    drop_last=exp.val_loader.drop_last,
+                    collate_fn=exp.val_loader.collate_fn,
+                )
+
+                export_dir = export_root / f"{current_t_start.year}"
+                # A no-op tracker (e.g. TextAutoencoderTracker) gathers no stores
+                # and so never creates the per-year export dir; log_artifacts
+                # requires it to exist.
+                export_dir.mkdir(parents=True, exist_ok=True)
+                exp.tracker.export = True
+                exp.tracker.export_loc = export_dir
+
+                engine.eval_epoch(
+                    epoch=current_t_start.year, loader=window_loader
+                )
+                metrics = exp.tracker.report(
+                    progress_bar=(
+                        progress[0] if progress is not None else None
+                    ),
+                    epoch=current_t_start.year,
+                )
+                if metrics:
+                    mlflow.log_metrics(
+                        metrics,
+                        step=current_t_start.year,
+                        timestamp=current_t_start.year,
+                        synchronous=False,
+                        run_id=job.eval_run_id,
+                    )
+                mlflow.log_metric(
+                    "examples",
+                    len(windowed),
+                    step=current_t_start.year,
+                    run_id=job.eval_run_id,
+                )
+                mlflow.log_artifacts(
+                    str(export_dir),
+                    artifact_path=f"exports/{current_t_start.year}",
+                )
+                exp.tracker.clear()
+                last_metrics = dict(metrics) if metrics else {}
+
+                current_t_start = t_end
+                if (
+                    job.end_date is not None
+                    and current_t_start >= job.end_date
+                ):
+                    break
 
         # Flush any strategy-owned artifacts and release resources. The text
         # showcase now renders per window inside ``showcase``, so ``close`` is a
