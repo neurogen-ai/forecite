@@ -250,10 +250,10 @@ def test_generated_tiny_dataset_supports_inherited_copies(
         source = LocalDataSource(base_dir=root / "data", name="example")
 
         train = tiny.TinyScalarDataset.for_split(
-            loc="example", split="train", source=source
+            loc="example", split="train", source=source, max_len=8, pad_token_id=258
         )
         val = tiny.TinyScalarDataset.for_split(
-            loc="example", split="val", source=source
+            loc="example", split="val", source=source, max_len=8, pad_token_id=258
         )
 
         assert train.config.name == "example_train"
@@ -265,6 +265,34 @@ def test_generated_tiny_dataset_supports_inherited_copies(
             type(train.with_window(t_start=None, t_end=None))
             is tiny.TinyScalarDataset
         )
+    finally:
+        _clean_demo_modules()
+
+
+def test_generated_tiny_dataset_threads_config_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local dataset takes max_len/pad_token_id from the experiment config."""
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    _clean_demo_modules()
+    monkeypatch.syspath_prepend(str(root))
+    try:
+        from neurogen.data.sources import LocalDataSource
+
+        importlib.import_module("demo")
+        tiny = importlib.import_module("demo.datasets.tiny")
+        source = LocalDataSource(base_dir=root / "data", name="example")
+
+        dataset = tiny.TinyScalarDataset.for_split(
+            loc="example", split="train", source=source, max_len=4, pad_token_id=7
+        )
+
+        assert dataset.config.max_len == 4
+        assert dataset.config.pad_token_id == 7
+        # No module-level copy of the values: the config is the one source.
+        assert not hasattr(tiny, "MAX_LEN")
+        assert not hasattr(tiny, "PAD_TOKEN_ID")
     finally:
         _clean_demo_modules()
 

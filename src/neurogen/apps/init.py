@@ -403,10 +403,18 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
     source = build_default_source_backend(env).get_source(SOURCE_NAME)
 
     train_dataset = TinyScalarDataset.for_split(
-        loc=SOURCE_NAME, split="train", source=source
+        loc=SOURCE_NAME,
+        split="train",
+        source=source,
+        max_len=MAX_LEN,
+        pad_token_id=PAD_TOKEN_ID,
     )
     val_dataset = TinyScalarDataset.for_split(
-        loc=SOURCE_NAME, split="val", source=source
+        loc=SOURCE_NAME,
+        split="val",
+        source=source,
+        max_len=MAX_LEN,
+        pad_token_id=PAD_TOKEN_ID,
     )
     train_loader = DataLoader(
         train_dataset,
@@ -529,8 +537,6 @@ from neurogen.data.datasets.text_scalar_dataset import (
     TextScalarDatasetConfig,
 )
 
-PAD_TOKEN_ID = 258
-MAX_LEN = 8
 X_COLS = ["tokens"]
 Y_COL = "targets"
 
@@ -550,12 +556,19 @@ class TinyScalarDataset(TextScalarDataset):
 
     @classmethod
     def for_split(
-        cls, *, loc: str, split: str, source
+        cls,
+        *,
+        loc: str,
+        split: str,
+        source,
+        max_len: int,
+        pad_token_id: int,
     ) -> "TinyScalarDataset":
         """Build the train or val dataset over the ``loc`` parquet.
 
         ``split`` selects the row-id filter and names the dataset
         ``<loc>_<split>`` so the two splits get separate IPC caches.
+        ``max_len`` and ``pad_token_id`` come from the experiment config.
         """
         if split not in _SPLIT_FILTERS:
             raise ValueError(
@@ -569,8 +582,8 @@ class TinyScalarDataset(TextScalarDataset):
                 y=Y_COL,
                 id_col="id",
                 filter=_SPLIT_FILTERS[split],
-                max_len=MAX_LEN,
-                pad_token_id=PAD_TOKEN_ID,
+                max_len=max_len,
+                pad_token_id=pad_token_id,
                 name=f"{loc}_{split}",
                 time_col=None,
                 silent=True,
