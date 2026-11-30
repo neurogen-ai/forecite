@@ -8,36 +8,6 @@ itemised in [CHANGELOG.md](CHANGELOG.md), and the pre-0.1 roadmap table is
 archived at
 [`plans/legacy/releases/README.md`](plans/legacy/releases/README.md).
 
-## Shipped
-
-### 0.1.0 - first public release
-
-`neurogen` installs from PyPI as one top-level package with a `neurogen`
-console script, on Python 3.12 and 3.13.
-
-- `neurogen init` generates a structured, importable project with a
-  `neurogen.toml` marker.
-- Local runs reach builtin and user components by direct Python import: no
-  plugin registry and no editable install.
-- `neurogen deploy` builds a builtin-only Modal image from a locally built
-  wheel.
-- Forgejo Actions runs a 3.12/3.13 CPU test matrix, an installed-wheel smoke, a
-  version-bump guard on every pull request and main push, and a tag-triggered
-  PyPI release workflow.
-
-Known limits at 0.1.0: there are no security guardrails, and custom project
-code does not run on Modal. The deployed image carries the builtins only. Full
-details are in
-[`plans/releases/archive/0.1.md`](plans/releases/archive/0.1.md).
-
-### 0.2.0 - deterministic resume
-
-A resumed run continues the original random streams instead of restarting from
-the experiment seed. Checkpoints carry the main-process RNG state, each loader
-gets its own generator, and the random truncation offset is derived from
-`(trunc_seed, epoch, index)` rather than a worker RNG draw. Full details are in
-[`plans/releases/archive/0.2.0.md`](plans/releases/archive/0.2.0.md).
-
 ## Active plans
 
 ### Custom code on Modal images

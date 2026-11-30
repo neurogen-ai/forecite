@@ -3,6 +3,32 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
+## 0.3.0
+
+Right-context offset targets and tail token metrics. The offset target now
+borrows the tokens to the right of the input window instead of padding its
+tail, and the text-sequence strategy scores the last token and the offset
+region.
+
+- `TextSequenceDataset` selects the target from the source before truncating
+  `x`, so `y[j] = x[ind + offset + j]` reads real context to the right of the
+  window. A source that runs out, or a `truncate=False` copy, still pads or
+  shortens the target.
+- The batch no longer carries the offset. `Strategy` and `BaseStrategy` gain a
+  `bind_dataset` hook, and `Engine` calls it before each train and eval pass so
+  `TextSequenceStrategy` can read `dataset.offset`. Padded-tail inference
+  remains a fallback.
+- `random_truncation_offset` draws the start from
+  `[min_len, length - max_len - offset]`, reserving room for the shifted
+  target; it returns the floor `min_len` when the interval is empty.
+- `TextSequenceStrategy` logs `<split>_last-token-accuracy`, and
+  `<split>_offset-tokens-accuracy` when the offset is positive.
+- `TextSequenceDatasetConfig.min_length` is renamed to `min_len` and defaults
+  to `2`; `apply_min_length` becomes `apply_min_len`.
+- `neurogen init` scaffolds a `config/` package with `config/example.py`, and
+  `resolve_experiment` resolves a project experiment's config as
+  `<package>.config.<stem>`.
+
 ## 0.2.0
 
 Deterministic resume. A resumed run continues the original random streams
