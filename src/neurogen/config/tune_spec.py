@@ -1,8 +1,8 @@
 """The sweep-spec library for the tune app.
 
-A sweep spec (``src/neurogen/config/tune.py``, shipped empty by default)
-declares, per experiment, which base-config variables to sweep in one of two
-forms:
+A project's sweep spec lives at ``<project_root>/<package>/config/tune.py``
+and declares, per experiment, which base-config variables to sweep in one of
+two forms:
 
 - **dict of lists** (``{"_LR": [1e-3, 1e-4], ...}``): the grid is the
   cartesian product of the values, in declaration order.
@@ -26,19 +26,35 @@ from itertools import product
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-# Package root is ``src/neurogen``; the builtin sweep spec and instance
-# configs sit under ``neurogen/config``.
-_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-_CONFIG_DIR = _PACKAGE_ROOT / "config"
-
-DEFAULT_SPEC_PATH = _CONFIG_DIR / "tune.py"
+if TYPE_CHECKING:
+    from neurogen.project import Project
 
 
-def default_base_config(experiment: str) -> Path:
-    """The instance-config file for ``experiment``."""
-    return _CONFIG_DIR / "experiment_configs" / f"{experiment}.py"
+def project_tune_path(project: Project) -> Path:
+    """The project's sweep spec: ``<root>/<package>/config/tune.py``."""
+    return project.root.joinpath(*project.package.split("."), "config", "tune.py")
+
+
+def resolve_sweep_path(
+    experiment: str, *, project: Project | None = None, spec_path: Path | None = None
+) -> Path:
+    """Resolve the sweep spec path for ``experiment``.
+
+    An explicit ``spec_path`` wins. Otherwise the project's
+    ``<package>/config/tune.py`` is used; a sweep without a project is an
+    error because sweep plans are project-owned instance values.
+    """
+    if spec_path is not None:
+        return spec_path
+    if project is None:
+        raise ValueError(
+            f"No neurogen project found for tune experiment {experiment!r}. "
+            "A sweep spec is project-owned: create "
+            "<project>/<package>/config/tune.py or pass --project."
+        )
+    return project_tune_path(project)
 
 
 @dataclass(frozen=True)
@@ -64,9 +80,19 @@ def _load_module(path: Path, name: str) -> ModuleType:
     return module
 
 
-def load_sweep(experiment: str, *, spec_path: Path | None = None) -> SweepSpec:
-    """Load the sweep spec for ``experiment`` from the owner's spec file."""
-    path = spec_path if spec_path is not None else DEFAULT_SPEC_PATH
+def load_sweep(
+    experiment: str,
+    *,
+    project: Project | None = None,
+    spec_path: Path | None = None,
+) -> SweepSpec:
+    """Load the sweep spec for ``experiment`` from the project's spec file."""
+    path = resolve_sweep_path(experiment, project=project, spec_path=spec_path)
+    if not path.is_file():
+        raise ValueError(
+            f"No tune sweep spec for experiment {experiment!r} at {path}. "
+            "Create the project's <package>/config/tune.py with a SWEEPS mapping."
+        )
     module = _load_module(path, "_owner_tune_spec")
     sweeps: dict[str, object] = getattr(module, "SWEEPS")
     if experiment not in sweeps:
@@ -106,9 +132,9 @@ def _is_scalar_literal(node: ast.expr) -> bool:
     )
 
 
-def validate_sweep(spec: SweepSpec, *, base_config: Path | None = None) -> None:
+def validate_sweep(spec: SweepSpec, *, base_config: Path) -> None:
     """Strict AD4 validation, raising ``ValueError`` before anything launches."""
-    path = base_config if base_config is not None else default_base_config(spec.experiment)
+    path = base_config
     assignments = _module_assignments(path.read_text(encoding="utf-8"))
     names = (
         [name for stage in spec.stages or () for name in stage]
@@ -159,14 +185,14 @@ def _format_value(value: Any) -> str:
 
 
 def render_config(
-    experiment: str, overrides: dict[str, Any], *, base_config: Path | None = None
+    experiment: str, overrides: dict[str, Any], *, base_config: Path
 ) -> bytes:
     """Splice the swept assignments into the base config text.
 
     Every non-swept line of the base config is inherited unchanged (the AD4
     identity clause); only the swept assignment segments differ.
     """
-    path = base_config if base_config is not None else default_base_config(experiment)
+    path = base_config
     source = path.read_text(encoding="utf-8")
     assignments = _module_assignments(source)
     lines = source.splitlines(keepends=True)

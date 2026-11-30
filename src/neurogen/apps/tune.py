@@ -1,8 +1,8 @@
 """The tune app: grid sweeps over experiment config values (v2.6a).
 
-A sweep is declared in ``src/neurogen/config/tune.py`` as either a dict of lists
-(one cartesian product) or a list of dicts of lists (each dict's cartesian
-product, concatenated in list order; stages never cross-multiply).
+A sweep is declared in the project's ``<package>/config/tune.py`` as either a
+dict of lists (one cartesian product) or a list of dicts of lists (each dict's
+cartesian product, concatenated in list order; stages never cross-multiply).
 
 Module scope stays import-light per the lazy-import boundary
 (``docs/design/lazy-import-boundary.md``): the sweep-spec library and the
@@ -115,10 +115,13 @@ def main(
 ) -> None:
     """Sweep hyperparameter overrides over the experiment's config values."""
     from neurogen.config.env import load_env
-    from neurogen.config.loader import read_experiment_name
+    from neurogen.config.loader import (
+        experiment_ref,
+        read_experiment_name_from_source,
+        resolve_experiment,
+    )
     from neurogen.config.tune_spec import (
         combination_name,
-        default_base_config,
         grid,
         load_sweep,
         render_config,
@@ -126,22 +129,33 @@ def main(
     )
     from neurogen.runtime.run_lifecycle import create_run
 
-    experiment: str = ctx.find_root().obj["experiment_name"]
+    root_obj = ctx.find_root().obj
+    experiment: str = root_obj["experiment_name"]
     # ``ctx.obj["project"]`` is a resolved ``neurogen.project.Project``; the
     # child's ``--project`` flag takes a path, so pass its ``root``.
-    project = ctx.find_root().obj.get("project")
+    project = root_obj.get("project")
     project_root = project.root if project is not None else None
-    experiment_spec = ctx.find_root().obj.get("experiment_spec") or experiment
+    experiment_spec = root_obj.get("experiment_spec") or experiment
 
-    spec = load_sweep(experiment)
-    validate_sweep(spec)
+    ref = experiment_ref(root_obj)
+    if ref is None:
+        ref = resolve_experiment(experiment_spec, project=project)
+    base = ref.config_path
+    if base is None:
+        raise ValueError(
+            f"Experiment {experiment!r} has inline config; tune needs a "
+            "module-level instance config to splice sweep values into"
+        )
+
+    spec = load_sweep(experiment, project=project)
+    validate_sweep(spec, base_config=base)
     combos = grid(spec)
     names = [combination_name(combo) for combo in combos]
 
-    mlflow_experiment = read_experiment_name(experiment)
+    mlflow_experiment = read_experiment_name_from_source(ref.source.read_bytes())
     parent_name = name or f"tune-{experiment}"
 
-    base_seed = _base_seed(default_base_config(experiment))
+    base_seed = _base_seed(base)
     if base_seed is None:
         raise ValueError(
             f"{experiment}'s base config declares seed = None (unseeded); "
@@ -169,9 +183,7 @@ def main(
                 patience=early_stop_patience,
                 parent_ids=early_stop_parent_id,
                 run_names=early_stop_run_name,
-                directions=extract_top_directions(
-                    default_base_config(experiment).read_bytes()
-                ),
+                directions=extract_top_directions(base.read_bytes()),
                 default_mode=mode,
                 default_selector_metric=selector_metric,
                 auto_parent=early_stop_auto_parent,
@@ -222,7 +234,6 @@ def main(
         )
     )
 
-    base = default_base_config(experiment)
     for combo in combos:
         run_name = combination_name(combo)
         launch_parent = parent_run

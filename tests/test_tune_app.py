@@ -30,15 +30,33 @@ _TOP_K = 2
 UNSEEDED_BASE = BASE.replace("seed = 7", "seed: int | None = None")
 
 
+def _clean_tune_app_modules() -> None:
+    for name in list(sys.modules):
+        if name == "tune_app_demo" or name.startswith("tune_app_demo."):
+            sys.modules.pop(name, None)
+
+
 def _write_sweep_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base_source: str
 ) -> Path:
-    """A spec file and a base config that only the tune seams can see."""
-    from neurogen.config import tune_spec
-
-    base = tmp_path / "rhae.py"
+    """A project with a package config and a project-owned tune spec."""
+    _clean_tune_app_modules()
+    (tmp_path / "neurogen.toml").write_text(
+        '[project]\npackage = "tune_app_demo"\n', encoding="utf-8"
+    )
+    package = tmp_path / "tune_app_demo"
+    for subdir in ("config", "experiments"):
+        directory = package / subdir
+        directory.mkdir(parents=True)
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+    base = package / "config" / "rhae.py"
     base.write_text(base_source, encoding="utf-8")
-    spec = tmp_path / "tune.py"
+    (package / "experiments" / "rhae.py").write_text(
+        'from tune_app_demo.config.rhae import *\n'
+        'experiment_name: str = "RetrievalForecast-test"\n',
+        encoding="utf-8",
+    )
+    spec = package / "config" / "tune.py"
     spec.write_text(
         "SWEEPS = {\n"
         "    'rhae': {\n"
@@ -48,19 +66,22 @@ def _write_sweep_env(
         "}\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(tune_spec, "DEFAULT_SPEC_PATH", spec)
-    monkeypatch.setattr(tune_spec, "default_base_config", lambda _experiment: base)
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
 @pytest.fixture()
 def sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    return _write_sweep_env(tmp_path, monkeypatch, BASE)
+    root = _write_sweep_env(tmp_path, monkeypatch, BASE)
+    yield root
+    _clean_tune_app_modules()
 
 
 @pytest.fixture()
 def unseeded_sweep_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    return _write_sweep_env(tmp_path, monkeypatch, UNSEEDED_BASE)
+    root = _write_sweep_env(tmp_path, monkeypatch, UNSEEDED_BASE)
+    yield root
+    _clean_tune_app_modules()
 
 
 @pytest.fixture()
@@ -72,7 +93,7 @@ def seeded_sweep_env(sweep_env: Path) -> Path:
 def test_tune_dry_run_prints_count_and_every_run_name(sweep_env: Path) -> None:
     import neurogen.cli as main
 
-    result = runner.invoke(main.app, ["-e", "neurogen:rhae", "tune", "--dry-run"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune", "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "Run count: 4" in result.output
     # Cartesian product in declaration order: _N_QUERIES outer, _TOP_K inner.
@@ -135,7 +156,7 @@ def _invoke_tune(
     *,
     extra_args: list[str] | None = None,
     returncode: int = 0,
-    expect_cwd: Path = REPO_ROOT,
+    expect_cwd: Path | None = None,
 ) -> str:
     """Invoke ``tune`` with the launch loop stubbed; return CliRunner output.
 
@@ -155,11 +176,12 @@ def _invoke_tune(
 
     monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake_create_run)
     monkeypatch.setattr("subprocess.run", fake_run)
-    args = ["-e", "neurogen:rhae", "tune"] + list(extra_args or [])
+    args = ["-e", "rhae", "tune"] + list(extra_args or [])
     result = runner.invoke(main.app, args)
     assert result.exit_code == 0, result.output
+    expected = expect_cwd or Path.cwd()
     for launch in launches:
-        assert str(launch["cwd"]) == str(expect_cwd)
+        assert str(launch["cwd"]) == str(expected)
     return result.output
 
 
@@ -171,11 +193,12 @@ def test_launches_one_train_subprocess_per_combination(
     assert len(launches) == 4
     for launch in launches:
         cmd = launch["cmd"]
-        assert cmd[:5] == [sys.executable, "-m", "neurogen", "-e", "neurogen:rhae"]
-        assert cmd[5] == "train"
-        assert "neurogen:rhae" in cmd
+        assert cmd[:3] == [sys.executable, "-m", "neurogen"]
+        assert cmd[cmd.index("--project") + 1] == str(sweep_env)
+        assert cmd[cmd.index("-e") + 1] == "rhae"
+        assert cmd[cmd.index("train")] == "train"
         assert "--config-file" in cmd
-        assert str(launch["cwd"]) == str(Path(__file__).resolve().parents[1])
+        assert str(launch["cwd"]) == str(sweep_env)
         # The temp file is deleted after the launch, success or failure.
         assert not Path(cmd[cmd.index("--config-file") + 1]).exists()
     configs = sorted(launch["config"] for launch in launches)
@@ -188,7 +211,7 @@ def test_launches_one_train_subprocess_per_combination(
 
 
 def test_launch_inside_a_project_passes_the_project_root_path(
-    sweep_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The child's ``--project`` flag takes the project's path, not the object.
 
@@ -196,19 +219,12 @@ def test_launch_inside_a_project_passes_the_project_root_path(
     forwarding it directly sends its repr, which the child's root callback
     rejects as a path before the first train step.
     """
-    project = tmp_path / "demo"
-    project.mkdir()
-    (project / "neurogen.toml").write_text(
-        '[project]\npackage = "demo"\n', encoding="utf-8"
-    )
-    monkeypatch.chdir(project)
-
     fake, launches = _FakeCreateRun(), []
-    _invoke_tune(monkeypatch, fake, launches, expect_cwd=project)
+    _invoke_tune(monkeypatch, fake, launches, expect_cwd=sweep_env)
     assert len(launches) == 4
     for launch in launches:
         cmd = launch["cmd"]
-        assert cmd[cmd.index("--project") + 1] == str(project)
+        assert cmd[cmd.index("--project") + 1] == str(sweep_env)
         assert "Project(" not in " ".join(cmd)
 
 
@@ -404,7 +420,7 @@ def test_temp_file_deleted_when_the_train_launch_fails(
     fake = _FakeCreateRun()
     monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake)
     monkeypatch.setattr("subprocess.run", fake_run)
-    result = runner.invoke(main.app, ["-e", "neurogen:rhae", "tune"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune"])
     assert result.exit_code != 0
     assert "sweep aborted" in str(result.exception)
     assert len(failed) == 1  # sequential: the sweep stops at the first failure
@@ -420,7 +436,7 @@ def test_samples_dry_run_prints_count_and_sample_names(
     import neurogen.cli as main
 
     result = runner.invoke(
-        main.app, ["-e", "neurogen:rhae", "tune", "--samples", "2", "--dry-run"]
+        main.app, ["-e", "rhae", "tune", "--samples", "2", "--dry-run"]
     )
     assert result.exit_code == 0, result.output
     assert "Run count: 8" in result.output
@@ -465,7 +481,7 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
 def test_unseeded_base_config_refuses_samples(unseeded_sweep_env: Path) -> None:
     import neurogen.cli as main
 
-    result = runner.invoke(main.app, ["-e", "neurogen:rhae", "tune", "--samples", "2"])
+    result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])
     assert result.exit_code != 0
     assert "seed = None" in str(result.exception)
     assert "--samples > 1" in str(result.exception)

@@ -264,17 +264,33 @@ def test_config_file_rejected_for_inline_config_experiment(
 def test_tune_child_re_resolves_the_same_config_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from neurogen.config import tune_spec
     from neurogen.config.loader import resolve_experiment
+    from neurogen.project import find_project
 
-    base = tmp_path / "rhae.py"
-    base.write_text("experiment_name = 'probe'\nseed = 1\n_N = 2\n", encoding="utf-8")
-    spec = tmp_path / "tune.py"
-    spec.write_text(
+    for name in list(sys.modules):
+        if name == "tune_demo" or name.startswith("tune_demo."):
+            sys.modules.pop(name, None)
+
+    (tmp_path / "neurogen.toml").write_text(
+        '[project]\npackage = "tune_demo"\n', encoding="utf-8"
+    )
+    package = tmp_path / "tune_demo"
+    for subdir in ("config", "experiments"):
+        directory = package / subdir
+        directory.mkdir(parents=True)
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+    base = package / "config" / "rhae.py"
+    base.write_text(
+        "experiment_name = 'probe'\nseed = 1\n_N = 2\n", encoding="utf-8"
+    )
+    (package / "experiments" / "rhae.py").write_text(
+        "from tune_demo.config.rhae import *\n"
+        "experiment_name: str = 'probe'\n",
+        encoding="utf-8",
+    )
+    (package / "config" / "tune.py").write_text(
         "SWEEPS = {'rhae': {'_N': [1, 2]}}\n", encoding="utf-8"
     )
-    monkeypatch.setattr(tune_spec, "DEFAULT_SPEC_PATH", spec)
-    monkeypatch.setattr(tune_spec, "default_base_config", lambda _exp: base)
     monkeypatch.setattr(
         "neurogen.runtime.run_lifecycle.create_run", lambda **kwargs: "parent"
     )
@@ -287,11 +303,13 @@ def test_tune_child_re_resolves_the_same_config_identity(
 
     monkeypatch.setattr("subprocess.run", fake_run)
 
-    result = runner.invoke(main.app, ["-e", "neurogen:rhae", "tune"])
+    result = runner.invoke(
+        main.app, ["--project", str(tmp_path), "-e", "rhae", "tune"]
+    )
     assert result.exit_code == 0, result.output
     assert launched, "tune launched no child train process"
     for cmd in launched:
         spec_arg = cmd[cmd.index("-e") + 1]
-        assert resolve_experiment(spec_arg).config_module == (
-            "neurogen.config.experiment_configs.rhae"
-        )
+        assert resolve_experiment(
+            spec_arg, project=find_project(tmp_path)
+        ).config_module == "tune_demo.config.rhae"

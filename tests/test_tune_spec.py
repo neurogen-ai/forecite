@@ -12,9 +12,12 @@ from neurogen.config.tune_spec import (
     combination_name,
     grid,
     load_sweep,
+    project_tune_path,
     render_config,
+    resolve_sweep_path,
     validate_sweep,
 )
+from neurogen.project import Project
 
 BASE = '''\
 experiment_name: str = "X"
@@ -184,3 +187,48 @@ def test_render_config_round_trips_through_validation(base_config: Path) -> None
     for overrides in grid(spec):
         temp = render_config("retrieval_forecast", overrides, base_config=base_config)
         assert ast.parse(temp.decode("utf-8"))  # temp config still parses
+
+
+def _project(tmp_path: Path) -> Project:
+    marker = tmp_path / "neurogen.toml"
+    marker.write_text('[project]\npackage = "demo"\n', encoding="utf-8")
+    return Project(
+        root=tmp_path,
+        package="demo",
+        experiments="demo.experiments",
+        marker=marker,
+    )
+
+
+def test_project_tune_path_is_under_the_package_config(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    assert project_tune_path(project) == tmp_path / "demo" / "config" / "tune.py"
+
+
+def test_resolve_sweep_path_uses_the_project(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    assert resolve_sweep_path("rhae", project=project) == (
+        tmp_path / "demo" / "config" / "tune.py"
+    )
+
+
+def test_resolve_sweep_path_requires_a_project(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="No neurogen project found"):
+        resolve_sweep_path("rhae")
+
+
+def test_load_sweep_reads_the_project_spec(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    spec_path = project_tune_path(project)
+    spec_path.parent.mkdir(parents=True)
+    spec_path.write_text(
+        'SWEEPS = {"rhae": {"_N_QUERIES": [32, 64]}}\n', encoding="utf-8"
+    )
+    spec = load_sweep("rhae", project=project)
+    assert spec.variables == {"_N_QUERIES": [32, 64]}
+
+
+def test_load_sweep_reports_a_missing_project_spec(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    with pytest.raises(ValueError, match="No tune sweep spec"):
+        load_sweep("rhae", project=project)
