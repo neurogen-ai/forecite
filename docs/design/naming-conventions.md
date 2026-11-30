@@ -1,0 +1,78 @@
+# Naming conventions: datasets, batches, and strategies
+
+Settled alongside the `TextScalarDataset` addition. Applies to every new
+dataset, batch type, and strategy. The goal is that a name states where the
+inputs come from and what the model must produce, and that the dataset, its
+config, its batch, and its strategy line up.
+
+## The pattern
+
+```
+{input}_{output}_dataset          TextSequenceDataset, TextScalarDataset
+{input}_{output}_dataset_config   TextSequenceDatasetConfig, ...
+{input}_{output}_batch            TextSequenceBatch, TextScalarBatch
+{Task}Strategy                    TextSequenceStrategy, ClassificationStrategy
+```
+
+- **`input`** describes how the model receives the example: `text` (token ids
+  or bytes), `embedding` (a precomputed dense vector), `embedded` (a
+  precomputed embedded sequence), `graph` (a citation-graph neighbourhood).
+- **`output`** describes what the model must produce: `sequence` (a target
+  token sequence), `scalar` (a per-example class/regression target column).
+  Output tokens are named for the shape of the supervision, not for the loss.
+- **Batch types** use the same `{input}_{output}` stem as the dataset that
+  yields them, so a batch is traceable to its producer.
+- **Strategies** are named for the **task** (the loss and step logic), which
+  may differ from the output token. `ClassificationStrategy` is the task name
+  for a scalar target; the dataset and batch still say `scalar`. A strategy
+  does not name its input, because it owns loss/step logic that is independent
+  of how `x` was encoded. `TextSequenceStrategy` predates this rule and still
+  carries its input; renaming it is optional churn.
+
+The axis is deliberately **output**, not target modality. "Sequence" and
+"scalar" both describe what the model predicts, so the pair stays parallel.
+Avoid names that mix axes (e.g. `text_label` next to `text_sequence`), because
+the next dataset will not know which convention to follow.
+
+## Current map
+
+| Dataset | Config | Batch | Strategy |
+|---|---|---|---|
+| `TextSequenceDataset` | `TextSequenceDatasetConfig` | `TextSequenceBatch` | `TextSequenceStrategy` |
+| `TextScalarDataset` | `TextScalarDatasetConfig` | `TokenBatch` (see below) | `ClassificationStrategy` |
+| *(embedding-input scalar)* | — | `EmbeddingBatch` | `ClassificationStrategy` |
+| *(pre-embedded sequence)* | — | `EmbeddedSequenceBatch` | — |
+| *(graph scalar)* | — | `CitationGraphDatasetOutput` | — |
+
+Known gaps to close when those paths are touched:
+
+- `TokenBatch` names the input, not the output. It should become
+  `TextScalarBatch`. Consumers include `ClassificationStrategy`,
+  `BinaryCrossEntropyLoss`, `transformer_class.py`, `rhlm_class.py`, and
+  `engine.py`; renaming a batch type does not invalidate the IPC cache.
+- `CitationGraphDatasetOutput` is the only `...Output` batch; it should be
+  `GraphScalarBatch`.
+- `EmbeddedSequenceBatch`/`EmbeddingBatch` should share one `embedding`/`embedded`
+  stem.
+
+## Config vs constructor
+
+This split is part of the convention, because the cache manifest is derived
+from the config.
+
+- **Config fields** shape the cached frame: column selection (`x`, `y`,
+  `id_col`, `meta_cols`), filters and time windows, row-dropping policies
+  (`min_len`, `truncate_method="drop"`), and `subsample`. A new config field
+  invalidates the cache by default.
+- **Per-item, post-cache values** go in the constructor, not the config:
+  per-row callables such as the target `formatter`. They run inside
+  `__getitem__` and never shape the frame.
+- Constructor callables must be picklable (module-level functions or frozen
+  dataclasses), because datasets are served through persistent DataLoader
+  workers and Modal dispatch. Put reusable ones under `data/formaters/`.
+- Post-cache config fields (those applied only in `__getitem__`, e.g.
+  `max_len`, `offset`, `pad`, `truncate`, `add_special_tokens`,
+  `tokenizer_name`) are added to the dataset's `CACHE_EXCLUDE` so changing them
+  reuses the cache. The one trap: `truncate_method="drop"` applies `max_len`
+  during the build, so the effective limit is recorded separately as
+  `drop_max_len` rather than relying on the excluded field.

@@ -69,6 +69,7 @@ files, is internal and may move in a minor release.
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
+- [naming-conventions.md](design/naming-conventions.md) - dataset, batch, and strategy names
 
 ## Further reading
 

@@ -237,23 +237,33 @@ bucket boundaries. Dispatched through `Runtime.run_describe`.
 ## Datasets (`data/datasets/`)
 
 Datasets are PyTorch `Dataset`s configured by Pydantic models and instantiated
-through the `@component` factory pattern. One dataset ships in 0.1:
+through the `@component` factory pattern. Two text datasets ship:
 
 - **TextSequenceDataset** (`text_sequence_dataset.py`) - concatenates the
   requested token columns (for example `x = ["title", "abstract_tokens"]`)
   into a padded, truncated token sequence and returns a `TextSequenceBatch`
-  per example. The target column is thresholded at `config.theta` for binary
-  classification. It does not build a citation-graph neighbourhood, so it
-  suits Transformer-style and text-sequence models.
+  per example whose target is the input window shifted by `offset`
+  (`offset=0` is a plain autoencoder). Pair it with `TextSequenceStrategy`.
+- **TextScalarDataset** (`text_scalar_dataset.py`) - the classification
+  sibling: the same token columns, but the target comes from a dedicated `y`
+  column and is formatted by a per-row `formatter` supplied to the
+  constructor (default: a `(1,)` float tensor; `ThresholdTargetFormater` for
+  binary labels). Returns a `TokenBatch` for `ClassificationStrategy`.
 
-Its config (`TextSequenceDatasetConfig`) carries the knobs a run needs:
+Neither builds a citation-graph neighbourhood, so they suit Transformer-style
+sequence and classification models.
+
+Their configs carry the knobs a run needs:
 
 - columns: `x` (token columns), `id_col`, `meta_cols`, `filter`
 - padding and truncation: `max_len`, `pad_token_id`, `pad`, `truncate`,
   `truncate_method`, `min_len`, `add_special_tokens`, `tokenizer_name`
 - temporal windowing: `time_col`, `t_start`, `t_end`
-- targets and sampling: `theta`, `weights`, `offset`, `subsample`
-- outputs: `return_id`, `return_date`
+- sampling: `subsample`
+- outputs: `return_id`; `TextSequenceDataset` adds `offset` and does not take
+  `y` (its target is the offset view of the input). `TextScalarDataset` adds
+  `y`, uses the constructor `formatter` instead of a `theta` config field, and
+  does not take `offset`.
 
 `with_window(t_start=..., t_end=...)` returns a copy over the same source with
 updated time bounds. Eval's sliding windows require that method through the
