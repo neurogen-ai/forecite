@@ -32,14 +32,14 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Public default configs and the sweep spec. The builtin experiments import
-# these directly, so a wheel without them cannot load a builtin.
+# Public default configs. The builtin experiments import these directly, so a
+# wheel without them cannot load a builtin. Sweep specs are project-owned and
+# deliberately not shipped.
 PUBLIC_CONFIG_MODULES = (
     "neurogen/config/experiment_configs/__init__.py",
     "neurogen/config/experiment_configs/rhae.py",
     "neurogen/config/experiment_configs/rhae_gen_base.py",
     "neurogen/config/experiment_configs/rhlm.py",
-    "neurogen/config/tune.py",
 )
 
 BUILTIN_EXPERIMENTS = ("rhae", "rhae_gen_base", "rhlm")
