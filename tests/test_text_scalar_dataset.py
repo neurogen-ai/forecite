@@ -1,0 +1,209 @@
+"""``TextScalarDataset``: target formatting and cache-manifest exclusions.
+
+The scalar dataset is the classification sibling of ``TextSequenceDataset``:
+``y`` comes from a dedicated column and is passed through a per-row formatter.
+These tests cover the config surface, the formatter wiring, the truncation
+window, and the cache allowlist (``max_len``/``offset`` no longer invalidate).
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+
+import polars as pl
+import pytest
+import torch
+from pydantic import ValidationError
+
+from neurogen.data.datasets.text_scalar_dataset import (
+    TextScalarDataset,
+    TextScalarDatasetConfig,
+    cache_manifest,
+)
+from neurogen.data.datasets.types import TokenBatch
+from neurogen.data.formaters.scalar import (
+    ThresholdTargetFormater,
+    cast_scalar_target,
+)
+
+BOS_ID = 256
+EOS_ID = 257
+
+
+def _config(**overrides: object) -> TextScalarDatasetConfig:
+    base: dict[str, object] = {
+        "loc": "source",
+        "x": ["text_bytes"],
+        "y": "label",
+        "max_len": 8,
+        "pad_token_id": 0,
+        "name": "train",
+    }
+    base.update(overrides)
+    return TextScalarDatasetConfig(**base)  # type: ignore[arg-type]
+
+
+def _manifest(config: TextScalarDatasetConfig) -> dict[str, object]:
+    return cache_manifest(
+        config,
+        name=config.name,
+        dataset_class="TextScalarDataset",
+        source=[],
+    )
+
+
+def _dataset_for_row(
+    row: list[int],
+    y: object,
+    *,
+    max_len: int = 5,
+    pad: bool = True,
+    truncate: bool = True,
+    pad_value: int = 0,
+    truncate_method: str = "truncate",
+    min_len: int = 0,
+    formatter: object = cast_scalar_target,
+) -> TextScalarDataset:
+    """Minimal dataset instance: enough state for ``__getitem__`` only."""
+    ds = object.__new__(TextScalarDataset)
+    ds.df_x = pl.DataFrame({"x": [row]})
+    ds.df_y = pl.DataFrame({"y": [y]})
+    ds.as_tensor = lambda value: torch.tensor(value)  # type: ignore[method-assign]
+    ds.pad = pad
+    ds.max_len = max_len
+    ds.min_len = min_len
+    ds.pad_value = pad_value
+    ds.truncate = truncate
+    ds.truncate_method = truncate_method
+    ds.trunc_seed = 0
+    ds.epoch_counter = multiprocessing.Value("i", 0)
+    ds.add_special_tokens = False
+    ds.bos_id = None
+    ds.eos_id = None
+    ds.return_id = False
+    ds.formatter = formatter
+    return ds
+
+
+# --- config ---------------------------------------------------------------
+
+
+def test_config_defaults_disable_injection() -> None:
+    config = _config()
+
+    assert config.add_special_tokens is False
+    assert config.tokenizer_name is None
+    assert config.y == "label"
+
+
+def test_config_rejects_specials_without_tokenizer_name() -> None:
+    with pytest.raises(ValidationError, match="requires tokenizer_name"):
+        _config(add_special_tokens=True)
+
+    assert _config(add_special_tokens=False).tokenizer_name is None
+
+
+def test_config_rejects_unknown_offset_field() -> None:
+    # ``offset`` belongs to the sequence dataset; the scalar config must not
+    # silently accept it.
+    with pytest.raises(ValidationError):
+        _config(offset=3)
+
+
+# --- manifest -------------------------------------------------------------
+
+
+def test_manifest_excludes_per_item_fields() -> None:
+    manifest = _manifest(_config())
+
+    assert "max_len" not in manifest
+    assert "offset" not in manifest
+    assert "truncate" not in manifest
+    assert "truncate_method" not in manifest
+    # The target column shapes the cached frame and stays in the manifest.
+    assert manifest["y"] == "label"
+    assert manifest["drop_over_length"] is False
+    assert manifest["drop_max_len"] is None
+
+
+def test_manifest_records_drop_max_len_only_when_dropping() -> None:
+    dropping = _manifest(_config(max_len=16, truncate_method="drop"))
+    assert dropping["drop_over_length"] is True
+    assert dropping["drop_max_len"] == 16
+
+    truncating = _manifest(_config(max_len=16, truncate_method="truncate"))
+    assert truncating["drop_over_length"] is False
+    assert truncating["drop_max_len"] is None
+
+
+# --- getitem --------------------------------------------------------------
+
+
+def test_default_formatter_returns_one_float() -> None:
+    batch = _dataset_for_row([1, 2, 3], 1.0)[0]
+
+    assert isinstance(batch, TokenBatch)
+    assert batch.y.shape == (1,)
+    assert batch.y.dtype == torch.float32
+    assert batch.y.tolist() == [1.0]
+
+
+def test_threshold_formatter_binarises_the_target() -> None:
+    formatter = ThresholdTargetFormater(theta=0.5)
+
+    assert _dataset_for_row([1, 2, 3], 0.7, formatter=formatter)[0].y.tolist() == [1.0]
+    assert _dataset_for_row([1, 2, 3], 0.5, formatter=formatter)[0].y.tolist() == [0.0]
+
+
+def test_target_is_independent_of_truncation() -> None:
+    # x is truncated to max_len, but y is read whole from its own column.
+    batch = _dataset_for_row([1, 2, 3, 4, 5, 6, 7], 1.0, max_len=5)[0]
+
+    assert batch.x.tolist() == [1, 2, 3, 4, 5]
+    assert batch.y.tolist() == [1.0]
+
+
+def test_no_truncate_keeps_full_source() -> None:
+    batch = _dataset_for_row([1, 2, 3, 4, 5, 6], 0.0, max_len=5, truncate=False)[0]
+
+    assert batch.x.tolist() == [1, 2, 3, 4, 5, 6]
+    assert batch.mask.tolist() == [True] * 6
+
+
+def test_special_tokens_wrap_x_but_not_y() -> None:
+    ds = _dataset_for_row([1, 2, 3], 7.0, max_len=8)
+    ds.add_special_tokens = True
+    ds.bos_id = BOS_ID
+    ds.eos_id = EOS_ID
+
+    batch = ds[0]
+
+    assert batch.x.tolist() == [BOS_ID, 1, 2, 3, EOS_ID, 0, 0, 0]
+    assert batch.mask.tolist() == [True, True, True, True, True, False, False, False]
+    # The target is a separate column, unaffected by BOS/EOS wrapping.
+    assert batch.y.tolist() == [7.0]
+
+
+def test_formatter_is_forwarded_through_config_copies(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dummy = tmp_path / "part.parquet"
+    dummy.write_bytes(b"")
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_scalar_dataset.assert_dataset_present",
+        lambda source, name: tmp_path,
+    )
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_scalar_dataset.load_or_build",
+        lambda **kwargs: {
+            "x": pl.DataFrame({"x": [[1, 2, 3]]}),
+            "y": pl.DataFrame({"y": [0.5]}),
+        },
+    )
+    formatter = ThresholdTargetFormater(theta=0.3)
+    ds = TextScalarDataset(
+        config=_config(), source=object(), formatter=formatter  # type: ignore[arg-type]
+    )
+
+    assert ds.with_config(pad=False).formatter is formatter
+    assert ds.with_window(t_start=None, t_end=None).formatter is formatter
