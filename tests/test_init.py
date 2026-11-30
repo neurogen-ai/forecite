@@ -234,6 +234,59 @@ def test_generated_package_imports_without_install(
         _clean_demo_modules()
 
 
+def test_generated_tiny_dataset_supports_inherited_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local dataset keeps the base copy contract and distinct names."""
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    _clean_demo_modules()
+    monkeypatch.syspath_prepend(str(root))
+    try:
+        from neurogen.data.sources import LocalDataSource
+
+        importlib.import_module("demo")
+        tiny = importlib.import_module("demo.datasets.tiny")
+        source = LocalDataSource(base_dir=root / "data", name="example")
+
+        train = tiny.TinyScalarDataset.for_split(
+            loc="example", split="train", source=source
+        )
+        val = tiny.TinyScalarDataset.for_split(
+            loc="example", split="val", source=source
+        )
+
+        assert train.config.name == "example_train"
+        assert val.config.name == "example_val"
+        # The inherited ``with_config``/``with_window`` copies must rebuild a
+        # ``TinyScalarDataset``, which needs the base constructor intact.
+        assert type(train.with_config(pad=False)) is tiny.TinyScalarDataset
+        assert (
+            type(train.with_window(t_start=None, t_end=None))
+            is tiny.TinyScalarDataset
+        )
+    finally:
+        _clean_demo_modules()
+
+
+def test_generated_classification_example_names_datasets_by_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    _clean_demo_modules()
+    monkeypatch.syspath_prepend(str(root))
+    try:
+        importlib.import_module("demo")
+        experiment = importlib.import_module(
+            "demo.experiments.classification_example"
+        )
+        assert experiment._dataset_config(split="train").name == "example_train"
+        assert experiment._dataset_config(split="val").name == "example_val"
+    finally:
+        _clean_demo_modules()
+
+
 def test_generated_example_resolves_its_config_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
