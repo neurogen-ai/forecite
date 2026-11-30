@@ -66,7 +66,7 @@ def test_generated_project_runs_one_local_training_step(tmp_path: Path) -> None:
     train = _run(
         "train",
         "-e",
-        "example",
+        "classification_example",
         "--name",
         "smoke",
         "--no-gpu",
@@ -87,7 +87,7 @@ def test_builtin_runs_with_no_project(tmp_path: Path) -> None:
 
 
 def test_bare_name_without_a_project_points_at_init(tmp_path: Path) -> None:
-    result = _run("-e", "example", "train", "--help", cwd=tmp_path)
+    result = _run("-e", "classification_example", "train", "--help", cwd=tmp_path)
     assert result.returncode != 0
     assert "neurogen init" in (result.stdout + result.stderr)
 

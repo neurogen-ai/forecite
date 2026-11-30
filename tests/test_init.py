@@ -1,8 +1,9 @@
 """``neurogen init`` scaffolding (plan section 7.1).
 
-Pins the generated tree, the manifest contents, the refusal-without-``--force``
-contract (nothing is written, not even the files that did not exist), and that
-the generated package and example are syntactically valid and importable.
+Pins the generated tree, the manifest contents, the example gate, the
+``.gitignore`` merge contract (never overwrite; append a marked block), and
+that the generated package and examples are syntactically valid and
+importable.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from neurogen.project import find_project
 
 runner = CliRunner()
 
-EXPECTED_FILES = {
+#: Written for every project, examples or not.
+ALWAYS_FILES = {
     "neurogen.toml",
     "pyproject.toml",
     "config.toml",
@@ -27,21 +29,44 @@ EXPECTED_FILES = {
     "README.md",
     "demo/__init__.py",
     "demo/config/__init__.py",
-    "demo/config/example.py",
     "demo/experiments/__init__.py",
-    "demo/experiments/example.py",
     "demo/models/__init__.py",
-    "demo/models/tiny.py",
     "demo/datasets/__init__.py",
-    "demo/datasets/tiny.py",
     "demo/strategies/__init__.py",
     "demo/tokenisers/__init__.py",
 }
 
+#: Added on top of ``ALWAYS_FILES`` unless ``--no-examples`` is passed.
+EXAMPLE_FILES = {
+    "demo/config/classification_example.py",
+    "demo/config/custom_import_example.py",
+    "demo/experiments/classification_example.py",
+    "demo/experiments/custom_import_example.py",
+    "demo/models/tiny.py",
+    "demo/datasets/tiny.py",
+    "demo/strategies/tiny.py",
+    "data/example/data.parquet",
+}
 
-def _init(tmp_path: Path, *args: str, monkeypatch: pytest.MonkeyPatch):
+EXPECTED_FILES = ALWAYS_FILES | EXAMPLE_FILES
+
+
+def _init(
+    tmp_path: Path,
+    *args: str,
+    monkeypatch: pytest.MonkeyPatch,
+    input: str | None = None,
+):
     monkeypatch.chdir(tmp_path)
-    return runner.invoke(main.app, ["init", *args])
+    return runner.invoke(main.app, ["init", *args], input=input)
+
+
+def _written(root: Path) -> set[str]:
+    return {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
 
 
 def test_init_creates_the_full_tree(
@@ -49,13 +74,15 @@ def test_init_creates_the_full_tree(
 ) -> None:
     result = _init(tmp_path, "demo", monkeypatch=monkeypatch)
     assert result.exit_code == 0, result.output
-    root = tmp_path / "demo"
-    written = {
-        path.relative_to(root).as_posix()
-        for path in root.rglob("*")
-        if path.is_file()
-    }
-    assert written == EXPECTED_FILES
+    assert _written(tmp_path / "demo") == EXPECTED_FILES
+
+
+def test_no_examples_writes_only_the_package_inits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _init(tmp_path, "demo", "--no-examples", monkeypatch=monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert _written(tmp_path / "demo") == ALWAYS_FILES
 
 
 def test_init_manifest_declares_the_package(
@@ -78,7 +105,7 @@ def test_init_without_name_initialises_the_current_directory(
     assert result.exit_code == 0, result.output
     assert (tmp_path / "neurogen.toml").is_file()
     package = tmp_path / tmp_path.name
-    assert (package / "experiments" / "example.py").is_file()
+    assert (package / "experiments" / "classification_example.py").is_file()
 
 
 def test_generated_project_is_discoverable(
@@ -91,23 +118,97 @@ def test_generated_project_is_discoverable(
     assert project.package == "demo"
 
 
-def test_gitignore_covers_the_directories_the_cli_writes(
+def test_gitignore_covers_config_and_runtime_dirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run inside the generated project leaves no untracked directories."""
+    """Config instance modules are ignored; only the package marker remains."""
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     lines = (tmp_path / "demo" / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "demo/config/*.py" in lines
+    assert "!demo/config/__init__.py" in lines
     for entry in ("mlflow.db*", "mlruns/", "artifacts/", "data/", ".temp/", "logs/"):
         assert entry in lines
 
 
-def test_generated_example_compiles(
+def test_existing_gitignore_is_never_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / ".gitignore").write_text("my-secret/\n*.log\n", encoding="utf-8")
+
+    result = _init(tmp_path, "demo", monkeypatch=monkeypatch, input="y\n")
+
+    assert result.exit_code == 0, result.output
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    assert gitignore.startswith("my-secret/\n*.log\n")
+    assert "demo/config/*.py" in gitignore
+    assert gitignore.count("neurogen defaults (written") == 1
+
+
+def test_gitignore_append_can_be_declined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / ".gitignore").write_text("my-secret/\n", encoding="utf-8")
+
+    result = _init(tmp_path, "demo", monkeypatch=monkeypatch, input="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert (root / ".gitignore").read_text(encoding="utf-8") == "my-secret/\n"
+
+
+def test_no_gitignore_skips_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _init(tmp_path, "demo", "--no-gitignore", monkeypatch=monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert not (tmp_path / "demo" / ".gitignore").exists()
+
+
+def test_force_appends_gitignore_without_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / ".gitignore").write_text("my-secret/\n", encoding="utf-8")
+
+    result = _init(tmp_path, "demo", "--force", monkeypatch=monkeypatch)
+
+    assert result.exit_code == 0, result.output
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    assert gitignore.startswith("my-secret/\n")
+    assert "demo/config/*.py" in gitignore
+
+
+def test_reinit_replaces_the_gitignore_block_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / ".gitignore").write_text("my-secret/\n", encoding="utf-8")
+    _init(tmp_path, "demo", "--force", monkeypatch=monkeypatch)
+
+    _init(tmp_path, "demo", "--force", monkeypatch=monkeypatch)
+
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    assert gitignore.count("neurogen defaults (written") == 1
+    assert "my-secret/" in gitignore
+
+
+def test_generated_examples_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
-    root = tmp_path / "demo"
-    for path in root.rglob("*.py"):
+    for path in (tmp_path / "demo").rglob("*.py"):
         compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+def _clean_demo_modules() -> None:
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
 
 
 def test_generated_package_imports_without_install(
@@ -115,25 +216,22 @@ def test_generated_package_imports_without_install(
 ) -> None:
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     root = tmp_path / "demo"
-    # Another module may have imported a same-named package; start clean.
-    for name in list(sys.modules):
-        if name == "demo" or name.startswith("demo."):
-            sys.modules.pop(name, None)
+    _clean_demo_modules()
     monkeypatch.syspath_prepend(str(root))
     try:
         package = importlib.import_module("demo")
         assert package.__file__.startswith(str(root))
-        # The example imports the local config, model, and dataset packages.
+        # The examples import their config plus local model, dataset, strategy.
         model = importlib.import_module("demo.models.tiny")
         dataset = importlib.import_module("demo.datasets.tiny")
-        config = importlib.import_module("demo.config.example")
-        assert model.TinyConfig(vocab_size=8).pad_id == 258
-        assert dataset.TinyTextDataset(name="train").name == "train"
+        strategy = importlib.import_module("demo.strategies.tiny")
+        config = importlib.import_module("demo.config.classification_example")
+        assert model.TinyConfig().n_out == 1
+        assert hasattr(dataset, "TinyScalarDataset")
+        assert hasattr(strategy, "TinyClassificationStrategy")
         assert config.EPOCHS == 1
     finally:
-        for name in list(sys.modules):
-            if name == "demo" or name.startswith("demo."):
-                sys.modules.pop(name, None)
+        _clean_demo_modules()
 
 
 def test_generated_example_resolves_its_config_module(
@@ -141,22 +239,20 @@ def test_generated_example_resolves_its_config_module(
 ) -> None:
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     root = tmp_path / "demo"
-    for name in list(sys.modules):
-        if name == "demo" or name.startswith("demo."):
-            sys.modules.pop(name, None)
+    _clean_demo_modules()
     monkeypatch.syspath_prepend(str(root))
     try:
         from neurogen.config.loader import resolve_experiment
 
         project = find_project(root)
         assert project is not None
-        ref = resolve_experiment("example", project=project)
-        assert ref.config_module == "demo.config.example"
-        assert ref.config_path == root / "demo" / "config" / "example.py"
+        ref = resolve_experiment("classification_example", project=project)
+        assert ref.config_module == "demo.config.classification_example"
+        assert ref.config_path == (
+            root / "demo" / "config" / "classification_example.py"
+        )
     finally:
-        for name in list(sys.modules):
-            if name == "demo" or name.startswith("demo."):
-                sys.modules.pop(name, None)
+        _clean_demo_modules()
 
 
 def test_second_init_without_force_writes_nothing(
@@ -197,3 +293,5 @@ def test_init_sanitises_a_non_identifier_name(
     assert (tmp_path / "my-proj" / "my_proj" / "__init__.py").is_file()
     marker = (tmp_path / "my-proj" / "neurogen.toml").read_text(encoding="utf-8")
     assert 'package = "my_proj"' in marker
+    gitignore = (tmp_path / "my-proj" / ".gitignore").read_text(encoding="utf-8")
+    assert "my_proj/config/*.py" in gitignore

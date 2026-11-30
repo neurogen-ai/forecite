@@ -140,9 +140,9 @@ def test_render_shim_pins_the_absolute_wheel_and_reexports_the_app(
 
 
 def test_shim_name_is_gitignored_by_init_and_the_checkout(tmp_path: Path) -> None:
-    from neurogen.apps.init import _GITIGNORE
+    from neurogen.apps.init import _gitignore_block
 
-    assert deploy.SHIM_NAME in _GITIGNORE
+    assert deploy.SHIM_NAME in _gitignore_block("demo")
     repo_gitignore = Path(__file__).resolve().parents[1] / ".gitignore"
     assert deploy.SHIM_NAME in repo_gitignore.read_text(encoding="utf-8")
 
