@@ -139,9 +139,13 @@ Input comes from `--input-path` or `--input-dataset`; output defaults to
 ## tune
 
 Grid sweeps over experiment config values. The app reads a per-experiment
-sweep spec from the tracked `src/neurogen/config/tune.py` (`SWEEPS` mapping config
-variable name to the values to sweep, in declaration order), validates it
-strictly, and renders one temp instance config per cartesian-grid combination.
+sweep spec from the project's `<package>/config/tune.py` (`SWEEPS` mapping
+config variable name to the values to sweep, in declaration order), validates
+it strictly, and renders one temp instance config per cartesian-grid
+combination. `neurogen init` scaffolds an empty spec; the spec and the base
+configs it targets resolve from the project, so the same project experiment
+can be swept without editing the installed package. A sweep needs a project:
+builtin-only runs have no project-owned spec.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
 `--parent-id`). Launches are sequential. `--runtime`, `--gpu`, `--progress`,

@@ -130,6 +130,13 @@ project marker, discovery finds nothing and the library defaults apply
 in this repository is the reference for the accepted keys; copy it to
 `<project>/config.toml` and edit it there.
 
+## Sweeps
+
+`neurogen tune` reads its sweep plan from `<project>/<package>/config/tune.py`,
+the `SWEEPS` mapping keyed by experiment. `neurogen init` scaffolds an empty
+file there. A sweep needs a project because the plan and the base configs it
+overrides are project-owned.
+
 ## Builtins
 
 Builtin models, datasets, strategies, tokenisers, losses, and experiments ship
