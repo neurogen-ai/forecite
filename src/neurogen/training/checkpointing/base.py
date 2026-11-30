@@ -26,6 +26,20 @@ class CheckpointRef(NamedTuple):
     epoch: int
 
 
+def get_filesize(path: Path) -> int:
+    """Return the size in bytes of the checkpoint file at ``path``.
+
+    This is the shared on-disk implementation for local checkpoint
+    processors; each local class assigns it as the ``get_filesize`` method so
+    they all report sizes the same way.  Processors that persist to remote
+    storage (Modal volumes, S3-style object stores, ...) can override the
+    method with logic that fits their backend, because the canonical artifact
+    may not be a local file, may need a network round-trip to measure, or may
+    not expose a byte size at all.
+    """
+    return path.stat().st_size
+
+
 @runtime_checkable
 class CheckpointProcessor(Protocol):
     """Persistence strategy for :class:`Checkpoint` dicts."""
@@ -33,6 +47,10 @@ class CheckpointProcessor(Protocol):
     def save(self, *, state: Checkpoint, run_id: str) -> str: ...
 
     def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint: ...
+
+    def get_filesize(self, path: Path) -> int:
+        """Return the size in bytes of the checkpoint saved at ``path``."""
+        ...
 
 
 @runtime_checkable

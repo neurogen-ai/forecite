@@ -1,4 +1,4 @@
-from .base import Checkpoint, CheckpointProcessor, CheckpointRef
+from .base import Checkpoint, CheckpointProcessor, CheckpointRef, get_filesize
 from .local import LocalCheckpointProcessor
 from .mlflow_local import MlflowLocalCheckpointProcessor
 from .mlflow_store import MlflowCheckpointProcessor
@@ -9,6 +9,7 @@ __all__ = [
     "Checkpoint",
     "CheckpointProcessor",
     "CheckpointRef",
+    "get_filesize",
     "LocalCheckpointProcessor",
     "MlflowCheckpointProcessor",
     "MlflowLocalCheckpointProcessor",
