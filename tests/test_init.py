@@ -29,6 +29,7 @@ ALWAYS_FILES = {
     "README.md",
     "demo/__init__.py",
     "demo/config/__init__.py",
+    "demo/config/tune.py",
     "demo/experiments/__init__.py",
     "demo/models/__init__.py",
     "demo/datasets/__init__.py",
@@ -236,10 +237,12 @@ def test_generated_package_imports_without_install(
         dataset = importlib.import_module("demo.datasets.tiny")
         strategy = importlib.import_module("demo.strategies.tiny")
         config = importlib.import_module("demo.config.classification_example")
+        tune = importlib.import_module("demo.config.tune")
         assert model.TinyConfig().n_out == 1
         assert hasattr(dataset, "TinyScalarDataset")
         assert hasattr(strategy, "TinyClassificationStrategy")
         assert config.EPOCHS == 1
+        assert tune.SWEEPS == {}
     finally:
         _clean_demo_modules()
 
