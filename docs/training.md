@@ -31,9 +31,10 @@ check, so the loop behaves identically either way.
 It returns the final epoch's reported metrics dict (`None` when no epochs ran),
 which the train pipeline forwards into its `RunResult`.
 
-`eval_epoch(loader=None)` runs `strategy.validation_step` over a loader (the
-val loader by default) and computes `val_*` metrics. The eval app reuses it with
-windowed loaders.
+`eval_epoch(loader=None)` calls `strategy.showcase(dataset=..., epoch=...)`
+once at the start of the pass, then runs `strategy.validation_step` over a
+loader (the val loader by default) and computes `val_*` metrics. The eval app
+reuses it with windowed loaders.
 
 Progress totals come from the sampler when one exists, otherwise the dataset.
 In headless mode the rich table render is skipped too: `tracker.report()`
@@ -117,8 +118,8 @@ Modal.
 A strategy owns device placement, the per-batch step, and optimizer/scheduler
 construction. The contract is the `Strategy` protocol in `base.py`
 (Lightning-compatible hook names): `configure_optimizers`, `start_epoch`,
-`move_to_device`, `training_step`, `validation_step`, `scheduler_step`,
-`load_optimizer_state`.
+`move_to_device`, `training_step`, `validation_step`, `showcase`,
+`scheduler_step`, `load_optimizer_state`.
 
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
   strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
@@ -145,6 +146,39 @@ partial step of the epoch). The forward and loss run inside
 it. Loss and detached logits/probs go into the tracker; per-batch loss is also
 logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
 the same numerics context, with `val_*` prefixes.
+
+### The `showcase` hook
+
+`eval_epoch` calls `strategy.showcase(dataset=..., epoch=...)` once at the
+start of every evaluation pass, before any `validation_step`. It is the escape
+hatch for heavy, qualitative eval artifacts that do not belong in the scalar
+`val_*` metrics: a generated-text comparison panel, a confusion matrix, a
+dump of misclassified examples, top-k retrieval hits, and so on.
+
+The convention, which the engine relies on:
+
+- **Name and signature**: keep the method `showcase` and
+  `showcase(*, dataset, epoch=None)`, so the engine can call it on any strategy
+  without type-specific wiring. The default `BaseStrategy.showcase` is a no-op,
+  so a strategy opts in simply by overriding it.
+- **Timing**: once per eval pass, before the example loop. The hook reads the
+  model and `dataset` directly; it never consumes validation outputs, so it
+  sees the same model state it would at the end of the pass.
+- **Ownership**: the strategy owns the artifact's format, filename, and
+  destination, plus its own failure handling. The engine calls the hook
+  unconditionally, so it must not raise (a showcase failure must never fail
+  the run); write to the active MLflow run when one exists and fall back to a
+  log line when not.
+- **Epoch**: `epoch` is the eval step, which lets a strategy emit one artifact
+  per window instead of overwriting a single file.
+- **Config**: `StrategyConfig.showcase` carries optional per-strategy settings
+  (`ShowcaseConfig` for the text strategy). A strategy decides whether those
+  settings apply to it; the engine never interprets them.
+
+`TextSequenceStrategy.showcase` is the reference implementation: it copies the
+dataset with `with_config(pad=False, truncate=False)`, samples a deterministic
+panel, runs the model, and renders original-vs-generated HTML. A classification
+or retrieval strategy can follow the same shape without touching the engine.
 
 New task types mean new strategies: implement `BaseStrategy` for the batch/model
 protocol you need, following `classification.py`.

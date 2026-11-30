@@ -49,7 +49,9 @@ class Strategy(Protocol[T_Batch]):
 
     def bind_dataset(self, dataset: Any) -> None: ...
 
-    def showcase(self, *, dataset: Any, epoch: int | None = None) -> None: ...
+    def showcase(self, *, dataset: Any, epoch: int | None = None) -> None:
+        """Emit heavy, strategy-owned eval artifacts for one eval pass."""
+        ...
 
     def close(self) -> None: ...
 
@@ -207,11 +209,19 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         return
 
     def showcase(self, *, dataset: Any, epoch: int | None = None) -> None:  # noqa: ARG002
-        """Stage a qualitative generated-text panel (default: nothing to do).
+        """Emit heavy, strategy-owned eval artifacts for one eval pass.
 
-        Text-sequence strategies override this to pull rows from ``dataset``
-        and buffer them for one artifact. Called by the engine at the end of
-        validation, before the tracker's corpus scoring.
+        Called by the engine once at the start of every ``eval_epoch``, before
+        the validation loop. Override it when the scalar ``val_*`` metrics are
+        not enough: a text strategy generates comparison panels, a
+        classification strategy can render a confusion matrix or dump
+        misclassified examples, and so on.
+
+        The hook owns its artifact format and its own failure handling (a
+        showcase failure must not fail the run), and writes to the active
+        MLflow run when one exists. ``dataset`` is the eval loader's dataset,
+        so the hook reads examples directly, and ``epoch`` names the eval step
+        for per-window artifacts.
         """
         return
 
