@@ -28,6 +28,9 @@ region.
 - `neurogen init` scaffolds a `config/` package with `config/example.py`, and
   `resolve_experiment` resolves a project experiment's config as
   `<package>.config.<stem>`.
+- `neurogen.__version__` comes from the installed distribution metadata only.
+  Importing an uninstalled checkout raises a clear `ImportError` instead of
+  falling back to a second version literal.
 
 ## 0.2.0
 

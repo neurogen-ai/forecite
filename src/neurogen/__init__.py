@@ -14,8 +14,12 @@ from .api import __all__ as _API_ALL
 
 try:
     __version__ = version("neurogen")
-except PackageNotFoundError:  # running from a source tree
-    __version__ = "0.3.0"
+except PackageNotFoundError as exc:
+    raise ImportError(
+        "neurogen is not installed: no distribution metadata was found. "
+        "Install it with `pip install neurogen` (or `uv sync` in a checkout) "
+        "before importing it."
+    ) from exc
 
 __all__ = ["__version__", *_API_ALL]
 
