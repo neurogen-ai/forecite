@@ -491,7 +491,13 @@ from neurogen.models.transformer_class import ModelConfig, TransformerClass
 
 
 class TinyConfig(ModelConfig):
-    """Example-sized defaults for :class:`TinyModel`."""
+    """Shape defaults for :class:`TinyModel`.
+
+    The values match the generated ``data/example`` parquet: ``vocab_size``
+    covers the builtin single-byte-level token ids, ``n_out=1`` is a single
+    binary logit, and the small ``embed_dim``/``n_layers`` keep a CPU run
+    fast.
+    """
 
     n_heads: int = 1
     n_layers: int = 1
@@ -503,7 +509,22 @@ class TinyConfig(ModelConfig):
 
 
 class TinyModel(TransformerClass):
-    """The builtin ``TransformerClass`` with example defaults."""
+    """The builtin ``TransformerClass`` with example-sized defaults.
+
+    ``forward(batch)`` takes a
+    :class:`~neurogen.data.datasets.types.TokenBatch` whose ``x`` is a
+    ``long`` tensor of token indices ``(B, T)`` and whose ``mask`` is a
+    ``bool`` tensor ``(B, T)`` (``True`` for real tokens). It returns the
+    builtin ``Output`` named tuple, whose ``logits`` is a ``float`` tensor
+    ``(B, n_out)``. With the example ``n_out=1`` that is one binary logit per
+    example, consumed by ``BinaryCrossEntropyLoss`` and
+    ``BinaryClassificationTracker``.
+
+    Args:
+        config: model shape; falls back to :class:`TinyConfig` defaults.
+        device: device every parameter is created on.
+        dtype: parameter dtype (``fp32`` for the CPU example).
+    """
 
     config = TinyConfig
 
@@ -547,11 +568,19 @@ _SPLIT_FILTERS: dict[str, pl.Expr] = {
 
 
 class TinyScalarDataset(TextScalarDataset):
-    """``TextScalarDataset`` preconfigured for the generated example data.
+    """``TextScalarDataset`` preconfigured for the generated example parquet.
+
+    The source is ``data/example/data.parquet`` with two columns: ``tokens``
+    (a list of integer token indices from the builtin single-byte-level
+    vocabulary) and ``targets`` (a float label, ``0.0`` or ``1.0``). Each
+    item is a :class:`~neurogen.data.datasets.types.TokenBatch`: ``x`` is a
+    ``long`` tensor of token indices padded to ``max_len``, ``y`` a
+    ``float32`` tensor of shape ``(1,)``, ``mask`` a ``bool`` tensor that is
+    ``True`` for real tokens, and ``weight``/``date`` are ``None``.
 
     The inherited constructor takes ``config``, ``source``, ``trunc_seed``,
-    and ``formatter``; :meth:`for_split` builds the train or val config for
-    the generated parquet.
+    and ``formatter``; :meth:`for_split` is the convenience the experiment
+    uses to build the train or val config.
     """
 
     @classmethod
@@ -611,7 +640,22 @@ from neurogen.training.strategies import ClassificationStrategy, StrategyConfig
 
 
 class TinyClassificationStrategy(ClassificationStrategy):
-    """``ClassificationStrategy`` with the example optimizer/scheduler."""
+    """``ClassificationStrategy`` with the example optimizer and scheduler.
+
+    It bakes ``AdamWSpec`` and ``WarmupCosineSpec`` into a
+    :class:`~neurogen.training.strategies.StrategyConfig`, so the experiment
+    passes only the pieces that vary run to run.
+
+    Args:
+        model: classifier consumed by the strategy; its output must expose a
+            ``logits`` attribute.
+        loss_fn: loss called as ``loss_fn(output, batch)``.
+        tracker: metric tracker fed by the strategy.
+        device: device the model and batches live on.
+        examples_per_epoch: length of the train loader; drives the scheduler.
+        epochs: total epochs; the cosine schedule runs over this interval.
+        accumulation_steps: gradient accumulation factor.
+    """
 
     def __init__(
         self,
