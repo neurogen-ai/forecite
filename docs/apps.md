@@ -23,6 +23,18 @@ The data-pipeline apps (preprocess, describe, engineer) accept source/env flags:
 location from `env.source` (`[source].default` plus its config section), so
 dataset identity lives in the experiment file and location in the environment.
 
+## init
+
+`neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
+directory when `NAME` is omitted. It writes the `neurogen.toml` marker, the
+manifests, a `config.toml`, a `.gitignore`, and two classification examples,
+and it runs no `git init` and no `pip install`. `--force` overwrites existing
+files, `--examples/--no-examples` (default on) gates the example code and data,
+and `--gitignore/--no-gitignore` skips the ignore file. The generated
+`<package>/config/tune.py` carries an example `classification_example` sweep
+over `BATCH_SIZE` and `LR`. See [README.md#init](../README.md#init) for the
+generated layout.
+
 ## preprocess
 
 Runs the cleaning/tokenising/embedding pipeline. Takes an origin dataset as an
@@ -142,10 +154,11 @@ Grid sweeps over experiment config values. The app reads a per-experiment
 sweep spec from the project's `<package>/config/tune.py` (`SWEEPS` mapping
 config variable name to the values to sweep, in declaration order), validates
 it strictly, and renders one temp instance config per cartesian-grid
-combination. `neurogen init` scaffolds an empty spec; the spec and the base
-configs it targets resolve from the project, so the same project experiment
-can be swept without editing the installed package. A sweep needs a project:
-builtin-only runs have no project-owned spec.
+combination. `neurogen init` scaffolds a spec with an example
+`classification_example` sweep over `BATCH_SIZE` and `LR`; the spec and the
+base configs it targets resolve from the project, so the same project
+experiment can be swept without editing the installed package. A sweep needs a
+project: builtin-only runs have no project-owned spec.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
 `--parent-id`). Launches are sequential. `--runtime`, `--gpu`, `--progress`,
@@ -304,3 +317,19 @@ import), so the train/eval payload is kept free of `pathlib` objects:
 Useful flags: `--parent-id` to nest MLflow runs, `--start-epoch` to override the
 resume epoch, `--progress/--no-progress` for the Rich bars, `--gpu/--no-gpu`,
 `--runtime` to select the execution backend (overrides `[runtime].default`).
+
+## cache
+
+`neurogen cache` manages the shared dataset IPC cache. `cache list` prints the
+cached datasets and takes `--experiment` and `--json`; `cache build` warms the
+caches for the resolved experiment; `cache remove` deletes them and takes
+`--all`, `--name`, `--experiment`, `--yes/-y`, and `--dry-run`. See
+[data-pipeline.md#datasets](data-pipeline.md#datasets-datadatasets) for the cache layout.
+
+## deploy
+
+`neurogen deploy` builds a builtin-only Modal image from a locally built
+`neurogen` wheel and shells out to the Modal CLI. It needs the `modal` extra
+and a one-time `modal token new`. Core flags are `--wheel`, `--env`, `--tag`,
+and `--strategy`. Packaging a user project into the image is not part of 0.1.
+See [README.md#deploy-to-modal](../README.md#deploy-to-modal).
