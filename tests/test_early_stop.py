@@ -3380,3 +3380,154 @@ def test_self_history_merge_alone_emits_no_baseline_change_trace(
         for record in caplog.records
         if "Early-stop baseline changed" in record.getMessage()
     ]
+
+
+# --- align-mode re-judging, threshold equality and non-finite points -------
+
+
+def test_align_to_best_rejudges_a_revised_past_point() -> None:
+    """A revised past point in the selected run re-judges the run's history."""
+    client = _FakeClient(
+        [_run("ref", sel=0.1)],
+        history={
+            ("ref", "sel"): [_point(0.1, 1)],
+            ("ref", "score"): [_point(5.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=3,
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="sel",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 5.0}, 1) is False
+    assert stopper.refresh(2) is True
+    assert stopper.should_stop({"score": 5.0}, 2) is False
+
+    # The selected run revises its step-1 point sharply downward on the
+    # server; epochs 1 and 2 are now below its baseline.
+    client.history[("ref", "score")] = [_point(2.0, 1)]
+    assert stopper.refresh(3) is True
+    assert stopper.should_stop({"score": 5.0}, 3) is True
+
+    assert stopper.stop_epoch == 3
+    assert stopper.stop_reason == "baseline_moved"
+
+
+def test_align_to_best_selection_change_rejudges_earlier_epochs() -> None:
+    """A newly selected run re-judges epochs judged against the old one."""
+    client = _FakeClient(
+        [_run("a", sel=0.2)],
+        history={
+            ("a", "sel"): [_point(0.2, 1)],
+            ("a", "score"): [_point(1.0, 1), _point(1.0, 2)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=2,
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="sel",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+
+    # A better selector run appears, so it takes over the selection and its
+    # tighter score history re-judges epoch 1 against 0.5 instead of 1.0.
+    client.runs = [_run("a", sel=0.2), _run("b", sel=0.05)]
+    client.history[("b", "sel")] = [_point(0.05, 1)]
+    client.history[("b", "score")] = [_point(0.5, 1), _point(0.5, 2)]
+    assert stopper.refresh(2) is True
+    assert stopper.should_stop({"score": 0.6}, 2) is True
+
+    assert stopper.selected_reference_runs == {"sel": "b"}
+    assert stopper.stop_epoch == 2
+    assert stopper.stop_reason == "baseline_moved"
+
+
+def test_threshold_equality_passes_in_both_directions() -> None:
+    """The threshold comparison is strict, so a value exactly at the cutoff
+    passes for a maximised and a minimised metric."""
+    client = _FakeClient([_run("a", val_accuracy=1.0, val_loss=1.0)])
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, direction="max"),
+        _rule("val_loss", threshold=0.1, direction="min"),
+        client=client,
+    )
+
+    assert stopper.refresh(1) is True
+    assert stopper.baselines == {"val_accuracy": 1.0, "val_loss": 1.0}
+    # max cutoff 1.0 * (1 - 0.1) = 0.9; min cutoff 1.0 * (1 + 0.1) = 1.1.
+    assert stopper.should_stop(
+        {"val_accuracy": 0.9, "val_loss": 1.1}, 1
+    ) is False
+
+
+_NON_FINITE_MODE_EXPECTATIONS = [
+    (EarlyStopMode.all_any_epoch, 1.0, 1.0),
+    (EarlyStopMode.all_to_epoch, None, 1.0),
+    (EarlyStopMode.all_at_epoch, None, 1.0),
+    (EarlyStopMode.align_to_best, None, 1.0),
+    (EarlyStopMode.align_to_best_at_epoch, None, 1.0),
+]
+
+
+@pytest.mark.parametrize(
+    "mode, expected_epoch_1, expected_epoch_2",
+    _NON_FINITE_MODE_EXPECTATIONS,
+    ids=[case[0].value for case in _NON_FINITE_MODE_EXPECTATIONS],
+)
+def test_non_finite_reference_point_is_ignored_in_every_mode(
+    mode: EarlyStopMode,
+    expected_epoch_1: float | None,
+    expected_epoch_2: float | None,
+) -> None:
+    """An infinite reference point never forms a baseline in any mode.
+
+    The step-1 point is ``+inf`` and must be skipped, so for the epoch-bounded
+    modes epoch 1 has no baseline; a finite point at a later step still backs
+    epoch 2. ``all_any_epoch`` scans every step, so the finite later point is
+    its baseline already at epoch 1.
+    """
+    align = mode in (
+        EarlyStopMode.align_to_best,
+        EarlyStopMode.align_to_best_at_epoch,
+    )
+    history = {
+        ("ref", "score"): [_point(float("inf"), 1), _point(1.0, 2)],
+    }
+    if align:
+        history[("ref", "sel")] = [_point(0.1, 1)]
+    client = _FakeClient([_run("ref")], history=history)
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=3,
+            direction="min",
+            mode=mode,
+            selector_metric="sel" if align else None,
+            selector_direction="min" if align else None,
+        ),
+        client=client,
+    )
+
+    assert stopper.refresh(1) is True
+    assert stopper.baselines.get("score") == expected_epoch_1
+    assert stopper.refresh(2) is True
+    assert stopper.baselines.get("score") == expected_epoch_2

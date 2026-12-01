@@ -305,15 +305,14 @@ def _value_key(value: object) -> str:
 
 
 def _point_at_epoch(point: object, epoch: int) -> float | None:
-    """Value of a history point at exactly ``epoch``, or ``None``.
+    """Finite value of a history point at exactly ``epoch``, or ``None``.
 
-    Mirrors the ``all_at_epoch`` sampler: a non-finite (NaN) value carries no
-    comparison, but an infinite one is kept.
+    Non-finite values (NaN and +/-inf) carry no comparison, matching
+    ``_point_to_epoch`` and ``_finite_point`` so every mode ignores them.
     """
     if getattr(point, "step", None) != epoch:
         return None
-    value = float(getattr(point, "value"))
-    return value if value == value else None
+    return _finite_float(getattr(point, "value", None))
 
 
 def _point_to_epoch(point: object, epoch: int) -> float | None:
