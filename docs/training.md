@@ -301,6 +301,11 @@ reference updates that alter early stopping stay visible. A stop is tagged
 `baseline_moved` when the firing rule has revised past epochs this refresh,
 and `threshold` otherwise.
 
+Every active rule also logs one INFO line per epoch: the current value, the
+absolute cutoff the metric is compared against, the reference value before the
+threshold calculation, the rule's direction, the pass or fail verdict, and the
+trailing failure count out of patience.
+
 ### Reference baselines
 
 Baselines are built from other MLflow runs in the same experiment.
