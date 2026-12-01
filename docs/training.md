@@ -280,18 +280,26 @@ metric stops the run after `patience` consecutive failed evaluations; a passing
 evaluation resets its counter, and a metric absent from an epoch's report
 neither increments nor resets it.
 
-The counter is recomputed each epoch from the observed history. In
-`all_any_epoch` a new reference point can revise the baseline for any earlier
-epoch, so the trailing failure count is re-judged against the latest value and
-a baseline that tightens mid-run can stop the run at once even when the
-current value fails for the first time. The epoch-bounded modes
-(`all_to_epoch`, `all_at_epoch`, `align_to_best`, `align_to_best_at_epoch`)
-sample a baseline per epoch; each evaluation keeps the baseline in force at
-its own epoch, so a reference run that merely improves at a later step does
-not retroactively fail the whole run. A baseline that loosens recomputes to a
-smaller count either way. A retroactive stop is tagged `baseline_moved` and
-logs the previous baseline, the new baseline, the trailing count, and the last
-passing epoch.
+The counter is recomputed each epoch from the observed history. Every
+evaluation is re-judged against the baseline the current reference data
+samples for its own epoch, so a concurrent reference run that revises a past
+MLflow point re-judges that past evaluation. For `all_any_epoch` the sampled
+baseline is the global best across every step, so a tighter one can stop the
+run at once; for the epoch-bounded modes (`all_to_epoch`, `all_at_epoch`,
+`align_to_best`, `align_to_best_at_epoch`) the baseline for epoch E only draws
+on reference points at or before E, so a reference that merely improves at a
+later step does not retroactively fail earlier epochs. A baseline that loosens
+recomputes to a smaller trailing count the same way. A previously observed
+epoch whose freshly sampled baseline is `None` is treated as passing and
+breaks the trailing streak; a successful search never ends a run merely
+because a reference point went missing.
+
+Every successful refresh traces baseline changes at INFO: the stopper logs
+when the current-epoch baseline moves or any previously observed epoch's
+baseline is revised, independently of whether the run stops, so asynchronous
+reference updates that alter early stopping stay visible. A stop is tagged
+`baseline_moved` when the firing rule has revised past epochs this refresh,
+and `threshold` otherwise.
 
 ### Reference baselines
 
@@ -338,9 +346,14 @@ warns when a reference run's comparability params (`examples_per_epoch`,
 `EPOCHS`, `_EPOCHS`, `epochs`) differ from the current run's.
 
 Baselines are cached at launch and refreshed once per epoch; a failed refresh
-is handled per metric: `all_any_epoch` rules keep their last good cache, while
-every epoch-bounded rule discards its baseline. When no cache was ever
-retrieved the engine treats the reference data as unavailable and ends the run.
+keeps the previous reference view and all cached baselines for every mode, and
+never stops a run by itself. When no cache was ever retrieved the engine
+treats the reference data as unavailable and ends the run. Each successful
+refresh also reads the current run's own logged metric history for watched
+metrics and merges any epoch this process has not seen, so a resumed run
+re-judges epochs it logged before `start_epoch`; the epoch under evaluation is
+excluded, in-memory values win, and epochs with no sampled baseline are
+skipped.
 
 The stop decision runs before checkpointing (epoch order: train -> scheduler
 step -> eval -> metric report -> early-stop check -> checkpoint), so the
@@ -357,7 +370,7 @@ only when those sets are non-empty. Selector metrics and selected runs are not
 logged as params, because they do not apply to every mode. At launch the
 pipeline also sets the
 `early_stop.reference_scope` tag. When the run stops, the pipeline sets the
-`stopped_early` tag. For a threshold stop it also sets `early_stop.metric` and
+`stopped_early` tag. For a stop that names a metric it also sets `early_stop.metric` and
 `early_stop.stop_epoch`; `early_stop.reason` is set to `threshold`,
 `baseline_moved`, or `reference_unavailable` depending on why the run stopped.
 The stop epoch is also logged as the `early_stop.stop_epoch` metric.

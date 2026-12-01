@@ -19,10 +19,16 @@ a previously observed epoch whose reference point has gone missing is never
 counted as a failure.
 
 Reference values are a moving target: sibling sweep runs may still be
-training.  Baselines are cached at launch and refreshed once per epoch; a
-failed refresh keeps the last good cache and never stops training by itself.
-When no cache was ever retrieved the engine treats the reference data as
-unavailable and ends the run.
+training.  Baselines are cached at launch and refreshed once per epoch, and
+every change is traced at INFO: a moved current-epoch baseline or a revised
+past observation is logged independently of whether it stops the run, so an
+asynchronous reference update that alters early stopping stays visible.  A
+failed refresh keeps the last good reference view and all cached baselines and
+never stops training by itself.  When no cache was ever retrieved the engine
+treats the reference data as unavailable and ends the run.  Each successful
+refresh also reads this run's own logged metric history and merges any epoch
+this process has not seen, so a resumed run re-judges the epochs it logged
+before the process started.
 
 Each watched metric carries its own mode: the ``m=`` parameter of its
 ``--early-stop`` spec sets it per metric, and a metric whose spec omits ``m=``

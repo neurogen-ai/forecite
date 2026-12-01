@@ -3155,3 +3155,46 @@ def test_self_history_read_failure_warns_once_and_resets_on_success(
         if "self metric history read failed" in record.getMessage()
     ]
     assert len(warnings) == 2
+
+
+def test_self_history_merge_alone_emits_no_baseline_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Merging this run's own history is not a reference change, so no trace."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [_point(1.0, 1), _point(1.0, 2)],
+            # The run logged epoch 1 before this process started.
+            ("self", "score"): [_point(2.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            direction="min",
+            patience=5,
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    with caplog.at_level(logging.INFO):
+        # Epoch 1 is merged here (step < 2); the reference is unchanged.
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 2.0}, 2) is False
+
+    # The merge is real: epoch 1 and epoch 2 both count as failures.
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 2 rule 'score'" in record.getMessage()
+    )
+    assert "consecutive failures 2/5" in line
+
+    assert not [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
