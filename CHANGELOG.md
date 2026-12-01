@@ -15,9 +15,11 @@ Project-owned sweep specs and an early-stop rewrite.
   `validate_sweep` and `render_config` require `base_config`.
 - `neurogen init` scaffolds `<package>/config/tune.py`. The `--examples`
   variant carries an example `classification_example` sweep over `BATCH_SIZE`
-  and `LR`; the bare variant is empty. The file is machine-local under the
-  generated `.gitignore` rule for `<package>/config/*.py`, so a fresh clone
-  recreates it by re-running `init`.
+  and `LR`; the bare variant is empty. The example expands to four
+  combinations and can be checked with `neurogen -e classification_example
+  tune --dry-run`. The file is machine-local under the generated `.gitignore`
+  rule for `<package>/config/*.py`, so a fresh clone recreates it by re-running
+  `init`.
 - Early stopping re-judges the observed history against a per-refresh
   `_ReferenceView` snapshot that reads each `(run, metric)` history once and
   resolves selector selections once. The epoch-bounded modes judge every
