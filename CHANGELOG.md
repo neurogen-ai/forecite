@@ -13,10 +13,11 @@ Project-owned sweep specs and an early-stop rewrite.
   experiment's module-level instance config from the project and raises on
   inline config. `default_base_config` and `DEFAULT_SPEC_PATH` are gone;
   `validate_sweep` and `render_config` require `base_config`.
-- `neurogen init` scaffolds the empty `SWEEPS` spec at
-  `<package>/config/tune.py`, with and without `--examples`. The file is
-  machine-local under the generated `.gitignore` rule for
-  `<package>/config/*.py`, so a fresh clone recreates it by re-running `init`.
+- `neurogen init` scaffolds `<package>/config/tune.py`. The `--examples`
+  variant carries an example `classification_example` sweep over `BATCH_SIZE`
+  and `LR`; the bare variant is empty. The file is machine-local under the
+  generated `.gitignore` rule for `<package>/config/*.py`, so a fresh clone
+  recreates it by re-running `init`.
 - Early stopping re-judges the observed history against a per-refresh
   `_ReferenceView` snapshot that reads each `(run, metric)` history once and
   resolves selector selections once. The epoch-bounded modes judge every
