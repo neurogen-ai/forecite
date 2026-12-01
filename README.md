@@ -120,15 +120,141 @@ runs in that environment.
 
 ## Machine settings
 
-Machine settings (`[env]`, `[source]`, `[runtime]`, `[models]`) are read from
-`config.toml` at the **project root** — the directory holding the
-`neurogen.toml` marker or the `[tool.neurogen]` table. A project that predates
-the 0.1 layout may keep the file at `config/config.toml` instead. With no
-project marker, discovery finds nothing and the library defaults apply
-(`sqlite:///mlflow.db` for tracking, `/tmp/artifacts` for artifacts, no
-`[runtime.modal]` section), so a Modal run needs a project. `config/config.example.toml`
-in this repository is the reference for the accepted keys; copy it to
-`<project>/config.toml` and edit it there.
+Machine settings live in `config.toml` at the project root, the directory
+holding the `neurogen.toml` marker or the `[tool.neurogen]` table. A project
+that predates the 0.1 layout may keep the file at `config/config.toml`
+instead. With no project marker, discovery finds nothing and the library
+defaults apply. Those defaults are `sqlite:///mlflow.db` for tracking,
+`/tmp/artifacts` for artifacts, and no `[runtime.modal]` section, so a Modal
+run needs a project. `config/config.example.toml` in this repository lists the
+accepted keys. Copy it to `<project>/config.toml` and edit it there.
+
+The keys fall into five groups. Top-level `experiment` sets the experiment the
+CLI resolves when `--experiment` is omitted.
+
+`[env]` holds the tracking and artifact locations:
+
+- `tracking_uri` is the MLflow tracking store, either a local SQLite path or
+  an HTTP server URL. See [MLflow-Cloud.md][mlflow-cloud] for a hosted setup.
+- `artifact_loc` is where MLflow writes run artifacts and checkpoints. See
+  [training.md][training-resume] for how resume reads them back.
+
+`[source]` selects where datasets live:
+
+- `default` picks the backend used when no `--source-backend` flag is passed,
+  `local` or `modal`.
+- `[source.local].base_dir` is the directory that local dataset names resolve
+  under.
+- `[source.modal].volume` is the Modal volume that dataset names resolve under.
+  It must match `[runtime.modal].staged_volume`.
+
+See [data-pipeline.md][data-sources] for the source backends.
+
+`[runtime]` selects how jobs execute:
+
+- `default` is the execution backend, `local` or `modal`.
+- `[runtime.modal]` holds every Modal setting. `project` is the app name,
+  `gpu` is the default GPU for the data apps, and `train_gpu` is the GPU for
+  train and eval. `embedder_batch_size` sets the embedding batch size.
+  `python_version` sets the image interpreter, which may differ from the
+  CLI's Python. `raw_volume`, `staged_volume`, and `checkpoint_volume` name
+  the Modal volumes for raw data, staged datasets, and checkpoint scratch.
+  `timeout` caps the container lifetime in seconds. `secrets` lists Modal
+  secret names to attach. `tracking_uri` optionally overrides
+  `[env].tracking_uri` for Modal runs, so leave it empty to inherit. See
+  [apps.md#modal-config][apps-modal-config].
+
+`[models]` populates the local embedder registry:
+
+- `[models.<name>]` gives the `config`, `code`, `weights`, and `tokenizer`
+  paths for a local embedder, reachable as `local:<name>`. Relative paths
+  resolve against the repository root. See
+  [data-pipeline.md][data-embedders].
+
+## CLI apps
+
+Each app is a subcommand. The root command resolves the project and the
+experiment before dispatch, so `--experiment/-e` and `--project` go before the
+subcommand. The full flag reference lives in [apps.md][apps-doc].
+
+### init
+
+`neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
+directory when `NAME` is omitted. It writes the project marker, manifests, a
+`config.toml`, a `.gitignore`, and two classification examples. It runs no
+`git init` and no `pip install`. Core flags are `--force` to overwrite
+existing files, `--examples/--no-examples`, and `--gitignore/--no-gitignore`.
+See [experiments.md][experiments-doc].
+
+### preprocess
+
+`neurogen preprocess <origin>` runs the cleaning, tokenising, and embedding
+pipeline. It takes a dataset name or a local path as its only positional
+argument and writes `<origin>-preprocessed` unless `--name/-n` overrides it.
+Core flags are `--op "<kind>:<tokens>"` (repeatable and ordered),
+`--name/-n`, `--lowercase`, `--trim-min-chars`, `--trim-max-sigma`,
+`--lang-policy`, `--tokeniser-kwargs`, `--embedder-kwargs`,
+`--partitions/-p`, `--rows-per-part/-rp`, `--start-date/-sd`,
+`--end-date/-ed`, `--runtime/-r`, `--source-backend`, and `--dry-run`. See
+[apps.md#preprocess][apps-preprocess].
+
+### describe
+
+`neurogen describe` profiles a dataset. It logs every column and dtype at
+INFO, then prints statistics over the columns you select and a random row
+sample. Core flags are `--dataset/-d`, `--column/-c`, `--bucket/-b`,
+`--filter-expr`, `--time-col/-tc`, `--start-time/-s`, `--end-time/-e`,
+`--sample/-n`, `--char-limit/-cl`, and `--runtime/-r`. See
+[apps.md#describe][apps-describe].
+
+### engineer
+
+`neurogen engineer` computes derived features. It adds column lengths with
+`--calc-len/-l` and years-to-first-citation by default, reads from
+`--input-path/-i` or `--input-dataset/-d`, and writes `<input>-engineered`
+unless `--output/-o` overrides it. Other core flags are `--years-to-first`,
+`--runtime/-r`, and `--dry-run`. See [apps.md#engineer][apps-engineer].
+
+### train
+
+`neurogen train` trains an experiment. Exactly one of `--name/-n` or
+`--suffix/-s` is required. Core flags are `--experiment/-e`, `--runtime`,
+`--config-file`, `--compile/-c`, `--fullgraph`, `--gpu/--no-gpu`,
+`--progress/--no-progress`, `--load-id`, `--load-epoch`, `--model-only`,
+`--parent-id`, `--start-epoch`, and repeatable `--early-stop`. See
+[apps.md#train][apps-train] and
+[training.md#early-stopping][training-early-stopping].
+
+### eval
+
+`neurogen eval` evaluates a checkpoint over sliding time windows, or once over
+the whole validation split when `--start-date` is omitted. It requires
+`--run-id` and `--epoch`. Core flags are `--run-id/-id`, `--epoch/-e`,
+`--start-date/-s`, `--end-date`, `--interval/-i`, `--interval-unit`,
+`--runtime`, `--gpu/--no-gpu`, `--clean-up`, and `--dry-run`. See
+[apps.md#eval][apps-eval].
+
+### tune
+
+`neurogen tune` runs a grid sweep from the project's `SWEEPS` spec, one train
+subprocess per combination. Core flags are `--name`, `--parent-id`,
+`--samples`, `--runtime`, and `--dry-run`, plus the train flags it forwards:
+`--gpu/--no-gpu`, `--progress/--no-progress`, `--tracking-uri`,
+`--artifact-loc`, and the early-stop set. See [apps.md#tune][apps-tune] and
+[Sweeps](#sweeps).
+
+### cache
+
+`neurogen cache` manages the shared dataset IPC cache. The subcommands are
+`cache list`, `cache build`, and `cache remove`. `list` takes `--experiment`
+and `--json`. `remove` takes `--all`, `--name`, `--experiment`, `--yes/-y`,
+and `--dry-run`. See [data-pipeline.md#datasets][data-datasets].
+
+### deploy
+
+`neurogen deploy` builds a wheel from the checkout and deploys the
+builtin-only Modal app. Core flags are `--wheel`, `--env`, `--tag`, and
+`--strategy`. See [Deploy to Modal](#deploy-to-modal).
 
 ## Sweeps
 
@@ -238,3 +364,18 @@ neurogen/
 [release-0.5.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.5.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/docs/legacy-changelog.md
+[apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
+[apps-preprocess]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#preprocess
+[apps-describe]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#describe
+[apps-engineer]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#engineer
+[apps-train]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#train
+[apps-eval]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#eval
+[apps-tune]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#tune
+[apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal-config
+[experiments-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md
+[data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources-datasources
+[data-datasets]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#datasets-datadatasets
+[data-embedders]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#embedders-embedpy-embed_huggingfacepy-embed_modalpy
+[training-resume]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#cross-runtime-resume-and-staged-data
+[training-early-stopping]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#early-stopping
+[mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
