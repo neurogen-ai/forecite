@@ -6,10 +6,13 @@ and/or run name in one OR chain; with no filters every other run counts.  A
 metric fails an epoch when its reported value drifts further than its relative
 threshold from the best reference value in the metric's direction.  After
 ``patience`` consecutive failed *evaluations* of any watched metric the engine
-ends the run early.  Patience is recomputed retroactively each epoch from the
-observed history under the baseline in force: when a reference baseline
-tightens mid-run, earlier evaluations are re-judged against the new baseline,
-so a run that only cleared an older, looser baseline can stop at once.  A
+ends the run early.  Patience is recomputed each epoch from the observed
+history: in ``all_any_epoch`` a new reference point can revise the global
+baseline for any earlier epoch, so earlier evaluations are re-judged against
+the latest value and a run that only cleared an older, looser baseline can stop
+at once.  The epoch-bounded modes sample a baseline per epoch, so each
+evaluation keeps the baseline in force at its own epoch; a reference run that
+merely improves at a later step does not retroactively fail the whole run.  A
 baseline that loosens recomputes to a smaller trailing count the same way.
 
 Reference values are a moving target: sibling sweep runs may still be
@@ -312,11 +315,15 @@ class EarlyStopper:
         self._counters: dict[str, int] = {
             rule.metric: 0 for rule in config.rules
         }
-        # ``(epoch, value)`` per watched metric, appended only when the metric
-        # is present and a baseline exists.  The trailing failure count is
-        # recomputed from this history each epoch so a moved baseline can
-        # re-judge earlier evaluations.
-        self._observed: dict[str, list[tuple[int, float]]] = {
+        # ``(epoch, value, baseline)`` per watched metric, appended only when
+        # the metric is present and a baseline exists.  The baseline is the
+        # value in force at that epoch.  The trailing failure count is
+        # recomputed from this history each epoch: ``all_any_epoch`` re-judges
+        # every observation against the latest global baseline, while the
+        # epoch-bounded modes judge each observation against its own stored
+        # near-contemporaneous baseline so a reference that simply improves at
+        # a later step cannot retroactively fail the whole run.
+        self._observed: dict[str, list[tuple[int, float, float]]] = {
             rule.metric: [] for rule in config.rules
         }
         self.stopped = False
@@ -883,17 +890,48 @@ class EarlyStopper:
             return value < threshold
         return value > threshold
 
+    @staticmethod
+    def _rejudges_whole_history(rule: EarlyStopRule) -> bool:
+        """True when the latest baseline applies to every observed epoch.
+
+        ``all_any_epoch`` scans every logged step, so a new reference point
+        can revise the baseline for any earlier epoch and re-judging the
+        history against the latest value is meaningful.  Every epoch-bounded
+        mode samples a baseline per epoch, so applying a later, tighter
+        baseline to older epochs compares different training points and
+        manufactures failures.  Those modes judge each observation against
+        the baseline stored for its own epoch instead.
+        """
+        return rule.mode not in _EPOCH_BOUNDED_MODES
+
+    def _observation_baseline(
+        self,
+        rule: EarlyStopRule,
+        current_baseline: float,
+        observed_baseline: float,
+    ) -> float:
+        """Baseline to judge one observed evaluation against."""
+        if self._rejudges_whole_history(rule):
+            return current_baseline
+        return observed_baseline
+
     def _trailing_failures(
         self, metric: str, baseline: float, rule: EarlyStopRule
     ) -> int:
         """Consecutive failing evaluations at the end of the observed history.
 
         Absent evaluations were never appended, so they neither break nor
-        advance a streak.
+        advance a streak.  ``all_any_epoch`` judges against ``baseline``;
+        epoch-bounded modes judge each entry against its own stored baseline.
         """
         count = 0
-        for _epoch, value in reversed(self._observed[metric]):
-            if not self._fails(value, baseline, rule):
+        for _epoch, value, observed_baseline in reversed(
+            self._observed[metric]
+        ):
+            effective = self._observation_baseline(
+                rule, baseline, observed_baseline
+            )
+            if not self._fails(value, effective, rule):
                 break
             count += 1
         return count
@@ -902,8 +940,13 @@ class EarlyStopper:
         self, metric: str, baseline: float, rule: EarlyStopRule
     ) -> int | None:
         """Epoch of the most recent passing evaluation under ``baseline``."""
-        for epoch, value in reversed(self._observed[metric]):
-            if not self._fails(value, baseline, rule):
+        for epoch, value, observed_baseline in reversed(
+            self._observed[metric]
+        ):
+            effective = self._observation_baseline(
+                rule, baseline, observed_baseline
+            )
+            if not self._fails(value, effective, rule):
                 return epoch
         return None
 
@@ -973,11 +1016,13 @@ class EarlyStopper:
         Metrics absent from ``metrics`` were not evaluated this epoch and
         neither increment nor reset their patience counter.
 
-        The counter is a trailing recompute over the observed history under
-        the current baseline, not a live increment, so a baseline that moved
-        this epoch re-judges earlier evaluations.  A strictly tighter
-        baseline can therefore stop the run at once, and a looser one lowers
-        the trailing count.
+        The counter is a trailing recompute over the observed history, not a
+        live increment.  In ``all_any_epoch`` earlier evaluations are
+        re-judged against the latest global baseline, so a strictly tighter
+        baseline can stop the run at once.  The epoch-bounded modes judge each
+        observation against the baseline in force at its own epoch, so a
+        reference that improves at a later step cannot retroactively fail the
+        whole run.
         """
         if not self._has_snapshot:
             return False
@@ -990,7 +1035,7 @@ class EarlyStopper:
                 # epoch is not observed so a later baseline counts from zero.
                 continue
             value = metrics[rule.metric]
-            self._observed[rule.metric].append((epoch, value))
+            self._observed[rule.metric].append((epoch, value, baseline))
             failed = self._fails(value, baseline, rule)
             previous_counter = self._counters[rule.metric]
             live = previous_counter + (1 if failed else 0)

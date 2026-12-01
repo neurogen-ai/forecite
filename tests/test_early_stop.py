@@ -2462,3 +2462,183 @@ def test_rule_evaluation_threshold_value_uses_direction(
     # Minimised: the cutoff is baseline * (1 + threshold) = 0.6, so 0.7 fails.
     assert "threshold=0.6" in line
     assert "FAIL" in line
+
+
+# --- mode-aware retroactive re-judging ------------------------------------
+
+def test_align_to_best_improving_reference_does_not_retroactively_fail() -> None:
+    """An epoch-bounded reference that improves at a later step is not a
+    baseline move: earlier evaluations must keep the baseline they were
+    judged against, or the trailing count collapses the whole run at once.
+
+    Regression test for the ``trailing=10, live=1`` stop where the selected
+    run never changed (``ref -> ref``) but the selected run's own best-ever
+    metric was applied to every earlier epoch.
+    """
+    client = _FakeClient(
+        [_run("ref", val_loss=0.1)],
+        history={
+            # The selector picks this run from its full val_loss history.
+            ("ref", "val_loss"): [_point(0.1, 10)],
+            # train_loss improves every epoch, so the align_to_best baseline
+            # (best value at or before the current epoch) tightens each time.
+            ("ref", "train_loss"): [
+                _point(1.0, 1),
+                _point(0.8, 2),
+                _point(0.6, 3),
+                _point(0.4, 4),
+            ],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "train_loss",
+            threshold=0.05,
+            patience=3,
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+
+    # Epochs 1-3 match the reference at the same step and pass comfortably.
+    for epoch, value in enumerate((1.0, 0.8, 0.6), start=1):
+        assert stopper.refresh(epoch) is True
+        assert stopper.should_stop({"train_loss": value}, epoch) is False
+
+    # Epoch 4 is 7.5% worse than the reference at step 4, so it is the first
+    # genuine failure.  The trailing count must be 1 (only this epoch), not 4;
+    # with patience 3 the run keeps going.
+    assert stopper.refresh(4) is True
+    assert stopper.baselines == {"train_loss": 0.4}
+    assert stopper.should_stop({"train_loss": 0.43}, 4) is False
+    assert stopper.stopped is False
+    assert stopper.stop_reason is None
+
+
+def test_align_to_best_logs_a_single_trailing_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The buggy behaviour logged ``consecutive failures 4/3`` at epoch 4."""
+    client = _FakeClient(
+        [_run("ref", val_loss=0.1)],
+        history={
+            ("ref", "val_loss"): [_point(0.1, 10)],
+            ("ref", "train_loss"): [
+                _point(1.0, 1),
+                _point(0.8, 2),
+                _point(0.6, 3),
+                _point(0.4, 4),
+            ],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "train_loss",
+            threshold=0.05,
+            patience=3,
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="val_loss",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+    for epoch, value in enumerate((1.0, 0.8, 0.6), start=1):
+        stopper.refresh(epoch)
+        stopper.should_stop({"train_loss": value}, epoch)
+    stopper.refresh(4)
+
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"train_loss": 0.43}, 4) is False
+
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 4 rule 'train_loss'" in record.getMessage()
+    )
+    assert "consecutive failures 1/3" in line
+
+
+# ``(mode, expected baseline per epoch, expected stop epoch, expected reason)``.
+# The references deliberately disagree across epochs so each mode samples a
+# distinct baseline sequence (run r1 is the align-mode selection).
+_EARLY_STOP_MODE_MATRIX = [
+    (EarlyStopMode.all_any_epoch, [0.2, 0.2, 0.2, 0.2], 3, "threshold"),
+    (EarlyStopMode.all_to_epoch, [0.95, 0.5, 0.5, 0.2], 4, "threshold"),
+    (EarlyStopMode.all_at_epoch, [0.95, 0.5, 0.6, 0.2], None, None),
+    (EarlyStopMode.align_to_best, [1.0, 0.8, 0.6, 0.4], None, None),
+    (EarlyStopMode.align_to_best_at_epoch, [1.0, 0.8, 0.6, 0.4], None, None),
+]
+
+
+@pytest.mark.parametrize(
+    "mode, expected_baselines, expected_stop_epoch, expected_reason",
+    _EARLY_STOP_MODE_MATRIX,
+    ids=[case[0].value for case in _EARLY_STOP_MODE_MATRIX],
+)
+def test_early_stop_mode_matrix(
+    mode: EarlyStopMode,
+    expected_baselines: list[float],
+    expected_stop_epoch: int | None,
+    expected_reason: str | None,
+) -> None:
+    """One mocked script exercised through every early-stop mode.
+
+    Asserts the sampled baseline per epoch and the resulting stop decision,
+    so the mode dispatch and the mode-aware trailing recompute are pinned for
+    all five modes.
+    """
+    client = _FakeClient(
+        [_run("r1", score=1.0, sel=0.1), _run("r2", score=0.95, sel=0.3)],
+        history={
+            ("r1", "score"): [
+                _point(1.0, 1),
+                _point(0.8, 2),
+                _point(0.6, 3),
+                _point(0.4, 4),
+            ],
+            ("r2", "score"): [
+                _point(0.95, 1),
+                _point(0.5, 2),
+                _point(0.9, 3),
+                _point(0.2, 4),
+            ],
+            ("r1", "sel"): [_point(0.1, 1)],
+            ("r2", "sel"): [_point(0.3, 1)],
+        },
+    )
+    rule = _rule(
+        "score",
+        threshold=0.05,
+        patience=3,
+        direction="min",
+        mode=mode,
+        selector_metric="sel" if "align" in mode.value else None,
+        selector_direction="min" if "align" in mode.value else None,
+    )
+    stopper = _stopper(rule, client=client)
+
+    seen: list[float | None] = []
+    stop_epoch: int | None = None
+    for epoch, value in enumerate((0.98, 0.55, 0.62, 0.45), start=1):
+        assert stopper.refresh(epoch) is True
+        seen.append(stopper.baselines.get("score"))
+        if stopper.should_stop({"score": value}, epoch):
+            stop_epoch = epoch
+            break
+
+    assert seen == expected_baselines[: len(seen)]
+    assert stop_epoch == expected_stop_epoch
+    if expected_stop_epoch is None:
+        assert stopper.stopped is False
+        assert stopper.stop_reason is None
+    else:
+        assert stopper.stopped is True
+        assert stopper.stop_metric == "score"
+        assert stopper.stop_reason == expected_reason
+
+    if "align" in mode.value:
+        assert stopper.selected_reference_runs == {"sel": "r1"}

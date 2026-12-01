@@ -280,13 +280,18 @@ metric stops the run after `patience` consecutive failed evaluations; a passing
 evaluation resets its counter, and a metric absent from an epoch's report
 neither increments nor resets it.
 
-The counter is recomputed each epoch from the observed history under the
-baseline in force, not incremented live. When a reference baseline moves, its
-trailing failure count is re-judged against the new baseline, so a baseline
-that tightens mid-run can stop the run at once even when the current value
-fails for the first time; a baseline that loosens recomputes to a smaller
-count. A retroactive stop is tagged `baseline_moved` and logs the previous
-baseline, the new baseline, the trailing count, and the last passing epoch.
+The counter is recomputed each epoch from the observed history. In
+`all_any_epoch` a new reference point can revise the baseline for any earlier
+epoch, so the trailing failure count is re-judged against the latest value and
+a baseline that tightens mid-run can stop the run at once even when the
+current value fails for the first time. The epoch-bounded modes
+(`all_to_epoch`, `all_at_epoch`, `align_to_best`, `align_to_best_at_epoch`)
+sample a baseline per epoch; each evaluation keeps the baseline in force at
+its own epoch, so a reference run that merely improves at a later step does
+not retroactively fail the whole run. A baseline that loosens recomputes to a
+smaller count either way. A retroactive stop is tagged `baseline_moved` and
+logs the previous baseline, the new baseline, the trailing count, and the last
+passing epoch.
 
 ### Reference baselines
 
