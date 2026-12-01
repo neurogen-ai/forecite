@@ -20,16 +20,19 @@ counted as a failure.
 
 Reference values are a moving target: sibling sweep runs may still be
 training.  Baselines are cached at launch and refreshed once per epoch, and
-every change is traced at INFO: a moved current-epoch baseline or a revised
-past observation is logged independently of whether it stops the run, so an
-asynchronous reference update that alters early stopping stays visible.  A
-failed refresh keeps the last good reference view and all cached baselines and
-never stops training by itself.  When no cache was ever retrieved the engine
-treats the reference data as unavailable and ends the run.  The run's own
-logged metric history is read once, at the first successful refresh, and
-merged into the observed history so a resumed run re-judges the epochs it
-logged before the process started; after that only the in-memory per-epoch
-values are appended.
+every change is traced at INFO: a new or removed reference run, or new or
+revised points in a watched metric's (or its selector's) history, is logged
+independently of whether it stops the run, so an asynchronous reference
+update that alters early stopping stays visible.  The trace keys off the raw,
+unfiltered reference snapshots, so a mode that merely samples a different
+value for the advancing epoch -- notably ``all_at_epoch`` -- is not reported
+as a change.  A failed refresh keeps the last good reference view and all
+cached baselines and never stops training by itself.  When no cache was ever
+retrieved the engine treats the reference data as unavailable and ends the
+run.  The run's own logged metric history is read once, at the first
+successful refresh, and merged into the observed history so a resumed run
+re-judges the epochs it logged before the process started; after that only
+the in-memory per-epoch values are appended.
 
 Each watched metric carries its own mode: the ``m=`` parameter of its
 ``--early-stop`` spec sets it per metric, and a metric whose spec omits ``m=``
@@ -288,6 +291,19 @@ def _finite_point(point: object) -> float | None:
     return _finite_float(getattr(point, "value", None))
 
 
+def _value_key(value: object) -> str:
+    """A comparison-stable key for a history point's raw value.
+
+    ``repr(float(...))`` makes equal NaN/inf values compare equal and keeps
+    the key hashable and sortable; a non-numeric value falls back to its own
+    ``repr``.
+    """
+    try:
+        return repr(float(value))
+    except (TypeError, ValueError):
+        return repr(value)
+
+
 def _point_at_epoch(point: object, epoch: int) -> float | None:
     """Value of a history point at exactly ``epoch``, or ``None``.
 
@@ -391,6 +407,36 @@ class _ReferenceView:
     def history(self, run_id: str, metric: str) -> list | None:
         """Cached history for ``(run_id, metric)``; ``None`` on a failed read."""
         return self._histories.get((run_id, metric))
+
+    @property
+    def run_ids(self) -> frozenset[str]:
+        """The reference run ids in this snapshot."""
+        return frozenset(run.info.run_id for run in self.runs)
+
+    def raw_metric_fingerprint(self, metric: str) -> dict[str, object]:
+        """Unfiltered ``{run_id: points | None}`` for ``metric``.
+
+        Captures every logged point's ``(step, value)`` before any mode or
+        selector filtering, plus ``None`` for a run whose history read
+        failed, so two snapshots can be compared to tell whether MLflow
+        supplied new or revised reference data.  Values are keyed by
+        ``repr(float(...))`` so equal NaN/inf points compare equal, and each
+        run's points are sorted so a reordered history is not a change.
+        """
+        result: dict[str, object] = {}
+        for run in self.runs:
+            run_id = run.info.run_id
+            history = self.history(run_id, metric)
+            if history is None:
+                result[run_id] = None
+                continue
+            result[run_id] = tuple(
+                sorted(
+                    (point.step, _value_key(point.value))
+                    for point in history
+                )
+            )
+        return result
 
     @property
     def failures(self) -> dict[tuple[str, str], Exception]:
@@ -536,6 +582,10 @@ class EarlyStopper:
         # The current refresh's reference snapshot; replaced only on a
         # successful search.  Every mode samples its baseline from it.
         self._view: _ReferenceView | None = None
+        # The previous successful snapshot, kept so a refresh can tell whether
+        # MLflow supplied new or revised reference data (see
+        # ``_reference_changed``).  A failed refresh leaves both unchanged.
+        self._prior_view: _ReferenceView | None = None
         # Every metric the view must cache a history for: each watched metric
         # plus each align rule's selector metric.
         self._reference_metrics: tuple[str, ...] = tuple(
@@ -970,7 +1020,9 @@ class EarlyStopper:
 
         # A successful search replaces the reference view; a failed one keeps
         # the previous view (and its cached baselines) so a read never kills
-        # the run.
+        # the run.  Keep the outgoing view so change detection can compare the
+        # raw reference histories.
+        self._prior_view = self._view
         self._view = _ReferenceView(
             runs=runs,
             client=self._client,
@@ -1063,22 +1115,57 @@ class EarlyStopper:
             return previous is current
         return math.isclose(previous, current, rel_tol=1e-12, abs_tol=0.0)
 
+    def _reference_changed(self, rule: EarlyStopRule) -> tuple[str, ...]:
+        """Reasons the reference snapshot changed for ``rule``, if any.
+
+        Compares the raw, unfiltered reference data with the previous
+        snapshot: a change in the reference run set, in ``rule``'s metric
+        history, or (for align modes) in its selector history.  An empty
+        tuple means MLflow supplied nothing that could change this rule's
+        early-stop decision, which is the case for ``all_at_epoch`` when the
+        epoch merely advanced against an unchanged reference.  The first
+        snapshot is acquisition, not a change, so ``_prior_view`` of ``None``
+        yields no reasons.
+        """
+        prior = self._prior_view
+        view = self._view
+        if prior is None or view is None:
+            return ()
+        reasons: list[str] = []
+        if prior.run_ids != view.run_ids:
+            reasons.append("reference run set changed")
+        if (
+            prior.raw_metric_fingerprint(rule.metric)
+            != view.raw_metric_fingerprint(rule.metric)
+        ):
+            reasons.append(f"{rule.metric} history changed")
+        if rule.mode in _ALIGN_MODES and rule.selector_metric is not None:
+            if (
+                prior.raw_metric_fingerprint(rule.selector_metric)
+                != view.raw_metric_fingerprint(rule.selector_metric)
+            ):
+                reasons.append(
+                    f"{rule.selector_metric} selector history changed"
+                )
+        return tuple(reasons)
+
     def _detect_baseline_changes(
         self, epoch: int | None, baselines: dict[str, float]
     ) -> None:
-        """Record and trace reference-baseline changes for this refresh.
+        """Record and trace reference-data changes for this refresh.
 
-        A baseline changes when a concurrent reference run updates MLflow:
-        either the current epoch's sampled value moves, or a point backing an
-        earlier observation is revised (which re-judges that epoch).  Both
-        are logged at INFO independently of whether they stop the run, so an
-        async reference update that alters early stopping leaves a trace even
-        when the run keeps going.  Each stored per-observation baseline is
-        replaced with the freshly sampled value so a change is reported once.
+        A change is traced when the MLflow server supplied data that can
+        alter the rule's early-stop decision: new or removed reference runs,
+        or new or revised points in the rule's metric history (or its
+        selector's history for align modes).  Comparing the raw, unfiltered
+        snapshots this way means a rule whose mode merely samples a different
+        value for the advancing epoch -- notably ``all_at_epoch`` -- is not
+        reported as a change, while a genuine server update is.
 
-        A current baseline is only compared when the rule carried one at the
-        previous refresh; the first baseline after launch (or after a rule
-        was inert) is acquisition, not a change, and is not traced.
+        Independently, every stored per-observation baseline is re-sampled
+        and any that moved is recorded in ``_revised_epochs`` (which drives
+        the ``baseline_moved`` stop reason) and replaced so a revision is
+        reported once.  The trace fires whether or not the run stops.
         """
         view = self._view
         for rule in self.config.rules:
@@ -1096,18 +1183,14 @@ class EarlyStopper:
                     revised.append(observed_epoch)
                     stored[index] = (observed_epoch, value, fresh)
             self._revised_epochs[rule.metric] = tuple(revised)
-            current_changed = rule.metric in self._baselines and not (
-                self._baselines_equal(
-                    self._baselines[rule.metric], baselines.get(rule.metric)
-                )
-            )
-            if current_changed or revised:
+            reasons = self._reference_changed(rule)
+            if reasons:
                 self._log_baseline_change(
                     epoch,
                     rule,
                     baselines.get(rule.metric),
                     tuple(revised),
-                    current_changed,
+                    reasons,
                 )
 
     def _log_baseline_change(
@@ -1116,16 +1199,17 @@ class EarlyStopper:
         rule: EarlyStopRule,
         new_current: float | None,
         revised: tuple[int, ...],
-        current_changed: bool,
+        reasons: tuple[str, ...],
     ) -> None:
-        """Trace one rule's reference-baseline change for this refresh."""
+        """Trace one rule's reference-data change for this refresh."""
         previous_current = self._baselines.get(rule.metric)
-        if current_changed:
-            current_fragment = (
-                f"current {previous_current} -> {new_current}"
-            )
+        if rule.metric in self._baselines and not self._baselines_equal(
+            previous_current, new_current
+        ):
+            current_fragment = f"current {previous_current} -> {new_current}"
         else:
             current_fragment = f"current unchanged at {new_current}"
+        reference_fragment = f"; reference {', '.join(reasons)}"
         run_fragment = ""
         if rule.mode in _ALIGN_MODES:
             selector = rule.selector_metric
@@ -1139,11 +1223,12 @@ class EarlyStopper:
         )
         logger.info(
             "Early-stop baseline changed at epoch %s for metric %r "
-            "(mode %s): %s%s%s",
+            "(mode %s): %s%s%s%s",
             epoch,
             rule.metric,
             rule.mode.value,
             current_fragment,
+            reference_fragment,
             run_fragment,
             revised_fragment,
         )

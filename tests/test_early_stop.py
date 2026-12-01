@@ -3019,6 +3019,161 @@ def test_unchanged_baseline_emits_no_change_trace(
     ]
 
 
+def test_all_at_epoch_epoch_advance_emits_no_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Advancing epochs against a static reference is not a baseline change.
+
+    ``all_at_epoch`` samples a different step each epoch, so the sampled
+    value moves, but MLflow supplied no new reference data.  The trace must
+    stay silent: it reports server updates, not the advancing epoch.
+    """
+    client = _FakeClient(
+        [_run("ref", score=0.9)],
+        history={("ref", "score"): [_point(0.9, 1), _point(0.8, 2)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_at_epoch,
+        ),
+        client=client,
+    )
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(1) is True
+        assert stopper.should_stop({"score": 0.9}, 1) is False
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 0.8}, 2) is False
+
+    # The sampled baseline did move (0.9 -> 0.8); that alone is not a change.
+    assert stopper.baselines == {"score": 0.8}
+    assert not [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+
+
+def test_new_reference_point_emits_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A point the server logged between refreshes traces the change."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+
+    # The reference logs a new step; nothing already seen was revised.
+    client.history[("ref", "score")] = [_point(1.0, 1), _point(0.9, 2)]
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 0.9}, 2) is False
+
+    changes = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+    assert len(changes) == 1
+    assert "score history changed" in changes[0]
+
+
+def test_revised_reference_value_emits_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A changed value at an already-seen step traces the change."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1), _point(1.0, 2)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_at_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+
+    # The step-2 value is revised on the server; no new step appears.
+    client.history[("ref", "score")] = [_point(1.0, 1), _point(0.9, 2)]
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 0.9}, 2) is False
+
+    changes = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+    assert len(changes) == 1
+    assert "score history changed" in changes[0]
+
+
+def test_selected_run_change_emits_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A new reference run taking over the selector traces the change."""
+    client = _FakeClient(
+        [_run("a", sel=0.2)],
+        history={
+            ("a", "sel"): [_point(0.2, 1)],
+            ("a", "score"): [_point(1.0, 1), _point(0.9, 2)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="sel",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+    assert stopper.selected_reference_runs == {"sel": "a"}
+
+    # A better selector run appears and takes over the selection.
+    client.runs = [_run("a", sel=0.2), _run("b", sel=0.05)]
+    client.history[("b", "sel")] = [_point(0.05, 1)]
+    client.history[("b", "score")] = [_point(1.0, 1), _point(0.9, 2)]
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 1.0}, 2) is False
+
+    assert stopper.selected_reference_runs == {"sel": "b"}
+    changes = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+    assert len(changes) == 1
+    assert "selected run a -> b" in changes[0]
+
+
 def test_self_history_merge_rejudges_epochs_from_a_resumed_run(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
