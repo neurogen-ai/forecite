@@ -296,6 +296,11 @@ class EarlyStopper:
         self._warned_param_mismatches: set[tuple[str, str]] = set()
         self._warned_all_runs = False
         self._warned_divergent_selectors = False
+        # Missing-reference warnings fire once per source and then fall quiet;
+        # the source is discarded as soon as it yields a comparison again, so a
+        # later absence after a success warns afresh.  Keys are ``metric:<name>``,
+        # ``selector:<name>`` and ``search:<filter>``.
+        self._warned_no_reference: set[str] = set()
         self._baselines: dict[str, float] = {}
         self._prior_baselines: dict[str, float] = {}
         self._has_snapshot = False
@@ -395,6 +400,23 @@ class EarlyStopper:
         """
         return self._refresh(epoch=epoch)
 
+    def _warn_no_reference(
+        self, key: str, message: str, *args: object
+    ) -> None:
+        """Warn once that ``key`` has no comparison data, then stay quiet.
+
+        ``_clear_no_reference`` forgets the key when a later lookup succeeds,
+        so the warning reappears if the data goes missing again.
+        """
+        if key in self._warned_no_reference:
+            return
+        self._warned_no_reference.add(key)
+        logger.warning(message, *args)
+
+    def _clear_no_reference(self, key: str) -> None:
+        """Forget a missing-reference warning after ``key`` succeeds."""
+        self._warned_no_reference.discard(key)
+
     def _search(self) -> list | None:
         merged: dict[str, object] = {}
         succeeded = False
@@ -406,12 +428,14 @@ class EarlyStopper:
                     max_results=self.config.max_reference_runs,
                 )
             except Exception as exc:  # noqa: BLE001 - a read must never kill a run
-                logger.warning(
+                self._warn_no_reference(
+                    f"search:{filter_string}",
                     "Early-stop reference search failed for %r: %s",
                     filter_string,
                     exc,
                 )
                 continue
+            self._clear_no_reference(f"search:{filter_string}")
             succeeded = True
             for run in runs:
                 merged.setdefault(run.info.run_id, run)
@@ -457,7 +481,8 @@ class EarlyStopper:
                     points = [snapshot]
             values.extend(points)
         if not values:
-            logger.warning(
+            self._warn_no_reference(
+                f"metric:{rule.metric}",
                 "Early-stop metric %r is absent from all %d reference "
                 "run(s) at every step (epoch %s)",
                 rule.metric,
@@ -465,6 +490,7 @@ class EarlyStopper:
                 epoch,
             )
             return None
+        self._clear_no_reference(f"metric:{rule.metric}")
         return max(values) if rule.direction == "max" else min(values)
 
     def _all_to_epoch_value(
@@ -505,7 +531,8 @@ class EarlyStopper:
                     continue
                 values.append(value)
         if not values:
-            logger.warning(
+            self._warn_no_reference(
+                f"metric:{rule.metric}",
                 "Early-stop metric %r has no reference point at or "
                 "before step %s over %d reference run(s)",
                 rule.metric,
@@ -513,6 +540,7 @@ class EarlyStopper:
                 len(runs),
             )
             return None
+        self._clear_no_reference(f"metric:{rule.metric}")
         return max(values) if rule.direction == "max" else min(values)
 
     def _all_at_epoch_value(
@@ -550,7 +578,8 @@ class EarlyStopper:
                     continue
                 values.append(value)
         if not values:
-            logger.warning(
+            self._warn_no_reference(
+                f"metric:{rule.metric}",
                 "Early-stop metric %r has no reference point at step %s "
                 "over %d reference run(s)",
                 rule.metric,
@@ -558,6 +587,7 @@ class EarlyStopper:
                 len(runs),
             )
             return None
+        self._clear_no_reference(f"metric:{rule.metric}")
         return max(values) if rule.direction == "max" else min(values)
 
     def _warn_param_mismatches(self, runs: list) -> None:
@@ -633,12 +663,15 @@ class EarlyStopper:
                     run_id=run.info.run_id, value=value, step=step
                 )
         if selected is None:
-            logger.warning(
+            self._warn_no_reference(
+                f"selector:{metric}",
                 "Early-stop selector metric %r is absent from all %d "
                 "reference run(s); no reference run is selected",
                 metric,
                 len(runs),
             )
+        else:
+            self._clear_no_reference(f"selector:{metric}")
         return selected
 
     def _track_selection(
@@ -777,7 +810,8 @@ class EarlyStopper:
         runs = self._search()
         if runs is None:
             if not self._has_snapshot:
-                logger.warning(
+                self._warn_no_reference(
+                    "search:all",
                     "Early-stop reference search failed and no cache exists "
                     "(epoch %s)",
                     epoch,
@@ -793,18 +827,21 @@ class EarlyStopper:
             ):
                 # Per-epoch rules cannot reuse a later epoch's baseline.
                 self._baselines = kept
-                logger.warning(
+                self._warn_no_reference(
+                    "search:all",
                     "Early-stop reference refresh failed at epoch %s; "
                     "discarding per-epoch baselines",
                     epoch,
                 )
             else:
-                logger.warning(
+                self._warn_no_reference(
+                    "search:all",
                     "Early-stop reference refresh failed at epoch %s; "
                     "keeping cached baselines",
                     epoch,
                 )
             return True
+        self._clear_no_reference("search:all")
 
         baselines = self._compute_baselines(runs, epoch)
         self._prior_baselines = dict(self._baselines)

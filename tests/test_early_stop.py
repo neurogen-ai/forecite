@@ -2327,3 +2327,86 @@ def test_stop_log_reports_the_stopped_rules_selector(
     ]
     assert len(messages) == 1
     assert "selector 'val_loss'" in messages[0]
+
+
+# --- logging hygiene --------------------------------------------------------
+
+
+def test_missing_reference_warning_fires_once_until_a_success(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([])
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2), client=client
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is True
+        # Still nothing to compare to, but the warning is suppressed.
+        assert stopper.refresh(2) is True
+        # The metric turns up: the warning source resets.
+        client.runs = [_run("a", val_accuracy=0.9)]
+        assert stopper.refresh(3) is True
+        assert stopper.baselines == {"val_accuracy": 0.9}
+        # It goes missing again, so the warning returns.
+        client.runs = []
+        assert stopper.refresh(4) is True
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "absent from all" in record.getMessage()
+    ]
+    assert len(warnings) == 2
+
+
+def test_missing_reference_warnings_are_tracked_per_metric(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([_run("a", val_accuracy=0.9)])
+    stopper = _stopper(
+        _rule("val_accuracy"),
+        _rule("val_loss", direction="min"),
+        client=client,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is True
+        assert stopper.refresh(2) is True
+
+    absent = [
+        record.getMessage()
+        for record in caplog.records
+        if "absent from all" in record.getMessage()
+    ]
+    # val_loss is missing both epochs but warns once; val_accuracy never warns.
+    assert len(absent) == 1
+    assert "val_loss" in absent[0]
+
+
+def test_failed_search_query_warns_once_until_it_recovers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    base = 'attributes.run_id != "self"'
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.9)],
+        failing_filters={base},
+    )
+    stopper = _stopper(
+        _rule("val_accuracy", patience=1), client=client
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is False
+        assert stopper.refresh(2) is False
+        client.failing_filters = set()
+        assert stopper.refresh(3) is True
+        client.failing_filters = {base}
+        assert stopper.refresh(4) is True
+
+    failures = [
+        record.getMessage()
+        for record in caplog.records
+        if "search failed for" in record.getMessage()
+    ]
+    assert len(failures) == 2
