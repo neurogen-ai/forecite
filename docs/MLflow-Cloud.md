@@ -108,7 +108,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # Pin to the same version used by neurogen (see pyproject.toml)
-ARG MLFLOW_VERSION=3.9.0
+ARG MLFLOW_VERSION=3.18.0
 RUN pip install --no-cache-dir \
     mlflow==${MLFLOW_VERSION} \
     psycopg2-binary \
@@ -120,7 +120,7 @@ CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]
 ```
 
 > If the version in `pyproject.toml` is not available as a server image, replace
-> the `ARG` with the latest MLflow v2.x version that matches the project.
+> the `ARG` with the closest MLflow 3.x release.
 
 ---
 
@@ -184,7 +184,7 @@ Create `/opt/mlflow-cloud/.env`:
 
 ```bash
 # MLflow version: match pyproject.toml
-MLFLOW_VERSION=3.9.0
+MLFLOW_VERSION=3.18.0
 
 # Postgres
 POSTGRES_PASSWORD=<long-random-password>
@@ -311,7 +311,7 @@ In your project, edit `config.toml`:
 ```toml
 [env]
 tracking_uri = "https://mlflow.yourdomain.com"
-# raw_loc, staged_loc, artifact_loc stay local
+# artifact_loc stays local; Modal runs log to this server and store artifacts in R2
 ```
 
 The `artifact_loc` in `[env]` is still used for the `LocalCheckpointProcessor`
@@ -351,8 +351,8 @@ there.
 > `docker compose up -d --force-recreate mlflow`. Cloudflare Access now runs the
 > gate in front of the server.
 
-Reference the secret in `config.toml` under `[runtime.modal]` when plan 2.1
-implements secrets management:
+Reference the secret in `config.toml` under `[runtime.modal]`; the Modal
+runtime attaches each named secret to the training container:
 
 ```toml
 [runtime.modal]
@@ -376,7 +376,7 @@ checkpoint should appear in your R2 bucket.
 
 ### Modal test
 
-Run a Modal training smoke test (after plan 2.0 is implemented):
+Run a Modal training smoke test:
 
 ```bash
 neurogen -e neurogen:rhlm train -s smoke --runtime modal
