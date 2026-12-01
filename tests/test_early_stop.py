@@ -3126,10 +3126,10 @@ def test_current_run_is_never_a_reference_for_itself() -> None:
     assert stopper.baselines == {"score": 1.0}
 
 
-def test_self_history_read_failure_warns_once_and_resets_on_success(
+def test_self_history_read_failure_warns_once_without_retrying(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A self read failure is gated and warning returns after a recovery."""
+    """The one-time self read warns once and is not retried each epoch."""
     client = _FakeClient(
         [_run("ref", score=1.0)],
         history={("ref", "score"): [_point(1.0, 1)]},
@@ -3142,19 +3142,45 @@ def test_self_history_read_failure_warns_once_and_resets_on_success(
     with caplog.at_level(logging.WARNING):
         assert stopper.refresh(1) is True
         assert stopper.refresh(2) is True
-        # The read recovers: the warning source resets.
+        # The read would recover, but the seed is fetched only once.
         client.failing_history = set()
         assert stopper.refresh(3) is True
-        # It fails again, so the warning returns.
-        client.failing_history = {("self", "score")}
-        assert stopper.refresh(4) is True
 
     warnings = [
         record.getMessage()
         for record in caplog.records
         if "self metric history read failed" in record.getMessage()
     ]
-    assert len(warnings) == 2
+    assert len(warnings) == 1
+
+
+def test_self_history_is_read_once_across_refreshes() -> None:
+    """The current run's history is seeded once, not re-fetched per epoch."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [
+                _point(1.0, 1),
+                _point(1.0, 2),
+                _point(1.0, 3),
+            ],
+            ("self", "score"): [_point(2.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=5), client=client
+    )
+
+    assert stopper.refresh(1) is True
+    assert [
+        call for call in client.history_calls if call == ("self", "score")
+    ] == [("self", "score")]
+
+    assert stopper.refresh(2) is True
+    assert stopper.refresh(3) is True
+    assert [
+        call for call in client.history_calls if call == ("self", "score")
+    ] == [("self", "score")]
 
 
 def test_self_history_merge_alone_emits_no_baseline_change_trace(
@@ -3178,10 +3204,11 @@ def test_self_history_merge_alone_emits_no_baseline_change_trace(
         ),
         client=client,
     )
-    assert stopper.refresh(1) is True
+    # Launch prime seeds the pre-process history (epoch=None fetches all).
+    assert stopper.prime() is True
 
     with caplog.at_level(logging.INFO):
-        # Epoch 1 is merged here (step < 2); the reference is unchanged.
+        # Epoch 1 was seeded at prime; the reference is unchanged.
         assert stopper.refresh(2) is True
         assert stopper.should_stop({"score": 2.0}, 2) is False
 

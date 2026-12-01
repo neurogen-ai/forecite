@@ -25,10 +25,11 @@ past observation is logged independently of whether it stops the run, so an
 asynchronous reference update that alters early stopping stays visible.  A
 failed refresh keeps the last good reference view and all cached baselines and
 never stops training by itself.  When no cache was ever retrieved the engine
-treats the reference data as unavailable and ends the run.  Each successful
-refresh also reads this run's own logged metric history and merges any epoch
-this process has not seen, so a resumed run re-judges the epochs it logged
-before the process started.
+treats the reference data as unavailable and ends the run.  The run's own
+logged metric history is read once, at the first successful refresh, and
+merged into the observed history so a resumed run re-judges the epochs it
+logged before the process started; after that only the in-memory per-epoch
+values are appended.
 
 Each watched metric carries its own mode: the ``m=`` parameter of its
 ``--early-stop`` spec sets it per metric, and a metric whose spec omits ``m=``
@@ -527,6 +528,11 @@ class EarlyStopper:
         self._baselines: dict[str, float] = {}
         self._prior_baselines: dict[str, float] = {}
         self._has_snapshot = False
+        # The current run's own logged history is seeded once, at the first
+        # successful refresh, so a resumed run re-judges pre-process epochs.
+        # After that the authoritative store is the in-memory appends from
+        # should_stop; the history is never re-fetched per epoch.
+        self._self_history_merged = False
         # The current refresh's reference snapshot; replaced only on a
         # successful search.  Every mode samples its baseline from it.
         self._view: _ReferenceView | None = None
@@ -972,7 +978,9 @@ class EarlyStopper:
             metrics=self._reference_metrics,
         )
         self._log_history_failures()
-        self._merge_self_history(epoch)
+        if not self._self_history_merged:
+            self._merge_self_history(epoch)
+            self._self_history_merged = True
         baselines = self._compute_baselines(runs, epoch)
         self._detect_baseline_changes(epoch, baselines)
         self._prior_baselines = dict(self._baselines)
