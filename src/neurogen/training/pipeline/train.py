@@ -479,11 +479,14 @@ def run_train_pipeline(
         _install_rng_isolation(exp)
 
         if runtime.compile_mode:
-            print(f'compiling with {runtime.compile_mode}')
+            logger.info(
+                "Compiling model with torch.compile(mode=%s, fullgraph=%s)",
+                runtime.compile_mode,
+                runtime.fullgraph,
+            )
             exp.model.compile(
                 mode=runtime.compile_mode, fullgraph=runtime.fullgraph
             )
-            print('compiled')
 
         # Activation capture is opt-in per run. Only opt in here, so an
         # experiment that already enabled ``StrategyConfig.nan_diagnostics``

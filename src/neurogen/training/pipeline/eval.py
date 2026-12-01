@@ -318,6 +318,10 @@ def run_eval_pipeline(
     exp.model.load_state_dict(checkpoint.model)
     exp.model.eval()
     if runtime.device.type == "cuda":
+        logger.info(
+            "Compiling model with torch.compile(mode=%s)",
+            "max-autotune",
+        )
         exp.model.compile(mode="max-autotune")
 
     engine = Engine(experiment=exp, runtime=runtime, progress=progress)
