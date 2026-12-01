@@ -643,7 +643,7 @@ def test_all_at_epoch_history_read_failure_skips_that_reference() -> None:
     assert stopper.baselines == {"val_accuracy": 0.8}
 
 
-def test_all_at_epoch_failed_refresh_clears_cached_per_epoch_baselines() -> None:
+def test_all_at_epoch_failed_refresh_keeps_cached_per_epoch_baselines() -> None:
     client = _FakeClient(
         [_run("a", val_accuracy=0.9)],
         history={("a", "val_accuracy"): [_point(0.9, 1)]},
@@ -658,11 +658,11 @@ def test_all_at_epoch_failed_refresh_clears_cached_per_epoch_baselines() -> None
     assert stopper.refresh(1) is True
     assert stopper.baselines == {"val_accuracy": 0.9}
 
-    # A later failed refresh keeps the cache available but clears the
-    # per-epoch values: epoch 1's points cannot stand in for epoch 2.
+    # A later failed refresh keeps the view and the cached baseline so every
+    # mode can still re-judge its history against the last known reference.
     client.raises = True
     assert stopper.refresh(2) is True
-    assert stopper.baselines == {}
+    assert stopper.baselines == {"val_accuracy": 0.9}
 
 
 def test_all_at_epoch_mode_warns_once_per_mismatched_param(
@@ -763,7 +763,12 @@ def test_all_any_epoch_mode_falls_back_to_snapshot_when_history_is_empty() -> No
 
     assert stopper.refresh(1) is True
     assert stopper.baselines == {"val_accuracy": 0.6}
-    assert client.history_calls == [("a", "val_accuracy")]
+    # The reference run is read once; the current run is read once for the
+    # self-history merge that supports resume.
+    assert [
+        call for call in client.history_calls if call[0] != "self"
+    ] == [("a", "val_accuracy")]
+    assert ("self", "val_accuracy") in client.history_calls
 
 
 def test_all_any_epoch_mode_history_read_failure_skips_that_reference() -> None:
@@ -932,7 +937,7 @@ def test_all_to_epoch_history_read_failure_skips_that_reference() -> None:
     assert stopper.baselines == {"val_accuracy": 0.8}
 
 
-def test_all_to_epoch_failed_refresh_clears_cached_baselines() -> None:
+def test_all_to_epoch_failed_refresh_keeps_cached_baselines() -> None:
     client = _FakeClient(
         [_run("a", val_accuracy=0.9)],
         history={("a", "val_accuracy"): [_point(0.9, 1)]},
@@ -946,10 +951,10 @@ def test_all_to_epoch_failed_refresh_clears_cached_baselines() -> None:
     assert stopper.refresh(1) is True
     assert stopper.baselines == {"val_accuracy": 0.9}
 
-    # A failed refresh cannot reuse the previous epoch's prefix for a new one.
+    # A failed refresh keeps the cached view and baseline for every mode.
     client.raises = True
     assert stopper.refresh(2) is True
-    assert stopper.baselines == {}
+    assert stopper.baselines == {"val_accuracy": 0.9}
 
 
 def test_all_to_epoch_warns_once_per_mismatched_param(
@@ -1217,7 +1222,7 @@ def test_align_to_best_prime_selects_without_baselines() -> None:
     assert stopper.baselines == {}
 
 
-def test_align_to_best_failed_refresh_clears_baselines() -> None:
+def test_align_to_best_failed_refresh_keeps_baselines() -> None:
     client = _FakeClient(
         [_run("a", val_loss=0.2)],
         history={
@@ -1241,10 +1246,10 @@ def test_align_to_best_failed_refresh_clears_baselines() -> None:
 
     client.raises = True
     assert stopper.refresh(2) is True
-    assert stopper.baselines == {}
+    assert stopper.baselines == {"val_accuracy": 0.8}
 
 
-def test_align_to_best_at_epoch_failed_refresh_clears_baselines() -> None:
+def test_align_to_best_at_epoch_failed_refresh_keeps_baselines() -> None:
     client = _FakeClient(
         [_run("a", val_loss=0.2)],
         history={
@@ -1264,7 +1269,7 @@ def test_align_to_best_at_epoch_failed_refresh_clears_baselines() -> None:
     assert stopper.baselines == {"val_accuracy": 0.8}
     client.raises = True
     assert stopper.refresh(2) is True
-    assert stopper.baselines == {}
+    assert stopper.baselines == {"val_accuracy": 0.8}
 
 
 def test_align_to_best_logs_selection_changes(
@@ -2161,8 +2166,12 @@ def test_align_rules_sharing_a_selector_read_the_selection_once() -> None:
     )
     assert stopper.refresh(1) is True
     assert stopper.selected_reference_runs == {"val_loss": "a"}
+    # Rules sharing a selector resolve it once; the current run's own
+    # self-history read is not a selector read.
     selector_reads = [
-        call for call in client.history_calls if call[1] == "val_loss"
+        call
+        for call in client.history_calls
+        if call[1] == "val_loss" and call[0] != "self"
     ]
     assert selector_reads == [("a", "val_loss"), ("b", "val_loss")]
 
@@ -2246,7 +2255,9 @@ def test_shared_selector_does_not_warn(
     ]
 
 
-def test_mixed_mode_failed_refresh_keeps_any_epoch_and_clears_bounded() -> None:
+def test_mixed_mode_failed_refresh_keeps_all_baselines(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     client = _FakeClient(
         [_run("a", val_accuracy=0.9, val_loss=0.4)],
         history={
@@ -2263,9 +2274,20 @@ def test_mixed_mode_failed_refresh_keeps_any_epoch_and_clears_bounded() -> None:
     assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.4}
     client.raises = True
     assert stopper.refresh(2) is True
-    # The all_any_epoch rule keeps its cached value; the epoch-bounded rule
-    # goes inert for the epoch.
-    assert stopper.baselines == {"val_accuracy": 0.9}
+    # Every mode keeps its cached view and baseline while the search is down.
+    assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.4}
+
+    # The epoch-bounded rule still evaluates against the stale baseline.
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop(
+            {"val_accuracy": 0.9, "val_loss": 0.5}, 2
+        ) is False
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 2 rule 'val_loss'" in record.getMessage()
+    )
+    assert "reference=0.4" in line
 
 
 def test_per_rule_retroactive_patience_is_independent() -> None:
@@ -2717,6 +2739,8 @@ def test_reference_view_caches_one_history_read_per_run_and_metric() -> None:
         ("b", "val_accuracy"),
         ("a", "val_loss"),
         ("b", "val_loss"),
+        ("self", "val_accuracy"),
+        ("self", "val_loss"),
     }
     assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.2}
 
@@ -2738,6 +2762,7 @@ def test_reference_view_snapshot_fallback_uses_run_metrics() -> None:
     assert sorted(client.history_calls) == [
         ("a", "val_accuracy"),
         ("b", "val_accuracy"),
+        ("self", "val_accuracy"),
     ]
 
 
@@ -2992,3 +3017,141 @@ def test_unchanged_baseline_emits_no_change_trace(
         for record in caplog.records
         if "Early-stop baseline changed" in record.getMessage()
     ]
+
+
+def test_self_history_merge_rejudges_epochs_from_a_resumed_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A run resumed past epochs it already logged still counts them.
+
+    The process only sees ``should_stop`` calls from ``start_epoch`` on, so
+    without merging the current run's own history the pre-resume epochs would
+    be invisible and the trailing streak would under-count.
+    """
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [
+                _point(1.0, 1),
+                _point(1.0, 2),
+                _point(1.0, 3),
+                _point(1.0, 4),
+            ],
+            # This run logged epochs 1-3 before the current process started.
+            ("self", "score"): [
+                _point(2.0, 1),
+                _point(2.0, 2),
+                _point(2.0, 3),
+            ],
+        },
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=2), client=client
+    )
+
+    # No refresh/should_stop for epochs 1-3: resume skips straight to epoch 4.
+    assert stopper.refresh(4) is True
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"score": 2.0}, 4) is True
+
+    assert stopper.stop_epoch == 4
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 4 rule 'score'" in record.getMessage()
+    )
+    # Epochs 1-3 came from the merge; epoch 4 from should_stop.
+    assert "consecutive failures 4/2" in line
+
+
+def test_self_merge_does_not_double_count_the_current_epoch() -> None:
+    """The epoch the engine logged before refresh is not merged and appended."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [_point(1.0, 1)],
+            # The engine logs step == epoch before calling refresh(epoch).
+            ("self", "score"): [_point(2.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=2), client=client
+    )
+
+    assert stopper.refresh(1) is True
+    # Exactly one failing epoch so far; a double count would stop here.
+    assert stopper.should_stop({"score": 2.0}, 1) is False
+    assert stopper.stopped is False
+
+
+def test_resumed_run_without_self_history_does_not_stop() -> None:
+    """Control for the merge: without the logged epochs the streak is short."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [
+                _point(1.0, 1),
+                _point(1.0, 2),
+                _point(1.0, 3),
+                _point(1.0, 4),
+            ],
+            # No ("self", "score") history: nothing to merge.
+        },
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=2), client=client
+    )
+
+    assert stopper.refresh(4) is True
+    assert stopper.should_stop({"score": 2.0}, 4) is False
+    assert stopper.stopped is False
+
+
+def test_current_run_is_never_a_reference_for_itself() -> None:
+    """A search result containing the current run id is filtered out."""
+    client = _FakeClient(
+        [_run("self", score=0.1), _run("a", score=1.0)],
+        history={
+            ("self", "score"): [_point(0.1, 1)],
+            ("a", "score"): [_point(1.0, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=2), client=client
+    )
+
+    assert stopper.refresh(1) is True
+    assert stopper.reference_run_ids == ("a",)
+    # Only the other run contributes: the self point 0.1 would win otherwise.
+    assert stopper.baselines == {"score": 1.0}
+
+
+def test_self_history_read_failure_warns_once_and_resets_on_success(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A self read failure is gated and warning returns after a recovery."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1)]},
+        failing_history={("self", "score")},
+    )
+    stopper = _stopper(
+        _rule("score", direction="min", patience=2), client=client
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is True
+        assert stopper.refresh(2) is True
+        # The read recovers: the warning source resets.
+        client.failing_history = set()
+        assert stopper.refresh(3) is True
+        # It fails again, so the warning returns.
+        client.failing_history = {("self", "score")}
+        assert stopper.refresh(4) is True
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "self metric history read failed" in record.getMessage()
+    ]
+    assert len(warnings) == 2

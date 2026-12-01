@@ -516,7 +516,7 @@ class EarlyStopper:
         # Missing-reference warnings fire once per source and then fall quiet;
         # the source is discarded as soon as it yields a comparison again, so a
         # later absence after a success warns afresh.  Keys are ``metric:<name>``,
-        # ``selector:<name>`` and ``search:<filter>``.
+        # ``selector:<name>``, ``search:<filter>`` and ``self:<metric>``.
         self._warned_no_reference: set[str] = set()
         self._baselines: dict[str, float] = {}
         self._prior_baselines: dict[str, float] = {}
@@ -734,12 +734,6 @@ class EarlyStopper:
             selected.step,
         )
 
-    def _is_epoch_bounded(self, metric: str) -> bool:
-        """True when ``metric``'s effective mode cannot reuse a later epoch."""
-        return self._modes.get(metric, EarlyStopMode.all_any_epoch) in (
-            _EPOCH_BOUNDED_MODES
-        )
-
     def _resolve_selection(
         self, rule: EarlyStopRule, epoch: int | None
     ) -> _SelectedRun | None:
@@ -832,6 +826,64 @@ class EarlyStopper:
                     exc,
                 )
 
+    def _merge_self_history(self, epoch: int | None) -> None:
+        """Merge this run's own logged history into the observed history.
+
+        Observed history would otherwise start at the first ``should_stop``
+        call, so a resumed or ``start_epoch`` run would forget the epochs it
+        logged before this process started.  Reading the current run's own
+        metric history from MLflow lets re-judging cover those epochs.  The
+        epoch currently being evaluated (``step >= epoch``) is excluded: the
+        engine logs it before refreshing, so it would otherwise be merged and
+        then appended again by ``should_stop``, double-counting it.  With
+        ``epoch`` of ``None`` (launch prime) every logged step is past and is
+        merged.  An epoch already observed in this process always wins, so a
+        lagging or stale read never overwrites a value already recorded; an
+        epoch whose freshly sampled reference baseline is ``None`` has no
+        backing and is skipped.  A read failure is logged once and skipped,
+        never fatal.
+        """
+        view = self._view
+        if view is None:
+            return
+        for rule in self.config.rules:
+            metric = rule.metric
+            observed_epochs = {
+                epoch for epoch, _value, _stored in self._observed[metric]
+            }
+            key = f"self:{metric}"
+            try:
+                history = self._client.get_metric_history(
+                    self._current_run_id, metric
+                )
+            except Exception as exc:  # noqa: BLE001 - a read must never kill a run
+                self._warn_no_reference(
+                    key,
+                    "Early-stop self metric history read failed for metric "
+                    "%r: %s",
+                    metric,
+                    exc,
+                )
+                continue
+            self._clear_no_reference(key)
+            for point in history:
+                step = point.step
+                if epoch is not None and step >= epoch:
+                    continue
+                if step in observed_epochs:
+                    continue
+                value = _finite_float(point.value)
+                if value is None:
+                    continue
+                baseline = view.baseline(rule, step)
+                if baseline is None:
+                    continue
+                self._observed[metric].append((step, value, baseline))
+                observed_epochs.add(step)
+            # Keep the history chronological so the newest-first scan in
+            # ``_consecutive_failures`` sees a trailing streak correctly.
+            self._observed[metric].sort(key=lambda entry: entry[0])
+
     def _compute_baselines(
         self, runs: list, epoch: int | None
     ) -> dict[str, float]:
@@ -892,29 +944,15 @@ class EarlyStopper:
                     epoch,
                 )
                 return False
-            kept = {
-                metric: value
-                for metric, value in self._baselines.items()
-                if not self._is_epoch_bounded(metric)
-            }
-            if any(
-                mode in _EPOCH_BOUNDED_MODES for mode in self._modes.values()
-            ):
-                # Per-epoch rules cannot reuse a later epoch's baseline.
-                self._baselines = kept
-                self._warn_no_reference(
-                    "search:all",
-                    "Early-stop reference refresh failed at epoch %s; "
-                    "discarding per-epoch baselines",
-                    epoch,
-                )
-            else:
-                self._warn_no_reference(
-                    "search:all",
-                    "Early-stop reference refresh failed at epoch %s; "
-                    "keeping cached baselines",
-                    epoch,
-                )
+            # Keep the previous view and every cached baseline, epoch-bounded
+            # rules included, so all modes can still re-judge their history
+            # against the last known reference data while the search is down.
+            self._warn_no_reference(
+                "search:all",
+                "Early-stop reference refresh failed at epoch %s; keeping "
+                "cached view and baselines",
+                epoch,
+            )
             return True
         self._clear_no_reference("search:all")
 
@@ -928,6 +966,7 @@ class EarlyStopper:
             metrics=self._reference_metrics,
         )
         self._log_history_failures()
+        self._merge_self_history(epoch)
         baselines = self._compute_baselines(runs, epoch)
         self._detect_baseline_changes(epoch, baselines)
         self._prior_baselines = dict(self._baselines)
