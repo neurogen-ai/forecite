@@ -65,7 +65,7 @@ files, is internal and may move in a minor release.
 
 ## Docs
 
-- [apps.md](apps.md) - the CLI apps: train, eval, preprocess, describe, engineer
+- [apps.md](apps.md) - the CLI apps: init, preprocess, describe, engineer, tune, eval, train, cache, deploy
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples

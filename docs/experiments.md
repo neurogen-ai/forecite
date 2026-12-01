@@ -157,6 +157,11 @@ Both read the generated `data/example/data.parquet` (`tokens` plus a float
 `--config-file` overrides the base config for one run and accepts a path
 relative to the current working directory.
 
+Sweep plans are project-owned too. `<project_root>/<package>/config/tune.py`
+declares `SWEEPS` keyed by experiment stem, and `neurogen init` scaffolds
+one with an example `classification_example` sweep over `BATCH_SIZE` and
+`LR`. See [apps.md](apps.md#tune) for the grid forms.
+
 `rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
 their runs land in one MLflow experiment namespace. That is deliberate: the
 name is inherited from the pre-0.1 tree and renaming it would move existing
