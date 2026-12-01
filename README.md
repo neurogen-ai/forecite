@@ -60,8 +60,10 @@ no `pip install`. It ships two classification examples over a generated
 `data/example` parquet (a pre-tokenised `tokens` column plus a float `targets`
 column): `classification_example` uses builtin `neurogen` components only, and
 `custom_import_example` imports its strategy, model, and dataset from local
-modules. Pass `--no-examples` for a bare package skeleton, or `--no-gitignore`
-to leave `.gitignore` alone. The generated layout is:
+modules. It also writes `demo/config/tune.py` with an example sweep of
+`classification_example` over `BATCH_SIZE` and `LR`. Pass `--no-examples` for
+a bare package skeleton, or `--no-gitignore` to leave `.gitignore` alone. The
+generated layout is:
 
 ```text
 demo/
@@ -75,6 +77,7 @@ demo/
     ├── __init__.py
     ├── config/classification_example.py
     ├── config/custom_import_example.py
+    ├── config/tune.py
     ├── experiments/classification_example.py
     ├── experiments/custom_import_example.py
     ├── models/tiny.py
@@ -184,7 +187,7 @@ directory when `NAME` is omitted. It writes the project marker, manifests, a
 `config.toml`, a `.gitignore`, and two classification examples. It runs no
 `git init` and no `pip install`. Core flags are `--force` to overwrite
 existing files, `--examples/--no-examples`, and `--gitignore/--no-gitignore`.
-See [experiments.md][experiments-doc].
+See [apps.md#init][apps-init] and [experiments.md][experiments-doc].
 
 ### preprocess
 
@@ -248,19 +251,22 @@ subprocess per combination. Core flags are `--name`, `--parent-id`,
 `neurogen cache` manages the shared dataset IPC cache. The subcommands are
 `cache list`, `cache build`, and `cache remove`. `list` takes `--experiment`
 and `--json`. `remove` takes `--all`, `--name`, `--experiment`, `--yes/-y`,
-and `--dry-run`. See [data-pipeline.md#datasets][data-datasets].
+and `--dry-run`. See [apps.md#cache][apps-cache] and
+[data-pipeline.md#datasets][data-datasets].
 
 ### deploy
 
 `neurogen deploy` builds a wheel from the checkout and deploys the
 builtin-only Modal app. Core flags are `--wheel`, `--env`, `--tag`, and
-`--strategy`. See [Deploy to Modal](#deploy-to-modal).
+`--strategy`. See [apps.md#deploy][apps-deploy] and
+[Deploy to Modal](#deploy-to-modal).
 
 ## Sweeps
 
 `neurogen tune` reads its sweep plan from `<project>/<package>/config/tune.py`,
-the `SWEEPS` mapping keyed by experiment. `neurogen init` scaffolds an empty
-file there. A sweep needs a project because the plan and the base configs it
+the `SWEEPS` mapping keyed by experiment. `neurogen init` scaffolds a file
+there with an example `classification_example` sweep over `BATCH_SIZE` and
+`LR`. A sweep needs a project because the plan and the base configs it
 overrides are project-owned.
 
 ## Builtins
@@ -334,15 +340,15 @@ neurogen/
 
 ## Documentation
 
-- [Repository][repo] — source code for `neurogen`.
-- [ROADMAP.md][roadmap] — the post-0.1 line.
-- [CHANGELOG.md][changelog] — releases, starting at 0.1.0.
-- [docs/][docs] — apps, experiments, data pipeline, and training internals.
+- [Repository][repo], source code for `neurogen`.
+- [ROADMAP.md][roadmap], the post-0.1 line.
+- [CHANGELOG.md][changelog], releases, starting at 0.1.0.
+- [docs/][docs], apps, experiments, data pipeline, and training internals.
 - [plans/releases/0.6.0.md][release-0.6.0], the v0.6.0 release record
   (pending tag).
 - [plans/releases/archive/][release-archive], release records for 0.1.0
   through 0.5.0.
-- [docs/legacy-changelog.md][legacy-changelog] — pre-0.1 history.
+- [docs/legacy-changelog.md][legacy-changelog], pre-0.1 history.
 
 <!--
   Link variables.
@@ -372,6 +378,9 @@ neurogen/
 [apps-eval]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#eval
 [apps-tune]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#tune
 [apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal-config
+[apps-init]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#init
+[apps-cache]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#cache
+[apps-deploy]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#deploy
 [experiments-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md
 [data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources-datasources
 [data-datasets]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#datasets-datadatasets
