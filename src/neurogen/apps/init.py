@@ -135,9 +135,10 @@ Experiment settings live in `__PACKAGE__/config/<stem>.py`; each experiment
 imports its own. Override that module for one run with
 `neurogen train ... --config-file path/to/config.py`.
 
-Sweep plans live in `__PACKAGE__/config/tune.py`. Declare `SWEEPS` keyed by
-experiment, then run `neurogen -e <experiment> tune --dry-run` to check the
-grid before launching it.
+Sweep plans live in `__PACKAGE__/config/tune.py`. It ships an example
+`classification_example` sweep over `BATCH_SIZE` and `LR`; declare `SWEEPS`
+keyed by experiment, then run `neurogen -e <experiment> tune --dry-run` to
+check the grid before launching it.
 
 `--project /path/to/project` overrides discovery.
 """
@@ -173,11 +174,8 @@ _TUNE_SPEC = '''"""Project sweep spec for the ``tune`` app.
 
 Declare per experiment either a dict of lists (one cartesian product) or a
 list of dicts of lists (each dict's cartesian product, concatenated in list
-order; stages never cross-multiply). For example::
-
-    SWEEPS = {
-        "classification_example": {"BATCH_SIZE": [2, 4], "LR": [1e-3, 1e-4]},
-    }
+order; stages never cross-multiply). No sweep is declared yet; add entries to
+``SWEEPS`` before running ``neurogen tune``.
 
 This file is machine-local under the generated ``.gitignore``. Re-run
 ``neurogen init`` to recreate it in a fresh clone.
@@ -186,6 +184,32 @@ This file is machine-local under the generated ``.gitignore``. Re-run
 from __future__ import annotations
 
 SWEEPS: dict[str, dict[str, list[object]] | list[dict[str, list[object]]]] = {}
+'''
+
+_TUNE_SPEC_EXAMPLE = '''"""Project sweep spec for the ``tune`` app.
+
+Declare per experiment either a dict of lists (one cartesian product) or a
+list of dicts of lists (each dict's cartesian product, concatenated in list
+order; stages never cross-multiply).
+
+The example below sweeps ``classification_example`` over ``BATCH_SIZE`` and
+``LR``. Replace it with your own values, or add entries for other
+experiments, then check the grid with::
+
+    neurogen -e classification_example tune --dry-run
+
+This file is machine-local under the generated ``.gitignore``. Re-run
+``neurogen init`` to recreate it in a fresh clone.
+"""
+
+from __future__ import annotations
+
+SWEEPS: dict[str, dict[str, list[object]] | list[dict[str, list[object]]]] = {
+    "classification_example": {
+        "BATCH_SIZE": [2, 4],
+        "LR": [1e-3, 1e-4],
+    },
+}
 '''
 
 _EXAMPLE_CONFIG_CLASSIFICATION = '''\
@@ -761,7 +785,9 @@ def _files(package: str, *, examples: bool) -> dict[str, str]:
         "config.toml": _CONFIG,
         "README.md": _README_EXAMPLES if examples else _README_BARE,
         f"{package}/__init__.py": _PACKAGE_INIT,
-        f"{package}/config/tune.py": _TUNE_SPEC,
+        f"{package}/config/tune.py": (
+            _TUNE_SPEC_EXAMPLE if examples else _TUNE_SPEC
+        ),
     }
     for subdir in _SUBDIRS:
         files[f"{package}/{subdir}/__init__.py"] = _EMPTY_INIT

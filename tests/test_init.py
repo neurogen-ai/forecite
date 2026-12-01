@@ -242,9 +242,30 @@ def test_generated_package_imports_without_install(
         assert hasattr(dataset, "TinyScalarDataset")
         assert hasattr(strategy, "TinyClassificationStrategy")
         assert config.EPOCHS == 1
-        assert tune.SWEEPS == {}
+        assert tune.SWEEPS == {
+            "classification_example": {
+                "BATCH_SIZE": [2, 4],
+                "LR": [1e-3, 1e-4],
+            }
+        }
     finally:
         _clean_demo_modules()
+
+
+def test_generated_tune_spec_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from neurogen.config.tune_spec import load_sweep, validate_sweep
+
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    spec = load_sweep(
+        "classification_example", spec_path=root / "demo" / "config" / "tune.py"
+    )
+    validate_sweep(
+        spec, base_config=root / "demo" / "config" / "classification_example.py"
+    )
+    assert spec.variables == {"BATCH_SIZE": [2, 4], "LR": [1e-3, 1e-4]}
 
 
 def test_generated_tiny_dataset_supports_inherited_copies(
