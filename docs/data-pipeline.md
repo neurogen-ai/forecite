@@ -96,25 +96,9 @@ Length trim (`LengthTrim`) semantics were corrected in 2.1:
 - There is deliberately **no lower statistical bound**: short rows are governed
   solely by `min_chars`.
 
-#### Old level → equivalent CLI flags
-
-Pre-2.1 cleaning used cumulative integer levels (`--clean-level N`). The new
-surface composes the same effects from explicit flags. Note that old level 3's
-lower bound was `max(mean - 3σ, min_len)` applied through two comparisons that
-had their signs inverted, so in practice the old code dropped the *wrong* rows
-(it nulled long in-band rows on one side and kept extreme outliers on the
-other). The mapping below describes intended old behaviour; actual old
-behaviour differed wherever the sign bug bit. Level 3+ behaviour intentionally
-changes beyond the sign fix: short-row handling is now purely `min_chars`, with
-no statistical floor.
-
-| Old level | Equivalent flags |
-|-----------|------------------|
-| 1 | `--op "clean:<col>"` alone (quality filter + language marking) |
-| 2 | `--op "clean:<col>" --lowercase` |
-| 3 | `--op "clean:<col>" --trim-min-chars <min_len> --trim-max-sigma 3` (intended behaviour; see sign-bug caveat above) |
-| 4 | same as 3 (`max_sigma 3` gives both sides' intent; there is no separate lower σ cut anymore) |
-| 5 | `--op "clean:<col>" --require-terminal-period` plus the desired trim flags |
+Pre-2.1 cleaning used cumulative integer levels (`--clean-level N`); the
+current surface composes the same effects from explicit `--op` flags. The
+old-level mapping is in the pre-0.1 history.
 
 Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>,tokeniser=whitespace"`,
 `--op "embed:<cols>,embedder=hf:modernbert-base"`, `--op "dropna:<cols>"`.
