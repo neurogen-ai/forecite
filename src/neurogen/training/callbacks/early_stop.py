@@ -7,13 +7,16 @@ metric fails an epoch when its reported value drifts further than its relative
 threshold from the best reference value in the metric's direction.  After
 ``patience`` consecutive failed *evaluations* of any watched metric the engine
 ends the run early.  Patience is recomputed each epoch from the observed
-history: in ``all_any_epoch`` a new reference point can revise the global
-baseline for any earlier epoch, so earlier evaluations are re-judged against
-the latest value and a run that only cleared an older, looser baseline can stop
-at once.  The epoch-bounded modes sample a baseline per epoch, so each
-evaluation keeps the baseline in force at its own epoch; a reference run that
-merely improves at a later step does not retroactively fail the whole run.  A
-baseline that loosens recomputes to a smaller trailing count the same way.
+history: every evaluation is re-judged against the baseline the current
+reference data samples for its own epoch, so a reference run that revises a
+past MLflow point re-judges that past evaluation.  For ``all_any_epoch`` the
+sampled baseline is the global best across every step, so a tighter one can
+stop the run at once; for the epoch-bounded modes the baseline for epoch E
+only ever draws on reference points at or before E, so a reference that merely
+improves at a later step does not retroactively fail earlier epochs.  A
+baseline that loosens recomputes to a smaller trailing count the same way, and
+a previously observed epoch whose reference point has gone missing is never
+counted as a failure.
 
 Reference values are a moving target: sibling sweep runs may still be
 training.  Baselines are cached at launch and refreshed once per epoch; a
@@ -543,13 +546,13 @@ class EarlyStopper:
             rule.metric: 0 for rule in config.rules
         }
         # ``(epoch, value, baseline)`` per watched metric, appended only when
-        # the metric is present and a baseline exists.  The baseline is the
-        # value in force at that epoch.  The trailing failure count is
-        # recomputed from this history each epoch: ``all_any_epoch`` re-judges
-        # every observation against the latest global baseline, while the
-        # epoch-bounded modes judge each observation against its own stored
-        # near-contemporaneous baseline so a reference that simply improves at
-        # a later step cannot retroactively fail the whole run.
+        # the metric is present and a baseline exists.  The third field is the
+        # baseline sampled at the moment of observation; it is retained for
+        # baseline-change detection (Phase 3), not used for judging.  The
+        # trailing failure count is recomputed from this history each epoch by
+        # re-sampling every observed epoch from the current reference view, so
+        # a reference that revises a past point re-judges that epoch while a
+        # reference that merely improves at a later step does not.
         self._observed: dict[str, list[tuple[int, float, float]]] = {
             rule.metric: [] for rule in config.rules
         }
@@ -963,65 +966,35 @@ class EarlyStopper:
             return value < threshold
         return value > threshold
 
-    @staticmethod
-    def _rejudges_whole_history(rule: EarlyStopRule) -> bool:
-        """True when the latest baseline applies to every observed epoch.
-
-        ``all_any_epoch`` scans every logged step, so a new reference point
-        can revise the baseline for any earlier epoch and re-judging the
-        history against the latest value is meaningful.  Every epoch-bounded
-        mode samples a baseline per epoch, so applying a later, tighter
-        baseline to older epochs compares different training points and
-        manufactures failures.  Those modes judge each observation against
-        the baseline stored for its own epoch instead.
-        """
-        return rule.mode not in _EPOCH_BOUNDED_MODES
-
-    def _observation_baseline(
+    def _consecutive_failures(
         self,
         rule: EarlyStopRule,
-        current_baseline: float,
-        observed_baseline: float,
-    ) -> float:
-        """Baseline to judge one observed evaluation against."""
-        if self._rejudges_whole_history(rule):
-            return current_baseline
-        return observed_baseline
+        baseline_for: Callable[[int], float | None],
+    ) -> tuple[int, int | None]:
+        """Trailing consecutive failures and the last passing epoch.
 
-    def _trailing_failures(
-        self, metric: str, baseline: float, rule: EarlyStopRule
-    ) -> int:
-        """Consecutive failing evaluations at the end of the observed history.
+        Scans the rule's observed history newest-first and judges each
+        observation against the baseline ``baseline_for`` samples for that
+        observation's own epoch from the current reference view.  Sampling
+        per epoch is what lets a reference run that revises a past MLflow
+        point re-judge the corresponding past evaluation, while a reference
+        that merely improves at a later step cannot retroactively fail
+        earlier epochs.
 
-        Absent evaluations were never appended, so they neither break nor
-        advance a streak.  ``all_any_epoch`` judges against ``baseline``;
-        epoch-bounded modes judge each entry against its own stored baseline.
+        A re-sampled baseline of ``None`` means that epoch has no qualifying
+        reference point any more.  Such an observation is treated as passing:
+        the scan stops, the epoch becomes the last passing epoch, and it never
+        counts as a failure, because a search must never end a run merely
+        because a reference point went missing.  Absent evaluations were
+        never appended, so they neither break nor advance a streak.
         """
         count = 0
-        for _epoch, value, observed_baseline in reversed(
-            self._observed[metric]
-        ):
-            effective = self._observation_baseline(
-                rule, baseline, observed_baseline
-            )
-            if not self._fails(value, effective, rule):
-                break
+        for epoch, value, _stored in reversed(self._observed[rule.metric]):
+            baseline = baseline_for(epoch)
+            if baseline is None or not self._fails(value, baseline, rule):
+                return count, epoch
             count += 1
-        return count
-
-    def _last_passing_epoch(
-        self, metric: str, baseline: float, rule: EarlyStopRule
-    ) -> int | None:
-        """Epoch of the most recent passing evaluation under ``baseline``."""
-        for epoch, value, observed_baseline in reversed(
-            self._observed[metric]
-        ):
-            effective = self._observation_baseline(
-                rule, baseline, observed_baseline
-            )
-            if not self._fails(value, effective, rule):
-                return epoch
-        return None
+        return count, None
 
     def _log_rule_evaluation(
         self,
@@ -1090,14 +1063,19 @@ class EarlyStopper:
         neither increment nor reset their patience counter.
 
         The counter is a trailing recompute over the observed history, not a
-        live increment.  In ``all_any_epoch`` earlier evaluations are
-        re-judged against the latest global baseline, so a strictly tighter
-        baseline can stop the run at once.  The epoch-bounded modes judge each
-        observation against the baseline in force at its own epoch, so a
-        reference that improves at a later step cannot retroactively fail the
-        whole run.
+        live increment.  Every observation is re-judged each epoch against the
+        baseline the current reference view samples for its own epoch, so a
+        reference run that revises a past MLflow point re-judges that past
+        evaluation; for ``all_any_epoch`` the sampled baseline is the global
+        best and a strictly tighter one can stop the run at once, while a
+        reference that only improves at a later step cannot retroactively
+        fail earlier epoch-bounded epochs.  A re-sampled baseline of ``None``
+        never counts as a failure.
         """
         if not self._has_snapshot:
+            return False
+        view = self._view
+        if view is None:
             return False
         for rule in self.config.rules:
             if rule.metric not in metrics:
@@ -1112,8 +1090,8 @@ class EarlyStopper:
             failed = self._fails(value, baseline, rule)
             previous_counter = self._counters[rule.metric]
             live = previous_counter + (1 if failed else 0)
-            trailing = self._trailing_failures(
-                rule.metric, baseline, rule
+            trailing, last_passing = self._consecutive_failures(
+                rule, lambda moment, rule=rule: view.baseline(rule, moment)
             )
             self._counters[rule.metric] = trailing
             self._log_rule_evaluation(
@@ -1127,9 +1105,7 @@ class EarlyStopper:
             self.stop_reason = (
                 "baseline_moved" if trailing > live else "threshold"
             )
-            self.last_passing_epoch = self._last_passing_epoch(
-                rule.metric, baseline, rule
-            )
+            self.last_passing_epoch = last_passing
             self._log_stop(rule, epoch, baseline, live, trailing)
             return True
         return False

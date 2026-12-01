@@ -2772,3 +2772,96 @@ def test_align_mode_missing_metric_warns_over_one_selected_run(
         "val_mae" in message and "over 1 reference run(s)" in message
         for message in messages
     )
+
+
+def test_epoch_bounded_mode_rejudges_a_revised_past_reference_point(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A concurrent run revising a past MLflow point re-judges that epoch.
+
+    Under frozen per-observation baselines this never happens: epoch 1 would
+    keep its original 1.0 baseline and pass, so only the final epoch would
+    fail and the run would not stop.
+    """
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1), _point(0.9, 2)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=2,
+            direction="min",
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+    assert stopper.refresh(2) is True
+    assert stopper.should_stop({"score": 0.9}, 2) is False
+
+    # The reference run revises its step-1 point downwards on the server.
+    client.history[("ref", "score")] = [_point(0.5, 1), _point(0.9, 2)]
+    assert stopper.refresh(3) is True
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"score": 0.9}, 3) is True
+
+    assert stopper.stop_epoch == 3
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 3 rule 'score'" in record.getMessage()
+    )
+    # Epochs 1 and 2 are re-judged against the revised 0.5 point.
+    assert "consecutive failures 3/2" in line
+
+
+def test_missing_resampled_baseline_does_not_count_as_a_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An epoch whose reference point vanished is not retroactively a failure.
+
+    Epochs 1 and 2 failed against the 1.0 reference, but once its history is
+    gone those observations lose their backing.  They must not count towards
+    patience, so the run does not stop at epoch 3.
+    """
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [
+                _point(1.0, 1),
+                _point(1.0, 2),
+                _point(1.0, 3),
+            ]
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=3,
+            direction="min",
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 2.0}, 1) is False
+    assert stopper.refresh(2) is True
+    assert stopper.should_stop({"score": 2.0}, 2) is False
+
+    # Only the step-3 point survives; epochs 1 and 2 now have no baseline.
+    client.history[("ref", "score")] = [_point(1.0, 3)]
+    assert stopper.refresh(3) is True
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"score": 2.0}, 3) is False
+
+    assert stopper.stopped is False
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "epoch 3 rule 'score'" in record.getMessage()
+    )
+    assert "consecutive failures 1/3" in line
