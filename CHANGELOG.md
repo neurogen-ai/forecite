@@ -3,6 +3,46 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
 
+## 0.6.0
+
+Project-owned sweep specs and an early-stop rewrite.
+
+- `neurogen tune` reads its sweep spec from the project at
+  `<project>/<package>/config/tune.py`, not the builtin
+  `neurogen/config/tune.py`, which is removed. A sweep resolves the
+  experiment's module-level instance config from the project and raises on
+  inline config. `default_base_config` and `DEFAULT_SPEC_PATH` are gone;
+  `validate_sweep` and `render_config` require `base_config`.
+- `neurogen init` scaffolds the empty `SWEEPS` spec at
+  `<package>/config/tune.py`, with and without `--examples`. The file is
+  machine-local under the generated `.gitignore` rule for
+  `<package>/config/*.py`, so a fresh clone recreates it by re-running `init`.
+- Early stopping re-judges the observed history against a per-refresh
+  `_ReferenceView` snapshot that reads each `(run, metric)` history once and
+  resolves selector selections once. The epoch-bounded modes judge every
+  epoch against its own baseline, so a reference that improves at a later step
+  no longer retroactively fails earlier epochs, and a missing re-sampled
+  baseline counts as passing.
+- The stopper traces baseline changes at INFO from the raw reference
+  snapshots, whether or not the run stops, and derives `baseline_moved` only
+  when the firing rule revised a past epoch. The live counter and its log
+  field are removed.
+- A failed reference refresh keeps the previous view and every cached
+  baseline in all modes. On resume, the stopper reads the current run's own
+  logged history once and merges unseen epochs so pre-resume epochs are
+  re-judged.
+- Missing reference sources warn once and can warn again after recovery.
+- Each epoch logs one INFO line per active rule with the current value, the
+  relative threshold, the reference value, the pass or fail verdict, and the
+  trailing failure count out of patience. The logged threshold is the absolute
+  cutoff used for the comparison.
+- Non-finite reference points (NaN and +/-inf) are ignored in every mode.
+- The train pipeline logs the `torch.compile` mode and `fullgraph` at INFO
+  instead of printing; the eval pipeline logs the same before compiling on
+  CUDA.
+- README expands the machine-settings reference and adds CLI apps and Sweeps
+  sections, with absolute links so PyPI can render it standalone.
+
 ## 0.5.0
 
 Classification examples in `neurogen init`.

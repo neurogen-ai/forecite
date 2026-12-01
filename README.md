@@ -338,10 +338,10 @@ neurogen/
 - [ROADMAP.md][roadmap] — the post-0.1 line.
 - [CHANGELOG.md][changelog] — releases, starting at 0.1.0.
 - [docs/][docs] — apps, experiments, data pipeline, and training internals.
-- [plans/releases/0.5.0.md][release-0.5.0] — the v0.5.0 release record
+- [plans/releases/0.6.0.md][release-0.6.0], the v0.6.0 release record
   (pending tag).
-- [plans/releases/archive/][release-archive] — release records for 0.1.0
-  through 0.4.0.
+- [plans/releases/archive/][release-archive], release records for 0.1.0
+  through 0.5.0.
 - [docs/legacy-changelog.md][legacy-changelog] — pre-0.1 history.
 
 <!--
@@ -361,7 +361,7 @@ neurogen/
 [modal-plan]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/modal-custom-code.md
 [roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
 [changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
-[release-0.5.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.5.0.md
+[release-0.6.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.6.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/docs/legacy-changelog.md
 [apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
