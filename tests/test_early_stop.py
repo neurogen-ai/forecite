@@ -2642,3 +2642,133 @@ def test_early_stop_mode_matrix(
 
     if "align" in mode.value:
         assert stopper.selected_reference_runs == {"sel": "r1"}
+
+
+# --- reference view: one snapshot, one sampler per mode --------------------
+
+
+_VIEW_MODE_BASELINES = [
+    (EarlyStopMode.all_any_epoch, 0.3),
+    (EarlyStopMode.all_to_epoch, 0.3),
+    (EarlyStopMode.all_at_epoch, 0.4),
+    (EarlyStopMode.align_to_best, 0.3),
+    (EarlyStopMode.align_to_best_at_epoch, 0.8),
+]
+
+
+@pytest.mark.parametrize(
+    "mode, expected",
+    _VIEW_MODE_BASELINES,
+    ids=[case[0].value for case in _VIEW_MODE_BASELINES],
+)
+def test_reference_view_samples_baseline_per_mode(
+    mode: EarlyStopMode, expected: float
+) -> None:
+    """Every mode samples its baseline from the one cached reference view."""
+    client = _FakeClient(
+        [_run("a", score=0.0, sel=0.0), _run("b", score=0.0, sel=0.0)],
+        history={
+            ("a", "score"): [_point(0.3, 1), _point(0.8, 2)],
+            ("b", "score"): [_point(0.6, 1), _point(0.4, 2)],
+            ("a", "sel"): [_point(0.1, 1)],
+            ("b", "sel"): [_point(0.3, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            direction="min",
+            mode=mode,
+            selector_metric="sel" if "align" in mode.value else None,
+            selector_direction="min" if "align" in mode.value else None,
+        ),
+        client=client,
+    )
+
+    assert stopper.refresh(2) is True
+    assert stopper.baselines == {"score": expected}
+
+
+def test_reference_view_caches_one_history_read_per_run_and_metric() -> None:
+    """Two rules over two runs read each (run_id, metric) history exactly once."""
+    client = _FakeClient(
+        [
+            _run("a", val_accuracy=0.9, val_loss=0.2),
+            _run("b", val_accuracy=0.8, val_loss=0.3),
+        ],
+        history={
+            ("a", "val_accuracy"): [_point(0.9, 1)],
+            ("b", "val_accuracy"): [_point(0.8, 1)],
+            ("a", "val_loss"): [_point(0.2, 1)],
+            ("b", "val_loss"): [_point(0.3, 1)],
+        },
+    )
+    stopper = _stopper(
+        _rule("val_accuracy"),
+        _rule("val_loss", direction="min", mode=EarlyStopMode.all_to_epoch),
+        client=client,
+    )
+
+    assert stopper.refresh(1) is True
+    calls = client.history_calls
+    assert len(calls) == len(set(calls))
+    assert set(calls) == {
+        ("a", "val_accuracy"),
+        ("b", "val_accuracy"),
+        ("a", "val_loss"),
+        ("b", "val_loss"),
+    }
+    assert stopper.baselines == {"val_accuracy": 0.9, "val_loss": 0.2}
+
+
+def test_reference_view_snapshot_fallback_uses_run_metrics() -> None:
+    """all_any_epoch falls back to a run's data.metrics when its history is empty."""
+    client = _FakeClient(
+        [_run("a", val_accuracy=0.6), _run("b", val_accuracy=0.8)],
+        history={
+            ("a", "val_accuracy"): [],
+            ("b", "val_accuracy"): [_point(0.7, 1)],
+        },
+    )
+    stopper = _stopper(_rule("val_accuracy"), client=client)
+
+    assert stopper.refresh(1) is True
+    # a contributes its 0.6 snapshot; b contributes its 0.7 history point.
+    assert stopper.baselines == {"val_accuracy": 0.7}
+    assert sorted(client.history_calls) == [
+        ("a", "val_accuracy"),
+        ("b", "val_accuracy"),
+    ]
+
+
+def test_align_mode_missing_metric_warns_over_one_selected_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Align modes sample one run, so the missing-metric count stays ``1``."""
+    client = _FakeClient(
+        [_run("a", sel=0.1), _run("b", sel=0.3)],
+        history={
+            ("a", "sel"): [_point(0.1, 1)],
+            ("b", "sel"): [_point(0.3, 1)],
+            # The selected run has no val_mae point at or before epoch 1.
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "val_mae",
+            direction="min",
+            mode=EarlyStopMode.align_to_best,
+            selector_metric="sel",
+            selector_direction="min",
+        ),
+        client=client,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert stopper.refresh(1) is True
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "val_mae" in message and "over 1 reference run(s)" in message
+        for message in messages
+    )
