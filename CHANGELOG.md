@@ -1,7 +1,7 @@
 # Changelog
 
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
-through v2.6.0, is in [`docs/legacy-changelog.md`](docs/legacy-changelog.md).
+through v2.6.0, is in [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
 ## 0.6.0
 

@@ -1,9 +1,9 @@
-# Legacy changelog (pre-1.0)
+# Legacy changelog (pre-0.1)
 
-This is the pre-1.0 changelog, kept for history. The current changelog starts
-at 1.0.0 in [`CHANGELOG.md`](../CHANGELOG.md); the current roadmap is
-[`ROADMAP.md`](../ROADMAP.md). The historical forward-plan table is archived at
-[`plans/legacy/releases/README.md`](../plans/legacy/releases/README.md).
+This is the pre-0.1 changelog, kept for history. The current changelog starts
+at 0.1.0 in [`CHANGELOG.md`](../../CHANGELOG.md); the current roadmap is
+[`ROADMAP.md`](../../ROADMAP.md). The historical forward-plan table is archived
+at [`plans/legacy/releases/README.md`](releases/README.md).
 
 Releases, newest first. Structured like the roadmap: majors are top-level
 collapsible sections, patches are nested inside.
