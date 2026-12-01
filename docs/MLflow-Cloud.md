@@ -11,7 +11,7 @@ workflow intact.
 | MLflow server | Cheap VPS (Hetzner CX21 / DigitalOcean $6 droplet) | Always-on, reliable, well under budget |
 | Public access | Cloudflare Tunnel | HTTPS on your own domain without opening firewall ports |
 | Tracking DB | Postgres on the same VPS | Handles concurrent Modal runs safely; SQLite risks corruption |
-| Artifact store | Cloudflare R2 | S3-compatible, no egress fees, cheap storage — good for large checkpoints later |
+| Artifact store | Cloudflare R2 | S3-compatible, no egress fees, cheap storage, good for large checkpoints later |
 | Local backup | Download small artifacts into your mutagen → Dropbox folder | Manual or scripted; big model checkpoints stay in R2 |
 
 ## What you need before starting
@@ -23,7 +23,7 @@ workflow intact.
 
 ---
 
-## Step 1 — Create the VPS
+## Step 1: Create the VPS
 
 Recommended options:
 
@@ -50,7 +50,7 @@ apt update && apt upgrade -y
 
 ---
 
-## Step 2 — Install Docker and Docker Compose
+## Step 2: Install Docker and Docker Compose
 
 On the VPS:
 
@@ -78,7 +78,7 @@ docker compose version
 
 ---
 
-## Step 3 — Create the MLflow directory
+## Step 3: Create the MLflow directory
 
 On the VPS:
 
@@ -95,7 +95,7 @@ You will place three files inside `/opt/mlflow-cloud`:
 
 ---
 
-## Step 4 — Create the MLflow Dockerfile
+## Step 4: Create the MLflow Dockerfile
 
 Create `/opt/mlflow-cloud/mlflow-server/Dockerfile`:
 
@@ -124,7 +124,7 @@ CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000"]
 
 ---
 
-## Step 5 — Create the Docker Compose file
+## Step 5: Create the Docker Compose file
 
 Create `/opt/mlflow-cloud/docker-compose.yml`:
 
@@ -178,12 +178,12 @@ networks:
 
 ---
 
-## Step 6 — Create the environment file
+## Step 6: Create the environment file
 
 Create `/opt/mlflow-cloud/.env`:
 
 ```bash
-# MLflow version — match pyproject.toml
+# MLflow version: match pyproject.toml
 MLFLOW_VERSION=3.9.0
 
 # Postgres
@@ -207,7 +207,7 @@ chmod 600 /opt/mlflow-cloud/.env
 
 ---
 
-## Step 7 — Create the Cloudflare R2 bucket
+## Step 7: Create the Cloudflare R2 bucket
 
 1. Go to the Cloudflare dashboard → **R2**.
 2. Click **Create bucket**.
@@ -220,7 +220,7 @@ chmod 600 /opt/mlflow-cloud/.env
 
 ---
 
-## Step 8 — Create the Cloudflare Tunnel
+## Step 8: Create the Cloudflare Tunnel
 
 1. Go to Cloudflare Zero Trust → **Networks → Tunnels**.
 2. Click **Create a tunnel** → choose **Cloudflared**.
@@ -239,7 +239,7 @@ can reach it by the service name `mlflow` on port 5000.
 
 ---
 
-## Step 8b — Protect the hostname with Cloudflare Access
+## Step 8b: Protect the hostname with Cloudflare Access
 
 The tunnel gives you HTTPS, not authentication. Add a Cloudflare Access
 application so only your identity and a service token can reach MLflow. In
@@ -253,7 +253,7 @@ Zero Trust → **Access → Applications**:
 4. Save.
 
 Then go to Zero Trust → **Access → Service Auth → Service Tokens** and create a
-token (e.g. `modal-mlflow`). Copy the **Client ID** and **Client Secret** — the
+token (e.g. `modal-mlflow`). Copy the **Client ID** and **Client Secret**. The
 secret is shown once. They become `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET` in the client environment (Step 11).
 
@@ -271,7 +271,7 @@ Access is the gate.
 
 ---
 
-## Step 9 — Start the server
+## Step 9: Start the server
 
 On the VPS:
 
@@ -296,7 +296,7 @@ curl https://mlflow.yourdomain.com/api/2.0/mlflow/experiments/list \
 ```
 
 You should get a JSON response with an empty experiment list. Without the two
-headers Cloudflare Access returns a login page or a 403 — that is the gate
+headers Cloudflare Access returns a login page or a 403; that is the gate
 working.
 
 Open `https://mlflow.yourdomain.com` in a browser. Cloudflare prompts for the
@@ -304,7 +304,7 @@ email you allowed in Step 8b, then you should see the MLflow UI.
 
 ---
 
-## Step 10 — Configure neurogen
+## Step 10: Configure neurogen
 
 In your project, edit `config.toml`:
 
@@ -320,7 +320,7 @@ when running locally. When running on Modal, artifacts go to R2 via the
 
 ---
 
-## Step 11 — Configure Modal secrets
+## Step 11: Configure Modal secrets
 
 So Modal containers can log to your MLflow server and upload artifacts to R2,
 create these secrets in Modal:
@@ -361,7 +361,7 @@ secrets = ["mlflow-creds"]
 
 ---
 
-## Step 12 — Verify end-to-end
+## Step 12: Verify end-to-end
 
 ### Local test
 
@@ -392,12 +392,12 @@ see artifact paths like `<experiment-id>/<run-id>/artifacts/...`.
 
 ---
 
-## Step 13 — Back up small files locally
+## Step 13: Back up small files locally
 
 For small artifacts (eval exports, small checkpoints), download them into your
 mutagen-synced Dropbox folder.
 
-### Option A — MLflow CLI
+### Option A: MLflow CLI
 
 ```bash
 mlflow artifacts download \
@@ -405,7 +405,7 @@ mlflow artifacts download \
   -d ~/Dropbox/citef-mlflow-backups/<run-id>
 ```
 
-### Option B — rclone sync (recommended for automation)
+### Option B: rclone sync (recommended for automation)
 
 Install `rclone` locally and configure an R2 remote:
 
@@ -478,7 +478,7 @@ and cheapest path.
 |---|---|
 | VPS (Hetzner CX21 or DO $6 droplet) | ~$6 |
 | Cloudflare Tunnel + DNS | Free |
-| R2 storage for small models | ~$0.05–$0.50 |
-| **Total** | **~$6–7/month** |
+| R2 storage for small models | ~$0.05 to $0.50 |
+| **Total** | **~$6 to $7/month** |
 
 For large checkpoints, add ~$0.015 per GB stored per month.

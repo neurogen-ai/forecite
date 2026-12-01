@@ -40,9 +40,9 @@ the next dataset will not know which convention to follow.
 |---|---|---|---|
 | `TextSequenceDataset` | `TextSequenceDatasetConfig` | `TextSequenceBatch` | `TextSequenceStrategy` |
 | `TextScalarDataset` | `TextScalarDatasetConfig` | `TokenBatch` (see below) | `ClassificationStrategy` |
-| *(embedding-input scalar)* | — | `EmbeddingBatch` | `ClassificationStrategy` |
-| *(pre-embedded sequence)* | — | `EmbeddedSequenceBatch` | — |
-| *(graph scalar)* | — | `CitationGraphDatasetOutput` | — |
+| *(embedding-input scalar)* | n/a | `EmbeddingBatch` | `ClassificationStrategy` |
+| *(pre-embedded sequence)* | n/a | `EmbeddedSequenceBatch` | n/a |
+| *(graph scalar)* | n/a | `CitationGraphDatasetOutput` | n/a |
 
 Known gaps to close when those paths are touched:
 

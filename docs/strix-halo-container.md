@@ -91,7 +91,7 @@ stays for every other platform; `--extra rocm` selects the HIP build.
 
 Note: torch 2.5.1 pinned in the base `dependencies` conflicts with the
 rocm extra. Either relax the pin (`torch>=2.5.1`) or keep 2.5.1 for the
-default env and let the extra replace it — uv resolves per-environment, so
+default env and let the extra replace it. uv resolves per environment, so
 `uv sync` (no extra) and `uv sync --extra rocm` can produce different
 lockfile-adjacent installs. If uv complains, relax the pin; Modal accepts
 newer torch fine.
