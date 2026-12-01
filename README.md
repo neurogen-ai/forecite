@@ -180,86 +180,17 @@ Each app is a subcommand. The root command resolves the project and the
 experiment before dispatch, so `--experiment/-e` and `--project` go before the
 subcommand. The full flag reference lives in [apps.md][apps-doc].
 
-### init
-
-`neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
-directory when `NAME` is omitted. It writes the project marker, manifests, a
-`config.toml`, a `.gitignore`, and two classification examples. It runs no
-`git init` and no `pip install`. Core flags are `--force` to overwrite
-existing files, `--examples/--no-examples`, and `--gitignore/--no-gitignore`.
-See [apps.md#init][apps-init] and [experiments.md][experiments-doc].
-
-### preprocess
-
-`neurogen preprocess <origin>` runs the cleaning, tokenising, and embedding
-pipeline. It takes a dataset name or a local path as its only positional
-argument and writes `<origin>-preprocessed` unless `--name/-n` overrides it.
-Core flags are `--op "<kind>:<tokens>"` (repeatable and ordered),
-`--name/-n`, `--lowercase`, `--trim-min-chars`, `--trim-max-sigma`,
-`--lang-policy`, `--tokeniser-kwargs`, `--embedder-kwargs`,
-`--partitions/-p`, `--rows-per-part/-rp`, `--start-date/-sd`,
-`--end-date/-ed`, `--runtime/-r`, `--source-backend`, and `--dry-run`. See
-[apps.md#preprocess][apps-preprocess].
-
-### describe
-
-`neurogen describe` profiles a dataset. It logs every column and dtype at
-INFO, then prints statistics over the columns you select and a random row
-sample. Core flags are `--dataset/-d`, `--column/-c`, `--bucket/-b`,
-`--filter-expr`, `--time-col/-tc`, `--start-time/-s`, `--end-time/-e`,
-`--sample/-n`, `--char-limit/-cl`, and `--runtime/-r`. See
-[apps.md#describe][apps-describe].
-
-### engineer
-
-`neurogen engineer` computes derived features. It adds column lengths with
-`--calc-len/-l` and years-to-first-citation by default, reads from
-`--input-path/-i` or `--input-dataset/-d`, and writes `<input>-engineered`
-unless `--output/-o` overrides it. Other core flags are `--years-to-first`,
-`--runtime/-r`, and `--dry-run`. See [apps.md#engineer][apps-engineer].
-
-### train
-
-`neurogen train` trains an experiment. Exactly one of `--name/-n` or
-`--suffix/-s` is required. Core flags are `--experiment/-e`, `--runtime`,
-`--config-file`, `--compile/-c`, `--fullgraph`, `--gpu/--no-gpu`,
-`--progress/--no-progress`, `--load-id`, `--load-epoch`, `--model-only`,
-`--parent-id`, `--start-epoch`, and repeatable `--early-stop`. See
-[apps.md#train][apps-train] and
-[training.md#early-stopping][training-early-stopping].
-
-### eval
-
-`neurogen eval` evaluates a checkpoint over sliding time windows, or once over
-the whole validation split when `--start-date` is omitted. It requires
-`--run-id` and `--epoch`. Core flags are `--run-id/-id`, `--epoch/-e`,
-`--start-date/-s`, `--end-date`, `--interval/-i`, `--interval-unit`,
-`--runtime`, `--gpu/--no-gpu`, `--clean-up`, and `--dry-run`. See
-[apps.md#eval][apps-eval].
-
-### tune
-
-`neurogen tune` runs a grid sweep from the project's `SWEEPS` spec, one train
-subprocess per combination. Core flags are `--name`, `--parent-id`,
-`--samples`, `--runtime`, and `--dry-run`, plus the train flags it forwards:
-`--gpu/--no-gpu`, `--progress/--no-progress`, `--tracking-uri`,
-`--artifact-loc`, and the early-stop set. See [apps.md#tune][apps-tune] and
-[Sweeps](#sweeps).
-
-### cache
-
-`neurogen cache` manages the shared dataset IPC cache. The subcommands are
-`cache list`, `cache build`, and `cache remove`. `list` takes `--experiment`
-and `--json`. `remove` takes `--all`, `--name`, `--experiment`, `--yes/-y`,
-and `--dry-run`. See [apps.md#cache][apps-cache] and
-[data-pipeline.md#datasets][data-datasets].
-
-### deploy
-
-`neurogen deploy` builds a wheel from the checkout and deploys the
-builtin-only Modal app. Core flags are `--wheel`, `--env`, `--tag`, and
-`--strategy`. See [apps.md#deploy][apps-deploy] and
-[Deploy to Modal](#deploy-to-modal).
+| App | Purpose |
+|---|---|
+| `init` | Scaffold a project: marker, manifests, `config.toml`, and two classification examples |
+| `preprocess` | Clean, tokenise, embed, and byte-encode raw data |
+| `describe` | Profile a dataset: dtypes, per-column statistics, and a random row sample |
+| `engineer` | Compute derived features such as column lengths and years to first citation |
+| `train` | Train an experiment, with optional `torch.compile`, resume, and early stopping |
+| `eval` | Evaluate a checkpoint over sliding time windows, or once over the validation split |
+| `tune` | Run a grid sweep from the project's `SWEEPS` spec |
+| `cache` | List, build, and remove the shared dataset IPC cache |
+| `deploy` | Build a wheel and deploy the builtin-only Modal app |
 
 ## Sweeps
 
@@ -302,53 +233,17 @@ experiment still runs locally
 change does not reach the builtin image. `--wheel PATH` installs a prebuilt
 `neurogen` wheel instead of building one from the checkout.
 
-## Repository layout
-
-```text
-neurogen/
-├── pyproject.toml
-├── config/
-│   └── config.example.toml     # example machine settings
-├── src/
-│   └── neurogen/
-│       ├── cli.py              # root Typer app
-│       ├── api.py              # public protocol hub
-│       ├── __init__.py         # lazy __getattr__, __version__
-│       ├── __main__.py         # python -m neurogen
-│       ├── apps/               # Typer CLI apps (train, eval, preprocess, ...)
-│       ├── builders/
-│       ├── config/             # schemas, loader, env/runtime config
-│       ├── data/               # sources, pipelines, datasets, samplers
-│       ├── experiments/        # builtin experiments (neurogen:<name>)
-│       ├── models/
-│       ├── runtime/            # local and Modal backends
-│       ├── training/           # engine, strategies, losses, tracking
-│       └── utils/
-├── plans/
-│   ├── legacy/                 # archived pre-0.1 plans
-│   └── releases/               # feature plans; shipped plans move to archive/
-└── tests/
-```
-
-## Tech stack
-
-- **Core.** Python 3.12-3.13 and PyTorch.
-- **MLOps.** MLflow for tracking, Modal for GPUs, scikit-learn for metrics.
-- **Data.** Polars for predicate-pushdown loading and multi-worker serving.
-- **Validation.** Pydantic for typed config schemas.
-- **Tooling.** Typer for the CLI and Rich for logging.
-
 ## Documentation
 
 - [Repository][repo], source code for `neurogen`.
 - [ROADMAP.md][roadmap], the post-0.1 line.
 - [CHANGELOG.md][changelog], releases, starting at 0.1.0.
-- [docs/][docs], apps, experiments, data pipeline, and training internals.
+- [docs/index.md][docs], the documentation index: apps, experiments, data pipeline, training internals, early stopping.
 - [plans/releases/0.6.0.md][release-0.6.0], the v0.6.0 release record
   (pending tag).
 - [plans/releases/archive/][release-archive], release records for 0.1.0
   through 0.5.0.
-- [docs/legacy-changelog.md][legacy-changelog], pre-0.1 history.
+- [plans/legacy/legacy-changelog.md][legacy-changelog], pre-0.1 history.
 
 <!--
   Link variables.
@@ -363,28 +258,16 @@ neurogen/
 -->
 
 [repo]: https://github.com/neurogen-ai/forecite
-[docs]: https://github.com/neurogen-ai/forecite
+[docs]: https://github.com/neurogen-ai/forecite/blob/main/docs/index.md
 [modal-plan]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/modal-custom-code.md
 [roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
 [changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
 [release-0.6.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.6.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
-[legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/docs/legacy-changelog.md
+[legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
 [apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
-[apps-preprocess]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#preprocess
-[apps-describe]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#describe
-[apps-engineer]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#engineer
-[apps-train]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#train
-[apps-eval]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#eval
-[apps-tune]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#tune
 [apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal-config
-[apps-init]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#init
-[apps-cache]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#cache
-[apps-deploy]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#deploy
-[experiments-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md
 [data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources-datasources
-[data-datasets]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#datasets-datadatasets
 [data-embedders]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#embedders-embedpy-embed_huggingfacepy-embed_modalpy
 [training-resume]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#cross-runtime-resume-and-staged-data
-[training-early-stopping]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#early-stopping
 [mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md

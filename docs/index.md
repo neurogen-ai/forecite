@@ -67,13 +67,14 @@ files, is internal and may move in a minor release.
 
 - [apps.md](apps.md) - the CLI apps: init, preprocess, describe, engineer, tune, eval, train, cache, deploy
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
+- [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
 - [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
 - [naming-conventions.md](design/naming-conventions.md) - dataset, batch, and strategy names
 
 ## Further reading
 
-- [`README.md`](../README.md) - install, quick start, and the repository layout
+- [`README.md`](../README.md) - install and quick start
 - [`ROADMAP.md`](../ROADMAP.md) - the post-0.1 line
 - [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 0.1.0
-- [`plans/releases/archive/0.1.md`](../plans/releases/archive/0.1.md) - the 0.1.0 release plan
+- [`plans/releases/archive/0.1.0.md`](../plans/releases/archive/0.1.0.md) - the 0.1.0 release plan

@@ -32,8 +32,8 @@ and it runs no `git init` and no `pip install`. `--force` overwrites existing
 files, `--examples/--no-examples` (default on) gates the example code and data,
 and `--gitignore/--no-gitignore` skips the ignore file. The generated
 `<package>/config/tune.py` carries an example `classification_example` sweep
-over `BATCH_SIZE` and `LR`. See [README.md#init](../README.md#init) for the
-generated layout.
+over `BATCH_SIZE` and `LR`. See [README.md#quick-start](../README.md#quick-start)
+for the generated layout.
 
 ## preprocess
 
@@ -279,8 +279,7 @@ References come from `--early-stop-parent-id` and
 `--early-stop-run-name` (both repeatable, OR-combined);
 `--early-stop-auto-parent` (default on) adds the current run's MLflow parent
 id, and with no filters at all the stopper scans the whole experiment and warns
-at launch. See [Training internals](training.md#early-stopping) for the full
-semantics.
+at launch. See [Early stopping](early-stopping.md) for the full semantics.
 
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side (plan P6), maps the job onto the Modal volumes, and spawns a
