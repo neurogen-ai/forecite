@@ -13,13 +13,13 @@ experiment = "rhae"
 # Local SQLite store by default: no server required. Use an HTTP tracking
 # server (e.g. "http://127.0.0.1:5000") when one is running.
 tracking_uri = "sqlite:///mlflow.db"
-artifact_loc = "/home/fnoble/experiment-tracking/artifacts"
+artifact_loc = "/tmp/artifacts"
 
 [source]
 default = "local"
 
 [source.local]
-base_dir = "/home/fnoble/Data"
+base_dir = "/path/to/data"
 
 [source.modal]
 volume = "openalex-staged"
