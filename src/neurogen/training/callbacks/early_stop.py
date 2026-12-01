@@ -542,8 +542,12 @@ class EarlyStopper:
         # selector read the same selection.
         self._selected_reference_runs: dict[str, str | None] = {}
         self._prior_selected_reference_runs: dict[str, str | None] = {}
-        self._counters: dict[str, int] = {
-            rule.metric: 0 for rule in config.rules
+        # Epochs whose stored baseline was revised by the most recent refresh,
+        # per watched metric.  A non-empty entry drives the ``baseline_moved``
+        # stop reason; the revision itself is traced whether or not it stops
+        # the run.
+        self._revised_epochs: dict[str, tuple[int, ...]] = {
+            rule.metric: () for rule in config.rules
         }
         # ``(epoch, value, baseline)`` per watched metric, appended only when
         # the metric is present and a baseline exists.  The third field is the
@@ -925,6 +929,7 @@ class EarlyStopper:
         )
         self._log_history_failures()
         baselines = self._compute_baselines(runs, epoch)
+        self._detect_baseline_changes(epoch, baselines)
         self._prior_baselines = dict(self._baselines)
         self._baselines = baselines
         self._has_snapshot = True
@@ -996,6 +1001,100 @@ class EarlyStopper:
             count += 1
         return count, None
 
+    @staticmethod
+    def _baselines_equal(
+        previous: float | None, current: float | None
+    ) -> bool:
+        """True when two sampled baselines are the same reference value."""
+        if previous is None or current is None:
+            return previous is current
+        return math.isclose(previous, current, rel_tol=1e-12, abs_tol=0.0)
+
+    def _detect_baseline_changes(
+        self, epoch: int | None, baselines: dict[str, float]
+    ) -> None:
+        """Record and trace reference-baseline changes for this refresh.
+
+        A baseline changes when a concurrent reference run updates MLflow:
+        either the current epoch's sampled value moves, or a point backing an
+        earlier observation is revised (which re-judges that epoch).  Both
+        are logged at INFO independently of whether they stop the run, so an
+        async reference update that alters early stopping leaves a trace even
+        when the run keeps going.  Each stored per-observation baseline is
+        replaced with the freshly sampled value so a change is reported once.
+
+        A current baseline is only compared when the rule carried one at the
+        previous refresh; the first baseline after launch (or after a rule
+        was inert) is acquisition, not a change, and is not traced.
+        """
+        view = self._view
+        for rule in self.config.rules:
+            stored = self._observed[rule.metric]
+            revised: list[int] = []
+            for index, (observed_epoch, value, stored_baseline) in enumerate(
+                stored
+            ):
+                fresh = (
+                    view.baseline(rule, observed_epoch)
+                    if view is not None
+                    else None
+                )
+                if not self._baselines_equal(stored_baseline, fresh):
+                    revised.append(observed_epoch)
+                    stored[index] = (observed_epoch, value, fresh)
+            self._revised_epochs[rule.metric] = tuple(revised)
+            current_changed = rule.metric in self._baselines and not (
+                self._baselines_equal(
+                    self._baselines[rule.metric], baselines.get(rule.metric)
+                )
+            )
+            if current_changed or revised:
+                self._log_baseline_change(
+                    epoch,
+                    rule,
+                    baselines.get(rule.metric),
+                    tuple(revised),
+                    current_changed,
+                )
+
+    def _log_baseline_change(
+        self,
+        epoch: int | None,
+        rule: EarlyStopRule,
+        new_current: float | None,
+        revised: tuple[int, ...],
+        current_changed: bool,
+    ) -> None:
+        """Trace one rule's reference-baseline change for this refresh."""
+        previous_current = self._baselines.get(rule.metric)
+        if current_changed:
+            current_fragment = (
+                f"current {previous_current} -> {new_current}"
+            )
+        else:
+            current_fragment = f"current unchanged at {new_current}"
+        run_fragment = ""
+        if rule.mode in _ALIGN_MODES:
+            selector = rule.selector_metric
+            run_fragment = (
+                "; selected run "
+                f"{self._prior_selected_reference_runs.get(selector)} -> "
+                f"{self._selected_reference_runs.get(selector)}"
+            )
+        revised_fragment = (
+            f"; revised observed epochs {list(revised)}" if revised else ""
+        )
+        logger.info(
+            "Early-stop baseline changed at epoch %s for metric %r "
+            "(mode %s): %s%s%s",
+            epoch,
+            rule.metric,
+            rule.mode.value,
+            current_fragment,
+            run_fragment,
+            revised_fragment,
+        )
+
     def _log_rule_evaluation(
         self,
         rule: EarlyStopRule,
@@ -1030,7 +1129,6 @@ class EarlyStopper:
         rule: EarlyStopRule,
         epoch: int,
         baseline: float,
-        live: int,
         trailing: int,
     ) -> None:
         """Log the stop and, for a moved baseline, the counterfactual."""
@@ -1038,7 +1136,7 @@ class EarlyStopper:
         logger.warning(
             "Early stopping at epoch %d: metric %r failed %d trailing "
             "evaluation(s) (patience %d) under baseline %s (previous %s); "
-            "reason=%s, live count=%d, selector %r, selected run %s -> %s, "
+            "reason=%s, selector %r, selected run %s -> %s, "
             "last passing epoch=%s",
             epoch,
             rule.metric,
@@ -1047,7 +1145,6 @@ class EarlyStopper:
             baseline,
             self._prior_baselines.get(rule.metric),
             self.stop_reason,
-            live,
             selector,
             self._prior_selected_reference_runs.get(selector),
             self._selected_reference_runs.get(selector),
@@ -1070,7 +1167,9 @@ class EarlyStopper:
         best and a strictly tighter one can stop the run at once, while a
         reference that only improves at a later step cannot retroactively
         fail earlier epoch-bounded epochs.  A re-sampled baseline of ``None``
-        never counts as a failure.
+        never counts as a failure.  When a stop fires, its reason is
+        ``baseline_moved`` if the firing rule had a previously observed epoch
+        whose baseline was revised by the latest refresh, else ``threshold``.
         """
         if not self._has_snapshot:
             return False
@@ -1088,12 +1187,9 @@ class EarlyStopper:
             value = metrics[rule.metric]
             self._observed[rule.metric].append((epoch, value, baseline))
             failed = self._fails(value, baseline, rule)
-            previous_counter = self._counters[rule.metric]
-            live = previous_counter + (1 if failed else 0)
             trailing, last_passing = self._consecutive_failures(
                 rule, lambda moment, rule=rule: view.baseline(rule, moment)
             )
-            self._counters[rule.metric] = trailing
             self._log_rule_evaluation(
                 rule, epoch, value, baseline, failed, trailing
             )
@@ -1103,10 +1199,12 @@ class EarlyStopper:
             self.stop_metric = rule.metric
             self.stop_epoch = epoch
             self.stop_reason = (
-                "baseline_moved" if trailing > live else "threshold"
+                "baseline_moved"
+                if self._revised_epochs.get(rule.metric)
+                else "threshold"
             )
             self.last_passing_epoch = last_passing
-            self._log_stop(rule, epoch, baseline, live, trailing)
+            self._log_stop(rule, epoch, baseline, trailing)
             return True
         return False
 

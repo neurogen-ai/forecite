@@ -265,7 +265,7 @@ def test_metric_absent_from_epoch_does_not_touch_counter() -> None:
     assert stopper.should_stop({"val_accuracy": 0.5}, 3) is True
 
 
-def test_static_baseline_keeps_the_live_counter_semantics() -> None:
+def test_static_baseline_keeps_a_plain_threshold_reason() -> None:
     client = _FakeClient(
         [_run("a", val_accuracy=1.0)],
         history={("a", "val_accuracy"): [_point(1.0, 1)]},
@@ -2809,6 +2809,7 @@ def test_epoch_bounded_mode_rejudges_a_revised_past_reference_point(
         assert stopper.should_stop({"score": 0.9}, 3) is True
 
     assert stopper.stop_epoch == 3
+    assert stopper.stop_reason == "baseline_moved"
     line = next(
         record.getMessage()
         for record in caplog.records
@@ -2865,3 +2866,129 @@ def test_missing_resampled_baseline_does_not_count_as_a_failure(
         if "epoch 3 rule 'score'" in record.getMessage()
     )
     assert "consecutive failures 1/3" in line
+
+
+def test_baseline_change_is_logged_without_a_stop(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A concurrent reference update traces the change even when no stop fires.
+
+    The point of the trace is to make async reference updates visible when
+    they alter early stopping, not only when they happen to end the run.
+    """
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+
+    # The reference run revises its step-1 point downward on the server.
+    client.history[("ref", "score")] = [_point(0.5, 1)]
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 0.5}, 2) is False
+
+    assert stopper.stopped is False
+    changes = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+    assert len(changes) == 1
+    assert "'score'" in changes[0]
+    assert "1.0 -> 0.5" in changes[0]
+    assert "revised observed epochs [1]" in changes[0]
+
+    # A following refresh with the reference held constant reports nothing
+    # again: each change is traced once.
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(3) is True
+        assert stopper.should_stop({"score": 0.5}, 3) is False
+    assert len(
+        [
+            record.getMessage()
+            for record in caplog.records
+            if "Early-stop baseline changed" in record.getMessage()
+        ]
+    ) == 1
+
+
+def test_revised_past_epoch_logs_even_when_current_baseline_is_unchanged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A revised past point traces while the current-epoch baseline holds."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={
+            ("ref", "score"): [_point(1.0, 1), _point(1.0, 2)]
+        },
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_at_epoch,
+        ),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+    assert stopper.should_stop({"score": 1.0}, 1) is False
+
+    # Only the step-1 point is revised; the step-2 baseline is unchanged.
+    client.history[("ref", "score")] = [_point(0.5, 1), _point(1.0, 2)]
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 1.0}, 2) is False
+
+    changes = [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
+    assert len(changes) == 1
+    assert "current unchanged at 1.0" in changes[0]
+    assert "revised observed epochs [1]" in changes[0]
+
+
+def test_unchanged_baseline_emits_no_change_trace(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unchanged reference emits no baseline-change trace."""
+    client = _FakeClient(
+        [_run("ref", score=1.0)],
+        history={("ref", "score"): [_point(1.0, 1), _point(1.0, 2)]},
+    )
+    stopper = _stopper(
+        _rule(
+            "score",
+            threshold=0.05,
+            patience=5,
+            direction="min",
+            mode=EarlyStopMode.all_to_epoch,
+        ),
+        client=client,
+    )
+    with caplog.at_level(logging.INFO):
+        assert stopper.refresh(1) is True
+        assert stopper.should_stop({"score": 1.0}, 1) is False
+        assert stopper.refresh(2) is True
+        assert stopper.should_stop({"score": 1.0}, 2) is False
+
+    assert not [
+        record.getMessage()
+        for record in caplog.records
+        if "Early-stop baseline changed" in record.getMessage()
+    ]
