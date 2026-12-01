@@ -862,13 +862,26 @@ class EarlyStopper:
         return True
 
     @staticmethod
+    def _threshold_value(baseline: float, rule: EarlyStopRule) -> float:
+        """Absolute value the metric must beat to pass, from ``baseline``.
+
+        The rule's ``threshold`` is relative: a maximised metric must stay at
+        or above ``baseline * (1 - threshold)``, a minimised metric at or
+        below ``baseline * (1 + threshold)``.
+        """
+        if rule.direction == "max":
+            return baseline * (1.0 - rule.threshold)
+        return baseline * (1.0 + rule.threshold)
+
+    @staticmethod
     def _fails(value: float, baseline: float, rule: EarlyStopRule) -> bool:
         """True when ``value`` drifts past ``rule``'s relative threshold."""
         if value != value:  # NaN counts as a failure
             return True
+        threshold = EarlyStopper._threshold_value(baseline, rule)
         if rule.direction == "max":
-            return value < baseline * (1.0 - rule.threshold)
-        return value > baseline * (1.0 + rule.threshold)
+            return value < threshold
+        return value > threshold
 
     def _trailing_failures(
         self, metric: str, baseline: float, rule: EarlyStopRule
@@ -905,9 +918,9 @@ class EarlyStopper:
     ) -> None:
         """One readable line per rule per evaluation.
 
-        Shows the current value, the relative threshold as a decimal, the
-        reference value before the threshold calculation, the pass/fail
-        verdict, and the trailing failure count out of patience.
+        Shows the current value, the absolute cutoff the metric is compared
+        against, the reference value before the threshold calculation, the
+        pass/fail verdict, and the trailing failure count out of patience.
         """
         logger.info(
             "Early-stop epoch %d rule %r: value=%g, threshold=%g, "
@@ -915,7 +928,7 @@ class EarlyStopper:
             epoch,
             rule.metric,
             value,
-            rule.threshold,
+            self._threshold_value(baseline, rule),
             baseline,
             rule.direction,
             "FAIL" if failed else "pass",

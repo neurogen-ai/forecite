@@ -2432,10 +2432,33 @@ def test_rule_evaluation_logs_comparison_details(
     ]
     assert len(lines) == 2
     assert "value=0.5" in lines[0]
-    assert "threshold=0.1" in lines[0]
+    assert "threshold=0.9" in lines[0]
     assert "reference=1" in lines[0]
     assert "FAIL" in lines[0]
     assert "consecutive failures 1/2" in lines[0]
     assert "value=0.95" in lines[1]
     assert "pass" in lines[1]
     assert "consecutive failures 0/2" in lines[1]
+
+
+def test_rule_evaluation_threshold_value_uses_direction(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([_run("a", val_loss=0.5)])
+    stopper = _stopper(
+        _rule("val_loss", threshold=0.2, patience=2, direction="min"),
+        client=client,
+    )
+    assert stopper.refresh(1) is True
+
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"val_loss": 0.7}, 1) is False
+
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if "rule 'val_loss'" in record.getMessage()
+    )
+    # Minimised: the cutoff is baseline * (1 + threshold) = 0.6, so 0.7 fails.
+    assert "threshold=0.6" in line
+    assert "FAIL" in line
