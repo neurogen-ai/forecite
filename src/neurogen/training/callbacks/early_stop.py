@@ -894,6 +894,35 @@ class EarlyStopper:
                 return epoch
         return None
 
+    def _log_rule_evaluation(
+        self,
+        rule: EarlyStopRule,
+        epoch: int,
+        value: float,
+        baseline: float,
+        failed: bool,
+        trailing: int,
+    ) -> None:
+        """One readable line per rule per evaluation.
+
+        Shows the current value, the relative threshold as a decimal, the
+        reference value before the threshold calculation, the pass/fail
+        verdict, and the trailing failure count out of patience.
+        """
+        logger.info(
+            "Early-stop epoch %d rule %r: value=%g, threshold=%g, "
+            "reference=%g, direction=%s -> %s; consecutive failures %d/%d",
+            epoch,
+            rule.metric,
+            value,
+            rule.threshold,
+            baseline,
+            rule.direction,
+            "FAIL" if failed else "pass",
+            trailing,
+            rule.patience,
+        )
+
     def _log_stop(
         self,
         rule: EarlyStopRule,
@@ -956,6 +985,9 @@ class EarlyStopper:
                 rule.metric, baseline, rule
             )
             self._counters[rule.metric] = trailing
+            self._log_rule_evaluation(
+                rule, epoch, value, baseline, failed, trailing
+            )
             if trailing < rule.patience:
                 continue
             self.stopped = True

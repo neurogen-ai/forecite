@@ -2410,3 +2410,32 @@ def test_failed_search_query_warns_once_until_it_recovers(
         if "search failed for" in record.getMessage()
     ]
     assert len(failures) == 2
+
+
+def test_rule_evaluation_logs_comparison_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _FakeClient([_run("a", val_accuracy=1.0)])
+    stopper = _stopper(
+        _rule("val_accuracy", threshold=0.1, patience=2), client=client
+    )
+    assert stopper.refresh(1) is True
+
+    with caplog.at_level(logging.INFO):
+        assert stopper.should_stop({"val_accuracy": 0.5}, 1) is False
+        assert stopper.should_stop({"val_accuracy": 0.95}, 2) is False
+
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if "rule 'val_accuracy'" in record.getMessage()
+    ]
+    assert len(lines) == 2
+    assert "value=0.5" in lines[0]
+    assert "threshold=0.1" in lines[0]
+    assert "reference=1" in lines[0]
+    assert "FAIL" in lines[0]
+    assert "consecutive failures 1/2" in lines[0]
+    assert "value=0.95" in lines[1]
+    assert "pass" in lines[1]
+    assert "consecutive failures 0/2" in lines[1]
