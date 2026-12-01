@@ -164,7 +164,7 @@ in the MLflow UI.
 
 The image carries the builtin framework and pinned torch only. Packaging a
 **user project** into the image is not part of 0.1; that is the subject of the
-[custom-code-on-Modal plan](plans/releases/modal-custom-code.md). A project
+[custom-code-on-Modal plan][modal-plan]. A project
 experiment still runs locally
 (`--runtime local`). Re-deploy after changing `neurogen` itself; a project code
 change does not reach the builtin image. `--wheel PATH` installs a prebuilt
@@ -208,12 +208,33 @@ neurogen/
 
 ## Documentation
 
-- [ROADMAP.md](ROADMAP.md) — the post-0.1 line.
-- [CHANGELOG.md](CHANGELOG.md) — releases, starting at 0.1.0.
-- [docs/](docs/index.md) — apps, experiments, data pipeline, and training
-  internals.
-- [plans/releases/0.5.0.md](plans/releases/0.5.0.md) — the v0.5.0 release
-  record (pending tag).
-- [plans/releases/archive/](plans/releases/archive/) — release records for
-  0.1.0 through 0.4.0.
-- [docs/legacy-changelog.md](docs/legacy-changelog.md) — pre-0.1 history.
+- [Repository][repo] — source code for `neurogen`.
+- [ROADMAP.md][roadmap] — the post-0.1 line.
+- [CHANGELOG.md][changelog] — releases, starting at 0.1.0.
+- [docs/][docs] — apps, experiments, data pipeline, and training internals.
+- [plans/releases/0.5.0.md][release-0.5.0] — the v0.5.0 release record
+  (pending tag).
+- [plans/releases/archive/][release-archive] — release records for 0.1.0
+  through 0.4.0.
+- [docs/legacy-changelog.md][legacy-changelog] — pre-0.1 history.
+
+<!--
+  Link variables.
+
+  Markdown has no real variables or URL interpolation, so these reference
+  definitions are the closest equivalent: each URL is written once and
+  reused by name above. Absolute URLs are required because PyPI renders this
+  file standalone and cannot resolve relative paths.
+
+  To move the project, edit [repo] and [docs]; the remaining definitions
+  spell out their full paths because Markdown cannot append to a base URL.
+-->
+
+[repo]: https://github.com/neurogen-ai/forecite
+[docs]: https://github.com/neurogen-ai/forecite
+[modal-plan]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/modal-custom-code.md
+[roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
+[changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
+[release-0.5.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.5.0.md
+[release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
+[legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/docs/legacy-changelog.md
