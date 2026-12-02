@@ -146,7 +146,8 @@ Feature engineering pass. Computes column lengths (`--calc-len`, written as
 Input comes from `--input-path` or `--input-dataset`; output defaults to
 `<input>-engineered`, overridable with `--output` (path or dataset name);
 `--n-partitions` sets the partition split. Supports `--runtime modal`. Writes
-`metadata.json` with the job parameters and runtime. `--dry-run` slices 50 rows.
+`metadata.json` with the job parameters and runtime. `--dry-run` slices 50 rows,
+prints the result, and writes `./temp/engineer-dry-run.json`.
 
 ## tune
 

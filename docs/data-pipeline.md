@@ -71,10 +71,12 @@ handlers:
 - **EmbedStep** - embed columns are wrapped in BOS/EOS tokens, concatenated,
   and encoded via `map_batches`. Output column: `<cols>_embedding` as a
   fixed-width Float32 array.
-- **TokeniseStep** - `<col>_tokens` as Int64 lists, nulls become empty lists.
+- **TokeniseStep** - `<col>_tokens` as `pl.List(pl.UInt16)`, nulls become empty
+  lists.
 
 A `metadata.json` of all job params (including the serialised steps) is written
-alongside the parts. `--dry-run` slices 500 rows and prints instead of writing.
+alongside the parts. `--dry-run` slices 500 rows and prints the result. It still
+writes `metadata.json`.
 
 ### CleanStep semantics (`clean.py`)
 
