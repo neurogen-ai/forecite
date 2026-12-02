@@ -36,6 +36,47 @@ Curated public names are exported from `neurogen.api` and, lazily, from
 `neurogen`. Everything else, including the training internals and the model
 files, is internal and may move in a minor release.
 
+## First run
+
+1. Install with a PyTorch extra. See the
+   [install section](https://github.com/neurogen-ai/forecite/blob/main/README.md#install).
+2. Scaffold a project with `neurogen init demo`.
+3. Enter it with `cd demo`.
+4. Train the generated example with
+   `neurogen train -e classification_example --name demo --no-gpu`.
+
+The generated `config.toml` holds the MLflow settings under `[env]`. It sets
+`tracking_uri` to `sqlite:///mlflow.db` and `artifact_loc` to `./artifacts`.
+The run's params and metrics go to that tracking URI, and its artifacts and
+checkpoints go to that directory.
+
+## Your own data
+
+Run `preprocess` before training. It writes the processed dataset to the
+source location. A tokenise or embed op adds the matching column. Point the
+experiment module at that dataset name. See
+[preprocess](apps.md#preprocess) for the flags and the step specs.
+
+## Glossary
+
+| Term | Meaning |
+| --- | --- |
+| experiment | The named object graph one run builds, either a builtin `neurogen:<name>` or a project module. |
+| experiment module | A module that defines `build(runtime, env)` and returns an `Experiment`. |
+| instance config | The config module an experiment imports for machine-local values such as batch size and learning rate. |
+| strategy | The object that runs the training and validation steps for one model, loss, and optimizer. |
+| tracker | The object that buffers step outputs and computes an epoch's metrics. |
+| Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and checkpointing. |
+| runtime | The backend that executes a job, either in the local process or in a Modal container. |
+| source | A handle that resolves a dataset name to a path the current process can read. |
+| staged dataset | A dataset written to the source location and ready for a run. |
+| IPC cache | Per-column Arrow IPC files that a dataset reuses instead of rescanning the source. |
+| checkpoint | The model, optimizer, scheduler, and RNG state saved at an epoch boundary. |
+| MLflow run | One tracked execution, with a run id, holding params, metrics, and artifacts. |
+| reference run | Another run in the same MLflow experiment that supplies an early-stopping baseline. |
+| eval window | A date range of the validation split that eval scores as one pass. |
+| partition | One slice of a dataset, written as its own file and processed in order. |
+
 ## Layout
 
 - `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, init, deploy)
