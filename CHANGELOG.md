@@ -3,6 +3,30 @@
 Releases, newest first. The pre-0.1 history, from the citation-forecast era
 through v2.6.0, is in [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.7.0
+
+Bits-per-byte text metrics, UTF-8-aligned truncation, and a durable checkpoint
+order.
+
+- `TextSequenceStrategy` logs `{prefix}_bits_per_byte` for train and val from a
+  sum-reduced cross entropy over text tokens, divided by the batch's UTF-8 byte
+  count. Special ids (BOS/EOS/PAD) are excluded from both the numerator and the
+  denominator, and a zero-byte token cannot inflate the ratio. The byte table
+  is built once from the tokenizer, with a fast path for the builtin byte-level
+  layout.
+- Text metrics reject an unreadable loss at construction: the loss must be
+  mean-reduced and its `ignore_index` must equal the tokenizer pad id.
+- `TextSequenceDatasetConfig.byte_align` (`off`/`left`/`right`/`both`, default
+  `off`) aligns the per-item truncation window to UTF-8 character boundaries.
+  The start and continuation mask is computed on the raw byte row before
+  BOS/EOS injection. Alignment needs a single byte-encoded `x` column; both the
+  config validator and the dataset constructor enforce it.
+- The Engine checkpoints an interval epoch after the scheduler step and before
+  the eval pass, so a stopping epoch keeps its checkpoint and a resume starts
+  at the next epoch.
+- Train and val metrics are reported and logged in their own phases, with a
+  tracker clear between them; early stopping and `top.*` still see the union.
+
 ## 0.6.0
 
 Project-owned sweep specs and an early-stop rewrite.
