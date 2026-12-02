@@ -1,8 +1,9 @@
-"""Engine ordering: the early-stop decision happens before the checkpoint.
+"""Engine ordering: checkpointing happens before the eval and early-stop check.
 
-A run that stops early must not leave a checkpoint for the epoch that
-triggered the stop.  These tests drive ``Engine.fit`` directly with a fake
-experiment so the checkpoint save order is observable.
+An interval epoch is checkpointed as soon as the optimizer and scheduler have
+stepped, so a run that then stops early still keeps that epoch's checkpoint.
+These tests drive ``Engine.fit`` directly with a fake experiment so the
+checkpoint save order is observable.
 """
 
 from __future__ import annotations
@@ -118,7 +119,7 @@ def _silence_mlflow(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine_module.mlflow, "set_tag", lambda *a, **k: None)
 
 
-def test_stopping_epoch_writes_no_checkpoint() -> None:
+def test_stopping_epoch_still_writes_checkpoint() -> None:
     experiment = _make_experiment(epochs=3, checkpoint_interval=1)
     stopper = _FakeStopper(stop_epoch=1)
     engine = Engine(
@@ -132,8 +133,9 @@ def test_stopping_epoch_writes_no_checkpoint() -> None:
 
     assert engine.stopped_early is True
     assert engine.stop_reason == "threshold"
-    # The stop is decided before the save: epoch 1 leaves no checkpoint.
-    assert experiment.checkpoints.saved_epochs == []
+    # The checkpoint is written before the stop decision, so the stopping
+    # epoch is durable.
+    assert experiment.checkpoints.saved_epochs == [1]
 
 
 def test_baseline_moved_reason_is_surfaced() -> None:
@@ -165,8 +167,9 @@ def test_epochs_before_the_stop_still_checkpoint() -> None:
     _ = engine.fit(start_epoch=1, run_id="r")
 
     assert engine.stopped_early is True
-    # Epoch 1 completed normally; epoch 2 triggered the stop and was skipped.
-    assert experiment.checkpoints.saved_epochs == [1]
+    # Epoch 1 completed normally; epoch 2 triggered the stop but was still
+    # checkpointed before the check.
+    assert experiment.checkpoints.saved_epochs == [1, 2]
 
 
 def test_unstopped_run_checkpoints_on_interval_epochs() -> None:

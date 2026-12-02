@@ -219,9 +219,10 @@ class Engine[T_Batch: _HasBatchSize]:
         """Run the full training schedule.
 
         The loop mirrors the historical ``neurogen/apps/train.py`` flow lifted here in
-        phase 5: train -> scheduler step -> eval -> metric report -> early-stop
-        check -> checkpoint.  The checkpoint is written last so an early-stopped
-        run leaves no checkpoint for the stopping epoch.
+        phase 5: train -> scheduler step -> checkpoint -> train report -> eval ->
+        val report -> early-stop check.  An interval epoch is checkpointed before
+        the eval pass, so a run that stops at that epoch still keeps the
+        checkpoint.
         """
         strategy = self.experiment.strategy
         last_metrics: dict[str, float] | None = None
@@ -235,6 +236,22 @@ class Engine[T_Batch: _HasBatchSize]:
             log_lrs(strategy.scheduler, epoch)
             self.train_epoch(epoch)
             strategy.scheduler_step()
+
+            # Checkpoint after the optimizer and scheduler step and before the
+            # eval pass, so an interval epoch is durable even if eval crashes. A
+            # run that then stops early keeps that checkpoint.
+            if (
+                self.experiment.checkpoint_interval > 0
+                and epoch % self.experiment.checkpoint_interval == 0
+            ):
+                state = Checkpoint(
+                    model=self.experiment.model.state_dict(),
+                    optimizer=strategy.optimizer.state_dict(),
+                    scheduler=strategy.scheduler.state_dict(),
+                    epoch=epoch,
+                    rng=capture_rng_state(),
+                )
+                _ = self.experiment.checkpoints.save(state=state, run_id=run_id)
 
             self.experiment.tracker.calc_metrics(prefix="train", step=epoch)
             train_metrics = self.experiment.tracker.report(
@@ -299,20 +316,6 @@ class Engine[T_Batch: _HasBatchSize]:
                         self.stop_reason,
                     )
                     break
-
-            # Save only after the early-stop decision: a stopped run must not
-            # leave a checkpoint for the epoch that triggered the stop.
-            if self.experiment.checkpoint_interval > 0 and epoch % self.experiment.checkpoint_interval == 0:
-                state = Checkpoint(
-                    model=self.experiment.model.state_dict(),
-                    optimizer=strategy.optimizer.state_dict(),
-                    scheduler=strategy.scheduler.state_dict(),
-                    epoch=epoch,
-                    rng=capture_rng_state(),
-                )
-                _ = self.experiment.checkpoints.save(
-                    state=state, run_id=run_id
-                )
         # Stop any background worker now that the run is done; daemon threads
         # would otherwise outlive a completed run.
         strategy.close()
