@@ -1,214 +1,582 @@
 # Changelog
 
-Releases, newest first. The pre-0.1 history, from the citation-forecast era
-through v2.6.0, is in [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
+Releases, newest first. Each entry summarises a release. The full record,
+with the rationale and the order of work, is linked at the end of the entry.
+Pre-0.1 history is in
+[`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
 ## 0.7.0
 
 Bits-per-byte text metrics, UTF-8-aligned truncation, and a durable checkpoint
 order.
 
-- `TextSequenceStrategy` logs `{prefix}_bits_per_byte` for train and val from a
-  sum-reduced cross entropy over text tokens, divided by the batch's UTF-8 byte
-  count. Special ids (BOS/EOS/PAD) are excluded from both the numerator and the
-  denominator, and a zero-byte token cannot inflate the ratio. The byte table
-  is built once from the tokenizer, with a fast path for the builtin byte-level
-  layout.
-- Text metrics reject an unreadable loss at construction: the loss must be
-  mean-reduced and its `ignore_index` must equal the tokenizer pad id.
-- `TextSequenceDatasetConfig.byte_align` (`off`/`left`/`right`/`both`, default
-  `off`) aligns the per-item truncation window to UTF-8 character boundaries.
-  The start and continuation mask is computed on the raw byte row before
-  BOS/EOS injection. Alignment needs a single byte-encoded `x` column; both the
-  config validator and the dataset constructor enforce it.
-- The Engine checkpoints an interval epoch after the scheduler step and before
-  the eval pass, so a stopping epoch keeps its checkpoint and a resume starts
-  at the next epoch.
-- Train and val metrics are reported and logged in their own phases, with a
-  tracker clear between them; early stopping and `top.*` still see the union.
+- **Bits-per-byte metric**: text runs log `{prefix}_bits_per_byte` for train and
+  val, next to perplexity and token accuracy.
+  <details>
+  <summary>Details</summary>
+
+  The value is a sum-reduced cross entropy over text tokens, divided by their
+  UTF-8 byte count. Special ids (BOS, EOS, PAD) are excluded from both the
+  numerator and the denominator. A token with zero bytes is masked out, so it
+  cannot inflate the ratio. The builtin `single_byte_level` tokenizer uses a
+  fast path, because each of its ids is exactly one byte.
+
+  </details>
+
+- **Text metric guard**: text metrics reject a loss they cannot read at
+  construction.
+  <details>
+  <summary>Details</summary>
+
+  The loss must be mean-reduced, and its `ignore_index` must equal the
+  tokenizer pad id. Before 0.7.0 these assumptions were implicit. A mismatch now
+  fails when the strategy is built, not in the logged numbers.
+
+  </details>
+
+- **UTF-8-aligned truncation**: `TextSequenceDatasetConfig.byte_align` moves
+  truncation edges to character boundaries, so a window does not split a
+  multi-byte character.
+  <details>
+  <summary>Details</summary>
+
+  The option takes `off`, `left`, `right`, or `both`. The default is `off`. A
+  byte starts a character unless it matches `0x80` to `0xBF`. Alignment needs a
+  single byte-encoded `x` column, and the config validator and the dataset
+  constructor both check it. A window that would contain no real bytes falls
+  back to the plain window.
+
+  ```python
+  TextSequenceDatasetConfig(byte_align="both")
+  ```
+
+  </details>
+
+- **Checkpoint before eval**: an interval checkpoint is written before the eval
+  pass, so a run that stops on that epoch keeps its checkpoint.
+  <details>
+  <summary>Details</summary>
+
+  The epoch order is now: train, scheduler step, checkpoint on the interval,
+  train metrics, eval and val metrics, then the early-stop check. A resume from
+  the stopping epoch starts at the next epoch. A crash during eval cannot lose
+  the interval checkpoint.
+
+  ```console
+  neurogen -e classification_example train --name run-2 --load-id <run-id> --load-epoch 5
+  ```
+
+  </details>
+
+- **Separate train and val phases**: train and val metrics are reported and
+  logged in their own phases, with a tracker clear between them.
+  <details>
+  <summary>Details</summary>
+
+  Each `mlflow.log_metrics` call now carries one phase's keys. Early stopping and
+  the `top.*` tags still see the merged metrics.
+
+  </details>
+
+Record: [plans/releases/0.7.0.md](plans/releases/0.7.0.md)
 
 ## 0.6.0
 
 Project-owned sweep specs and an early-stop rewrite.
 
-- `neurogen tune` reads its sweep spec from the project at
-  `<project>/<package>/config/tune.py`, not the builtin
-  `neurogen/config/tune.py`, which is removed. A sweep resolves the
-  experiment's module-level instance config from the project and raises on
-  inline config. `default_base_config` and `DEFAULT_SPEC_PATH` are gone;
-  `validate_sweep` and `render_config` require `base_config`.
-- `neurogen init` scaffolds `<package>/config/tune.py`. The `--examples`
-  variant carries an example `classification_example` sweep over `BATCH_SIZE`
-  and `LR`; the bare variant is empty. The example expands to four
-  combinations and can be checked with `neurogen -e classification_example
-  tune --dry-run`. The file is machine-local under the generated `.gitignore`
-  rule for `<package>/config/*.py`, so a fresh clone recreates it by re-running
-  `init`.
-- Early stopping re-judges the observed history against a per-refresh
-  `_ReferenceView` snapshot that reads each `(run, metric)` history once and
-  resolves selector selections once. The epoch-bounded modes judge every
-  epoch against its own baseline, so a reference that improves at a later step
-  no longer retroactively fails earlier epochs, and a missing re-sampled
-  baseline counts as passing.
-- The stopper traces baseline changes at INFO from the raw reference
-  snapshots, whether or not the run stops, and derives `baseline_moved` only
-  when the firing rule revised a past epoch. The live counter and its log
-  field are removed.
-- A failed reference refresh keeps the previous view and every cached
-  baseline in all modes. On resume, the stopper reads the current run's own
-  logged history once and merges unseen epochs so pre-resume epochs are
-  re-judged.
-- Missing reference sources warn once and can warn again after recovery.
-- Each epoch logs one INFO line per active rule with the current value, the
-  relative threshold, the reference value, the pass or fail verdict, and the
-  trailing failure count out of patience. The logged threshold is the absolute
-  cutoff used for the comparison.
-- Non-finite reference points (NaN and +/-inf) are ignored in every mode.
-- The train pipeline logs the `torch.compile` mode and `fullgraph` at INFO
-  instead of printing; the eval pipeline logs the same before compiling on
-  CUDA.
-- README expands the machine-settings reference and adds CLI apps and Sweeps
-  sections, with absolute links so PyPI can render it standalone.
+- **Sweep specs in the project**: `neurogen tune` reads its grid from
+  `<package>/config/tune.py`. The builtin spec is gone.
+  <details>
+  <summary>Details</summary>
+
+  A sweep needs a project, and it raises when the experiment has only inline
+  config. The grid is a `SWEEPS` mapping keyed by experiment name. Check a grid
+  without launching it:
+
+  ```console
+  neurogen -e classification_example tune --dry-run
+  ```
+
+  </details>
+
+- **Example sweep from init**: `neurogen init --examples` writes a sweep over
+  `BATCH_SIZE` and `LR`, which expands to four combinations.
+  <details>
+  <summary>Details</summary>
+
+  The bare `--no-examples` variant writes an empty spec. The file sits under the
+  generated `.gitignore` rule for `<package>/config/*.py`. A fresh clone gets it
+  back by re-running `neurogen init`.
+
+  </details>
+
+- **Epoch-bounded early stopping**: the epoch-bounded modes judge each epoch
+  against the reference baseline in force at that epoch.
+  <details>
+  <summary>Details</summary>
+
+  A reference run that improves at a later step no longer fails the whole
+  history and stops the run. The modes are `all_to_epoch`, `all_at_epoch`,
+  `align_to_best`, and `align_to_best_at_epoch`. A missing baseline counts as a
+  pass.
+
+  ```console
+  neurogen -e classification_example train --early-stop val_loss:p=5,t=0.05 --early-stop-mode all_to_epoch
+  ```
+
+  </details>
+
+- **Early-stop baseline changes**: a change in the reference runs or their
+  history is logged at INFO, whether or not the run stops.
+  <details>
+  <summary>Details</summary>
+
+  `reason=baseline_moved` appears only when the rule revised a past epoch in
+  that refresh. Otherwise the stop reason is `threshold`.
+
+  </details>
+
+- **Early-stop failure handling**: a failed reference refresh keeps the previous
+  view, and missing reference sources warn once.
+  <details>
+  <summary>Details</summary>
+
+  A failed refresh never stops a run by itself. When a resumed run starts, its
+  own logged history is merged in, so epochs before the resume point are judged
+  again. A source that recovers and then goes missing warns again.
+
+  </details>
+
+- **Per-epoch early-stop log**: each epoch logs one INFO line per active rule.
+  <details>
+  <summary>Details</summary>
+
+  The line gives the current value, the relative threshold, the reference value,
+  the pass or fail verdict, and the trailing failure count out of patience. The
+  logged threshold is the absolute cutoff used for the comparison. NaN and
+  infinite reference points are ignored in every mode.
+
+  </details>
+
+- **`torch.compile` logging**: the train pipeline logs the compile mode and
+  `fullgraph` at INFO, instead of printing them.
+  <details>
+  <summary>Details</summary>
+
+  The eval pipeline logs the same message before it compiles on CUDA. Before
+  0.6.0 it compiled without a message.
+
+  </details>
+
+Record: [plans/releases/archive/0.6.0.md](plans/releases/archive/0.6.0.md)
 
 ## 0.5.0
 
 Classification examples in `neurogen init`.
 
-- `neurogen init` now scaffolds two classification examples over a generated
-  `data/example` parquet: `classification_example` uses builtin components
-  only, and `custom_import_example` imports its strategy, model, and dataset
-  from local modules. The former text-generation `example` is gone.
-- The generated data is a single `data/example/data.parquet` (`id`, a
-  pre-tokenised `tokens` list, and a float binary `targets`), split train/val
-  by row id with distinct dataset names (`example_train`/`example_val`) so the
-  IPC caches no longer evict each other.
-- `neurogen init --examples/--no-examples` (default on) gates the example code
-  and data; `--no-examples` still writes the package directories with their
-  `__init__.py` files. `--no-gitignore` skips `.gitignore`.
-- An existing `.gitignore` is never overwritten: the neurogen defaults are
-  appended in a marked block after confirmation, or unconditionally with
-  `--force`, and a re-run replaces only that block. The block ignores
-  `<package>/config/*.py` while keeping `<package>/config/__init__.py`, with a
-  comment warning that a fresh clone therefore has no instance configs or
-  sample data until `init` is re-run.
-- The generated local `TinyScalarDataset` keeps the inherited
-  `TextScalarDataset` constructor so `with_config`/`with_window` copies work,
-  and takes `max_len`/`pad_token_id` from the example config instead of
-  hardcoding them. `TinyScalarDataset`, `TinyModel`, and
-  `TinyClassificationStrategy` carry tutorial docstrings for their inputs,
-  outputs, and dtypes.
-- Fix: `TextScalarDataset` selected a literal `y` column instead of
-  `config.y`, breaking any dataset whose target column has another name.
-- Added `collate_token_batches`, because `default_collate` cannot collate the
-  `TokenBatch` optional fields when they are `None` for every item.
+- **Two classification examples**: `init` writes `classification_example` and
+  `custom_import_example`, replacing the text-generation example.
+  <details>
+  <summary>Details</summary>
+
+  `classification_example` imports only builtin components. `custom_import_example`
+  imports its strategy, model, and dataset from local modules under the project
+  package. Run either one:
+
+  ```console
+  neurogen -e custom_import_example train --name demo --no-gpu
+  ```
+
+  </details>
+
+- **Generated sample data**: `data/example/data.parquet` holds `id`, `tokens`,
+  and a binary `targets` column.
+  <details>
+  <summary>Details</summary>
+
+  Both examples split the rows by id, with train and val as separate dataset
+  names, so their IPC caches do not evict each other. Targets are binary because
+  `ClassificationStrategy` expects a classification target.
+
+  </details>
+
+- **Examples flag**: `neurogen init --no-examples` writes the package and marker
+  without example code or data.
+  <details>
+  <summary>Details</summary>
+
+  The package directories still get their `__init__.py` files, so the bare
+  package imports. The flag defaults to on.
+
+  ```console
+  neurogen init demo --no-examples
+  ```
+
+  </details>
+
+- **`.gitignore` merge**: `init` appends its defaults to an existing `.gitignore`
+  instead of overwriting it.
+  <details>
+  <summary>Details</summary>
+
+  The defaults go in a block between `# --- neurogen defaults ... ---` lines.
+  Init asks before it appends, unless `--force` is set. A re-run replaces only
+  that block. `--no-gitignore` skips the file.
+
+  ```console
+  neurogen init demo --no-gitignore
+  ```
+
+  </details>
+
+- **Scalar target column**: `TextScalarDataset` reads the target column named in
+  its config.
+  <details>
+  <summary>Details</summary>
+
+  The dataset used to select a literal `y` column. A dataset whose target was
+  named `targets` failed at cache build. The fix keeps the `y` cache stem.
+
+  </details>
+
+- **Batch collation**: `collate_token_batches` collates a `TokenBatch` whose
+  optional fields are `None` for every item.
+  <details>
+  <summary>Details</summary>
+
+  `default_collate` cannot collate such fields. The function is re-exported from
+  `neurogen.data.datasets`.
+
+  </details>
+
+- **Tutorial modules**: the generated local modules carry docstrings for their
+  inputs, outputs, and dtypes, and they now work with `eval`.
+  <details>
+  <summary>Details</summary>
+
+  `TinyScalarDataset` keeps the inherited constructor, so `with_config` and
+  `with_window` copies work. Before this fix, `eval -e custom_import_example
+  --start-date ...` raised a `TypeError`. The dataset now takes `MAX_LEN` and
+  `PAD_TOKEN_ID` from the config module, so editing the config changes behaviour.
+
+  </details>
+
+Record: [plans/releases/archive/0.5.0.md](plans/releases/archive/0.5.0.md)
 
 ## 0.4.0
 
 A classification dataset, per-item cache fixes, and a dateless eval pass.
 
-- `TextScalarDataset` is the classification sibling of `TextSequenceDataset`:
-  it concatenates the requested token columns into `x` and reads a dedicated
-  `y` column, passed through a per-row `formatter` supplied at construction
-  (`cast_scalar_target` by default, `ThresholdTargetFormater` for binary
-  labels). It returns a `TokenBatch` for `ClassificationStrategy`, and
-  `offset`/`theta`/`weights` are absent.
-- `TextSequenceDataset` drops `theta`, `weights`, and `return_date`, which
-  were stored but never read, and its docstrings now describe sequence-target
-  training rather than classification.
-- The dataset IPC cache manifest excludes `max_len` and `offset`, which are
-  applied in `__getitem__`, so a truncation-only change no longer rebuilds the
-  cache. `truncate_method="drop"` still records `drop_max_len` because it
-  filters rows during the build.
-- `neurogen eval` runs a single pass over the whole validation split when
-  `--start-date` is omitted, reusing the experiment's `val_loader` and logging
-  `exports/full`; `--interval`/`--end-date` now require `--start-date`.
-- `Engine.eval_epoch` calls `strategy.showcase` once at the start of the pass,
-  before the validation loop, and the hook's convention is documented in
-  `docs/training.md`.
-- Checkpoint processors expose `get_filesize` and the local/MLflow save logs
-  include the file size; `S3CheckpointProcessor.get_filesize` is a documented
-  stub.
-- Added `docs/design/naming-conventions.md` for dataset, batch, and strategy
-  names.
+- **`TextScalarDataset`**: a classification dataset that reads its target from a
+  dedicated `y` column.
+  <details>
+  <summary>Details</summary>
+
+  `TextSequenceDataset` derives its target from the input, so it cannot serve a
+  classifier. The target passes through a per-row `formatter`. The default is
+  `cast_scalar_target`. For binary labels, use `ThresholdTargetFormater`:
+
+  ```python
+  ThresholdTargetFormater(theta=0.5)
+  ```
+
+  Formatters must be picklable, because the dataset is sent to DataLoader workers
+  and to Modal.
+
+  </details>
+
+- **Smaller sequence dataset**: `weights`, `return_date`, and `theta` are gone
+  from `TextSequenceDataset`.
+  <details>
+  <summary>Details</summary>
+
+  None of the three was read by the sequence path. Experiments that set them
+  must drop them. The dataset also no longer claims to be a classifier. Its
+  target is the input shifted by `offset`.
+
+  </details>
+
+- **Cache keys**: `max_len` and `offset` no longer change the dataset cache.
+  <details>
+  <summary>Details</summary>
+
+  Both are applied in `__getitem__`, so changing them does not rebuild the frame.
+  `truncate_method="drop"` still records `drop_max_len`, because it filters rows
+  during the build.
+
+  </details>
+
+- **Single-pass eval**: `neurogen eval` runs once over the validation split when
+  `--start-date` is omitted.
+  <details>
+  <summary>Details</summary>
+
+  The pass logs under `exports/full`. The window flags need a start date:
+  `--interval` and `--end-date` are rejected without `--start-date`.
+
+  ```console
+  neurogen -e classification_example eval
+  neurogen -e classification_example eval --start-date 2020-01-01 --interval 1
+  ```
+
+  </details>
+
+- **Showcase at eval start**: a strategy's `showcase` hook runs once, before the
+  validation loop.
+  <details>
+  <summary>Details</summary>
+
+  The hook signature is `showcase(*, dataset, epoch=None)`. It runs before the
+  loop, so the artifact is written even if the validation loop fails.
+
+  </details>
+
+- **Checkpoint size in logs**: each checkpoint save logs its file size.
+  <details>
+  <summary>Details</summary>
+
+  The S3 processor's `get_filesize` raises `NotImplementedError` for now. A
+  remote object has no local file to stat.
+
+  </details>
+
+- **Naming conventions**: datasets, batches, and strategies follow one pattern.
+  <details>
+  <summary>Details</summary>
+
+  The rule is `{input}_{output}` for datasets and batches, and a task name for
+  strategies. See [docs/design/naming-conventions.md](docs/design/naming-conventions.md).
+
+  </details>
+
+Record: [plans/releases/archive/0.4.0.md](plans/releases/archive/0.4.0.md)
 
 ## 0.3.0
 
-Right-context offset targets and tail token metrics. The offset target now
-borrows the tokens to the right of the input window instead of padding its
-tail, and the text-sequence strategy scores the last token and the offset
-region.
+Right-context offset targets and tail token metrics.
 
-- `TextSequenceDataset` selects the target from the source before truncating
-  `x`, so `y[j] = x[ind + offset + j]` reads real context to the right of the
-  window. A source that runs out, or a `truncate=False` copy, still pads or
-  shortens the target.
-- The batch no longer carries the offset. `Strategy` and `BaseStrategy` gain a
-  `bind_dataset` hook, and `Engine` calls it before each train and eval pass so
-  `TextSequenceStrategy` can read `dataset.offset`. Padded-tail inference
-  remains a fallback.
-- `random_truncation_offset` draws the start from
-  `[min_len, length - max_len - offset]`, reserving room for the shifted
-  target; it returns the floor `min_len` when the interval is empty.
-- `TextSequenceStrategy` logs `<split>_last-token-accuracy`, and
-  `<split>_offset-tokens-accuracy` when the offset is positive.
-- `TextSequenceDatasetConfig.min_length` is renamed to `min_len` and defaults
-  to `2`; `apply_min_length` becomes `apply_min_len`.
-- `neurogen init` scaffolds a `config/` package with `config/example.py`, and
-  `resolve_experiment` resolves a project experiment's config as
-  `<package>.config.<stem>`.
-- `neurogen.__version__` comes from the installed distribution metadata only.
-  Importing an uninstalled checkout raises a clear `ImportError` instead of
-  falling back to a second version literal.
+- **Offset targets read right context**: the target window starts `offset`
+  tokens after the input window, so it uses real tokens instead of padding.
+  <details>
+  <summary>Details</summary>
+
+  The target is `y[j] = x[ind + offset + j]`. Before 0.3.0 the target came from
+  the already padded input, so the last `offset` positions were pad whenever a
+  window reached the end of its source. A source that runs out still pads, so
+  short rows behave as before.
+
+  </details>
+
+- **Random start reserves room**: the random truncation start leaves room for
+  the shifted target.
+  <details>
+  <summary>Details</summary>
+
+  The start is drawn from `[min_len, length - max_len - offset]`. If the interval
+  is empty, the start is `min_len`. The draw is still a pure function of the seed,
+  epoch, and index, so resume stays deterministic.
+
+  </details>
+
+- **`min_length` renamed to `min_len`**: the knob matches `max_len`, and its
+  default is now 2.
+  <details>
+  <summary>Details</summary>
+
+  The shortest kept row is BOS plus one token. Rows with no target beyond the
+  first token no longer add noise to training or the new tail metrics.
+
+  ```python
+  TextSequenceDatasetConfig(min_len=2)
+  ```
+
+  </details>
+
+- **Tail token metrics**: text training logs two accuracies for the end of each
+  row.
+  <details>
+  <summary>Details</summary>
+
+  `<split>_last-token-accuracy` scores the final real target. Padding gaps are
+  skipped. `<split>_offset-tokens-accuracy` scores the last `offset` predicted
+  tokens, and it is logged only when the offset is positive.
+
+  </details>
+
+- **Project config modules**: `init` writes a `config/` package for instance
+  settings.
+  <details>
+  <summary>Details</summary>
+
+  In 0.3.0, `init` wrote `config/example.py`, and the example experiment imported
+  it with `from <package>.config.example import *`. From 0.5.0, each example has a
+  config module named after it, so `--config-file` can override one module for one
+  run.
+
+  </details>
+
+- **Version from metadata**: `neurogen.__version__` reads the installed
+  distribution.
+  <details>
+  <summary>Details</summary>
+
+  Importing an uninstalled checkout raises an `ImportError`. Before 0.3.0 the
+  package fell back to a second version literal.
+
+  </details>
+
+Record: [plans/releases/archive/0.3.0.md](plans/releases/archive/0.3.0.md)
 
 ## 0.2.0
 
 Deterministic resume. A resumed run continues the original random streams
 instead of restarting from the experiment seed.
 
-- Checkpoints carry the main-process RNG state (torch CPU and CUDA, python
-  `random`, numpy) in a new optional `Checkpoint.rng` field, captured at save
-  time and restored before `Engine.fit`, so sampler order and dropout continue
-  where the run left off.
-- `Checkpoint.rng` defaults to `None`, so checkpoints written before the field
-  existed still load. Such a resume restarts sampling from the base seed and
-  logs a warning.
-- Each DataLoader gets a dedicated `torch.Generator`, so the multiprocessing
-  `_base_seed` draw stays out of the global RNG and a resume does not shift the
-  sampler stream by one draw.
-- `TextSequenceDataset` derives the `truncate_method="random"` offset from
-  `(trunc_seed, epoch, sample index)` instead of a per-worker global draw. The
-  engine calls `Dataset.set_epoch` before each epoch and shares the epoch with
-  persistent workers through a `multiprocessing.Value`, so worker RNG state is
-  not captured.
-- `trunc_seed` propagates to the copies returned by `with_bounds` and
-  `with_config`.
-- A resume logs the run id, checkpoint epoch, start epoch, seed, and whether
-  the checkpoint carried RNG state.
+- **Resume restores RNG state**: checkpoints store the random state, and a
+  resume restores it before training continues.
+  <details>
+  <summary>Details</summary>
+
+  The state covers the torch CPU and CUDA streams, Python `random`, and numpy.
+  It goes in a new optional `Checkpoint.rng` field. Checkpoints without the field
+  still load, and a resume from one restarts sampling from the base seed with a
+  warning. A CUDA state is restored only when the device count matches. Resume
+  with `--load-id` and `--load-epoch`:
+
+  ```console
+  neurogen -e classification_example train --name run-2 --load-id <run-id> --load-epoch 3
+  ```
+
+  </details>
+
+- **Loader RNG isolation**: each DataLoader gets its own `torch.Generator`.
+  <details>
+  <summary>Details</summary>
+
+  A DataLoader draws its base seed from the global torch RNG when it builds a
+  worker iterator. A resume builds a new iterator, so the draw would shift the
+  sampler stream by one step. The dedicated generator keeps the global stream
+  unchanged.
+
+  </details>
+
+- **Random truncation by epoch**: the random truncation offset depends on the
+  seed, the epoch, and the sample index.
+  <details>
+  <summary>Details</summary>
+
+  The engine calls `set_epoch` before each epoch, and persistent workers read the
+  shared epoch value. Worker RNG state is not captured. The offset uses a stable
+  hash, so it does not change across platforms or Python versions.
+
+  </details>
+
+- **Resume logging**: a resume logs the run id, the checkpoint epoch, the start
+  epoch, the seed, and whether the checkpoint carried RNG state.
+  <details>
+  <summary>Details</summary>
+
+  Use these lines to confirm which run and epoch a resume started from.
+
+  </details>
+
+Record: [plans/releases/archive/0.2.0.md](plans/releases/archive/0.2.0.md)
 
 ## 0.1.0
 
-First public release, published to PyPI as `neurogen`.
+The first public release, on PyPI as `neurogen`.
 
-- The distribution and the import name are both `neurogen`. `pip install
-  neurogen` installs exactly one top-level package and the `neurogen` console
-  script; `python -m neurogen` runs the same CLI.
-- `import neurogen` and `import neurogen.cli` do not import torch,
-  transformers, mlflow, seaborn, or sklearn, so the CLI stays fast and a
-  machine without torch can still build and dispatch a Modal runtime.
-- Builtin models, datasets, strategies, tokenisers, losses, and experiments
-  are available out of the box and load from the installed package.
-- `neurogen init [NAME]` generates a real importable project with a
-  `neurogen.toml` marker, a package, an example experiment, and config
-  defaults. It runs no `git init` and no `pip install`.
-- Local runs reach builtin and user components by direct Python import: no
-  plugin registry and no editable install. `--project PATH` selects a project;
-  experiments resolve as `name`, `pkg.mod.name`, `neurogen:name`, or a
-  `path/to/file.py`.
-- `neurogen deploy` builds a builtin-only Modal image from a locally built
-  wheel and shells out to the Modal CLI. Packaging a user project into the
-  image is not part of 0.1.
-- Python support is 3.12 and 3.13, at `requires-python = ">=3.12,<3.14"`.
-- Forgejo Actions CI runs the suite on both supported interpreters, smokes an
-  installed wheel from a clean venv, guards the version against the last
-  release on every pull request and main push, and publishes a `v*` tag to
-  PyPI with twine.
+- **One package and one script**: `pip install neurogen` installs one top-level
+  package and the `neurogen` console script.
+  <details>
+  <summary>Details</summary>
+
+  The distribution name and the import name are both `neurogen`. `python -m
+  neurogen` runs the same CLI.
+
+  ```console
+  pip install neurogen
+  python -m neurogen --help
+  ```
+
+  </details>
+
+- **Light CLI import**: `import neurogen` and `import neurogen.cli` do not load
+  torch, transformers, MLflow, seaborn, or sklearn.
+  <details>
+  <summary>Details</summary>
+
+  A machine without torch can still build and dispatch a Modal run.
+
+  </details>
+
+- **Builtins from the package**: models, datasets, strategies, tokenisers,
+  losses, and experiments load from the installed package.
+  <details>
+  <summary>Details</summary>
+
+  The builtin experiments run with no project.
+
+  ```console
+  neurogen -e neurogen:rhlm train -s smoke --no-gpu
+  ```
+
+  </details>
+
+- **Project scaffold**: `neurogen init [NAME]` creates an importable project.
+  <details>
+  <summary>Details</summary>
+
+  The project has a `neurogen.toml` marker, a package, an example experiment,
+  and config defaults. `init` runs no `git init` and no `pip install`.
+
+  ```console
+  neurogen init demo
+  ```
+
+  </details>
+
+- **Direct imports and experiment forms**: local runs import components by Python
+  path, with no plugin registry and no editable install.
+  <details>
+  <summary>Details</summary>
+
+  `--project PATH` selects a project. `-e` accepts a name, a dotted module,
+  `neurogen:name`, or a path to a `.py` file.
+
+  </details>
+
+- **Modal deploy**: `neurogen deploy` builds a builtin-only image from a local
+  wheel.
+  <details>
+  <summary>Details</summary>
+
+  The deploy command calls the Modal CLI. A user project is not packaged into the
+  image in 0.1.0.
+
+  ```console
+  neurogen deploy --wheel PATH
+  ```
+
+  </details>
+
+- **Python support**: 3.12 and 3.13, with `requires-python = ">=3.12,<3.14"`.
+  <details>
+  <summary>Details</summary>
+
+  The constraint is set in `pyproject.toml`. Python 3.14 is not supported yet.
+
+  </details>
+
+- **CI and publishing**: Forgejo Actions runs the test suite on both Python
+  versions and publishes `v*` tags to PyPI.
+  <details>
+  <summary>Details</summary>
+
+  CI also smokes an installed wheel from a clean venv, and it guards the version
+  against the last release on every pull request and main push. Publishing uses
+  twine.
+
+  </details>
+
+Record: [plans/releases/archive/0.1.0.md](plans/releases/archive/0.1.0.md)
