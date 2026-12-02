@@ -167,7 +167,23 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         super().__init__(config)
         model_cfg = getattr(self.model, "cfg", None)
         t_name = getattr(model_cfg, "tokenizer_name", "openai/gpt-oss-120b")
+        self.tokenizer_ref = t_name
         self.tokenizer = load_tokenizer(t_name)
+
+        _validate_loss_config(self.loss_fn, self.tokenizer)
+
+        # Bits-per-byte support. Special ids (BOS/EOS/PAD) are masked to the
+        # loss's ignore id before the metric CE, so they must not count toward
+        # the byte denominator either: ``bytes_per_token`` is zero for them.
+        self._metric_ce = _MetricCrossEntropy(ignore_index=self.loss_fn.ignore_index)
+        self._special_token_ids = torch.tensor(
+            sorted(int(i) for i in self.tokenizer.all_special_ids),
+            dtype=torch.long,
+            device=self.device,
+        )
+        self.bytes_per_token = _build_bytes_per_token(
+            self.tokenizer, byte_level=_is_byte_level_tokenizer(t_name)
+        ).to(self.device)
 
         self.rouge = rouge_scorer.RougeScorer(
             ["rouge1", "rouge2", "rougeL"],
