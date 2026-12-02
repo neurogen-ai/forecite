@@ -342,10 +342,15 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         the sum and the byte denominator (they are zero in
         ``bytes_per_token``). The denominator is the batch's UTF-8 byte count.
         """
+        byte_lens = self.bytes_per_token[batch.y]
         specials = torch.isin(batch.y, self._special_token_ids)
-        excluded = ~mask | specials
-        targets = batch.y.masked_fill(excluded, self._metric_ce.ignore_index)
-        n_bytes = int(self.bytes_per_token[batch.y][mask].sum().item())
+        # Exclude from the CE exactly the positions excluded from the byte
+        # count: padding, specials, and any token that carries no text bytes
+        # (a None/empty decode in the general path). Otherwise a zero-byte
+        # token would contribute CE with no bytes and inflate the metric.
+        metric_mask = mask & ~specials & (byte_lens > 0)
+        targets = batch.y.masked_fill(~metric_mask, self._metric_ce.ignore_index)
+        n_bytes = int(byte_lens[metric_mask].sum().item())
         if n_bytes == 0:
             return
         with torch.no_grad():
