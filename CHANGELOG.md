@@ -7,8 +7,21 @@ Pre-0.1 history is in
 
 ## 0.7.0
 
-Bits-per-byte text metrics, UTF-8-aligned truncation, and a durable checkpoint
-order.
+Text metrics from an owned CE, UTF-8-aligned truncation, and a durable
+checkpoint order.
+
+- **Independent perplexity**: `{prefix}_perplexity` comes from a mean-reduced
+  cross entropy computed in the strategy, not from the optimisation loss.
+  <details>
+  <summary>Details</summary>
+
+  `_MetricCrossEntropy` recomputes cross entropy from the same logits, with each
+  reduction fixed in its own method: `mean` for perplexity and `sum` for the
+  bits-per-byte numerator. Its ignore id is the tokenizer pad id, so the
+  optimisation loss may use any reduction or ignore id. The metric follows the
+  target mask, and its tracker weight stays the target-token count.
+
+  </details>
 
 - **Bits-per-byte metric**: text runs log `{prefix}_bits_per_byte` for train and
   val, next to perplexity and token accuracy.
@@ -22,17 +35,6 @@ order.
   both the numerator and the denominator. A token with zero bytes is masked out,
   so it cannot inflate the ratio. The builtin `single_byte_level` tokenizer uses
   a fast path, because each of its ids is exactly one byte.
-
-  </details>
-
-- **Text metric guard**: text metrics reject a loss they cannot read at
-  construction.
-  <details>
-  <summary>Details</summary>
-
-  The loss must be mean-reduced, and its `ignore_index` must equal the
-  tokenizer pad id. Before 0.7.0 these assumptions were implicit. A mismatch now
-  fails when the strategy is built, not in the logged numbers.
 
   </details>
 
@@ -97,14 +99,13 @@ order.
   Corrections: the data pipeline documents tokenise output as
   `pl.List(pl.UInt16)`, the type the code has written since 0.1.0. The apps
   reference documents the compile default and the empty-value behaviour of its
-  flags.
+  flags. The text metric section describes the strategy-owned CE instead of a
+  loss contract.
 
   </details>
 
 ### Breaking changes
 
-- Constructing a `TextSequenceStrategy` raises when its loss is not mean-reduced,
-  or when its `ignore_index` is not the tokenizer pad id.
 - A `TextSequenceDatasetConfig` with `byte_align` other than `off` and more than
   one `x` column raises. The `off` path is unchanged.
 - Train and val metrics arrive in two `log_metrics` calls per epoch, at the same
@@ -119,7 +120,9 @@ order.
 - The bits-per-byte table decodes the whole vocabulary at dataset construction,
   which costs time on large tokenizers. A dataset without `tokenizer_name` has
   no byte table, so the strategy skips the metric for its batches.
-- A loss with a different reduction or `ignore_index` is rejected, not measured.
+- Perplexity is recomputed from the logits rather than read from the
+  optimisation loss, so it costs one extra CE pass per batch. It covers the
+  target mask, including BOS/EOS; bits-per-byte excludes specials.
 
 Record: [plans/releases/0.7.0.md](plans/releases/0.7.0.md)
 
