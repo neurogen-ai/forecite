@@ -242,13 +242,26 @@ Their configs carry the knobs a run needs:
 
 - columns: `x` (token columns), `id_col`, `meta_cols`, `filter`
 - padding and truncation: `max_len`, `pad_token_id`, `pad`, `truncate`,
-  `truncate_method`, `min_len`, `add_special_tokens`, `tokenizer_name`
+  `truncate_method`, `min_len`, `byte_align`, `add_special_tokens`,
+  `tokenizer_name`
 - temporal windowing: `time_col`, `t_start`, `t_end`
 - sampling: `subsample`
 - outputs: `return_id`; `TextSequenceDataset` adds `offset` and does not take
   `y` (its target is the offset view of the input). `TextScalarDataset` adds
   `y`, uses the constructor `formatter` instead of a `theta` config field, and
   does not take `offset`.
+
+`byte_align` (`off`, `left`, `right`, `both`; default `off`) aligns the
+per-item truncation window to UTF-8 character boundaries, so a multi-byte
+character is not cut in half. `left` rounds the start up to the next character,
+`right` pulls the end back to the current character's lead byte and shifts the
+start left to keep the window full, and `both` may return a shorter window and
+pad the tail. The start and continuation mask is computed on the raw bytes
+before BOS/EOS injection, so special ids are boundaries rather than
+continuations. Only a byte-encoded (`pl.Binary`) column can be aligned, and only
+one source column, because the cached column concatenates `x` and a boundary
+between columns is not a character edge. Alignment reworks the window at read
+time and does not change the cached frame.
 
 `with_window(t_start=..., t_end=...)` returns a copy over the same source with
 updated time bounds. Eval's sliding windows require that method through the

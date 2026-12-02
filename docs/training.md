@@ -141,6 +141,10 @@ construction. The contract is the `Strategy` protocol in `base.py`
 - **`ClassificationStrategy`** - the concrete binary-classification strategy.
   Batch layout protocol: `(id, x, y, mask, weight)` tensors; model output must
   expose `.logits` and `.probs`.
+- **`TextSequenceStrategy`** - the autoencoder strategy for `TextSequenceBatch`.
+  The model output must expose `.logits`. It logs per-batch perplexity, token
+  accuracy, bits-per-byte, and tail accuracies, and owns the validation
+  showcase panel.
 
 Its training step does: stash targets in the tracker, move batch to device under
 the CUDA stream, forward, compute loss, divide by `accumulation_steps`, backward,
@@ -150,6 +154,29 @@ partial step of the epoch). The forward and loss run inside
 it. Loss and detached logits/probs go into the tracker; per-batch loss is also
 logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
 the same numerics context, with `val_*` prefixes.
+
+### Text metrics and bits-per-byte
+
+`TextSequenceStrategy` logs `{prefix}_perplexity`, `{prefix}_token_accuracy`,
+`{prefix}_bits_per_byte`, and, when the target has an offset tail,
+`{prefix}_offset-tokens-accuracy`, from the logits of each step. The corpus
+metrics (ROUGE, BLEU) are validation-only and scored by the tracker at the
+epoch boundary.
+
+`{prefix}_bits_per_byte` is the summed cross entropy over the batch's text
+tokens divided by their UTF-8 byte count. The denominator is a per-vocabulary-id
+byte table built once at strategy construction: the special ids are zero, the
+builtin `single_byte_level` layout assigns one byte to ids `0..255`, and every
+other token is decoded and measured. The numerator comes from a metric-only,
+sum-reduced cross entropy over the same logits, because the training loss is
+mean-reduced. One mask (real target, not special, non-zero byte length) drives
+both the numerator and the denominator, so a zero-byte token cannot add cross
+entropy without bytes, and a batch with no text bytes logs nothing.
+
+The strategy validates its loss once in the constructor: the reduction must be
+`mean` and the `ignore_index` must equal the tokenizer pad id. Perplexity is
+`exp(loss)` and the target mask is `y != pad`, so a loss outside that contract
+would make the inline metrics meaningless; the constructor raises instead.
 
 ### The `showcase` hook
 

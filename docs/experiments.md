@@ -67,7 +67,10 @@ Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
 4. **Model** via its `.config(...)` constructor, then instantiate with
    `runtime.device` and the declared dtype (`NUMERICS.torch_dtype`).
 5. **Loss + tracker**, matched to task type (e.g.
-   `BinaryCrossEntropyLoss` + `BinaryClassificationTracker`).
+   `BinaryCrossEntropyLoss` + `BinaryClassificationTracker`). A
+   `TextSequenceStrategy` additionally requires a mean-reduced loss whose
+   `ignore_index` is the tokenizer pad id; the strategy raises at construction
+   otherwise.
 6. **Strategy.** `ClassificationStrategy` (or regression variants) wrapping a
    `StrategyConfig`: model, loss, tracker, `AdamWSpec`, scheduler spec, CUDA
    stream context (use `nullcontext()` on CPU), accumulation steps,
