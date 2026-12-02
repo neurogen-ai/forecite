@@ -5,12 +5,19 @@ from typing import Protocol, TypeVar, cast
 
 import mlflow
 import torch
+import torch.nn.functional as F
 from rouge_score import rouge_scorer
 from torch import Tensor
 
 # from torchviz import make_dot
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.tokenisers import load_tokenizer
+from neurogen.data.tokenisers import (
+    BYTE_VOCAB_SIZE,
+    TOKENIZER_NAME,
+    is_builtin_tokenizer,
+    load_tokenizer,
+)
+from neurogen.data.tokenisers.ref import parse_tokeniser_ref
 from neurogen.training.tracking.text_showcase import (
     ComparisonRow,
     ShowcaseConfig,
@@ -53,6 +60,96 @@ def _batch_size(batch: TextSequenceBatch) -> int:
     """
     seq = batch.x if hasattr(batch, "x") else batch.emb  # type: ignore[attr-defined]
     return int(seq.shape[0])
+
+
+def _is_byte_level_tokenizer(reference: str) -> bool:
+    """True when ``reference`` names the builtin single-byte-level tokenizer.
+
+    Only that tokenizer maps token id ``i`` to UTF-8 byte ``i`` for ``i`` in
+    ``0..255``; every other tokenizer needs its tokens decoded to measure a
+    byte length. Detection is by the recorded reference rather than the
+    tokenizer object, whose ``name_or_path`` is empty for the code-assembled
+    builtin. Both the undashed name and its dashed alias are accepted.
+    """
+    if not is_builtin_tokenizer(reference):
+        return False
+    name = parse_tokeniser_ref(reference).name
+    return name in {TOKENIZER_NAME, TOKENIZER_NAME.replace("_", "-")}
+
+
+def _build_bytes_per_token(tokenizer, *, byte_level: bool) -> Tensor:
+    """UTF-8 byte length of every vocabulary id, specials zeroed.
+
+    The table is the bits-per-byte denominator: special tokens (BOS/EOS/PAD)
+    carry no text bytes and must not count. ``byte_level`` selects the builtin
+    layout where ids ``0..255`` are exactly one byte each; decoding a lone
+    byte-level token yields U+FFFD and would overcount, so that path assigns
+    the known length instead. Every other token is decoded and its UTF-8
+    length measured.
+    """
+    special_ids = [int(i) for i in tokenizer.all_special_ids]
+    largest_special = max(special_ids, default=-1)
+    vocab_size = max(len(tokenizer), largest_special + 1)
+    table = torch.zeros(vocab_size, dtype=torch.long)
+    if byte_level:
+        table[:BYTE_VOCAB_SIZE] = 1
+    else:
+        for token_id in range(len(tokenizer)):
+            if token_id in special_ids:
+                continue
+            token = tokenizer.convert_ids_to_tokens(token_id)
+            if token is None:
+                continue
+            text = tokenizer.convert_tokens_to_string([token])
+            table[token_id] = len(text.encode("utf-8"))
+    for special_id in special_ids:
+        table[special_id] = 0
+    return table
+
+
+class _MetricCrossEntropy:
+    """Metric-only sum-reduced cross entropy for the bits-per-byte numerator.
+
+    The training ``loss_fn`` is mean-reduced and keeps BOS/EOS, so its value
+    cannot be divided by a byte count. This recomputes the *summed* nats over
+    the text tokens using the same logits. It is metric-only: no parameters,
+    never used for backward.
+    """
+
+    def __init__(self, ignore_index: int) -> None:
+        self.ignore_index = ignore_index
+
+    def __call__(self, logits: Tensor, targets: Tensor) -> Tensor:
+        return F.cross_entropy(
+            logits.view(-1, logits.size(-1)).to(dtype=torch.float32),
+            targets.view(-1),
+            ignore_index=self.ignore_index,
+            reduction="sum",
+        )
+
+
+def _validate_loss_config(loss_fn, tokenizer) -> None:
+    """Reject a loss the inline text metrics cannot interpret.
+
+    Perplexity is ``exp(loss)`` and the bits-per-byte numerator is a sum over
+    the target mask, so the loss must be mean-reduced and must ignore exactly
+    the tokenizer's pad id (the target mask is ``y != pad``). Checked once in
+    the constructor, never per batch.
+    """
+    reduction = getattr(loss_fn, "reduction", "mean")
+    if reduction != "mean":
+        raise ValueError(
+            "text metrics assume a mean-reduced loss (perplexity = exp(loss)); "
+            f"got reduction={reduction!r}"
+        )
+    ignore_index = getattr(loss_fn, "ignore_index", None)
+    pad_token_id = tokenizer.pad_token_id
+    if ignore_index != pad_token_id:
+        raise ValueError(
+            "text metrics exclude padding with the loss's ignore_index, so it "
+            "must equal the tokenizer pad id; got "
+            f"ignore_index={ignore_index!r} and pad_token_id={pad_token_id!r}"
+        )
 
 
 class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
