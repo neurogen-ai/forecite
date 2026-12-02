@@ -36,6 +36,7 @@ def _dataset_for_row(
     ds.pad_value = pad_value
     ds.truncate = truncate
     ds.truncate_method = truncate_method
+    ds.byte_align = "off"
     ds.trunc_seed = 0
     ds.epoch_counter = multiprocessing.Value("i", 0)
     ds.offset = offset

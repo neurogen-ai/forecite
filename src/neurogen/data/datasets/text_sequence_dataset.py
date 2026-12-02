@@ -13,7 +13,7 @@ import multiprocessing
 from datetime import date
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Self, override
+from typing import Any, Literal, Self, override
 
 import polars as pl
 import torch
@@ -61,6 +61,12 @@ class TextSequenceDatasetConfig(BaseModel):
     pad: bool = True
     truncate: bool = True
     truncate_method: TruncateMethod = "truncate"
+    # UTF-8 character-boundary alignment for the per-item truncation window.
+    # ``off`` keeps the historical byte-exact window; ``left``/``right`` align
+    # one edge; ``both`` aligns both and may return a window shorter than
+    # ``max_len`` (the tail is padded). Requires a single byte-encoded ``x``
+    # column; see ``align_window`` for the exact rule.
+    byte_align: Literal["off", "left", "right", "both"] = "off"
     min_len: int = 2
     offset: int = 0
     name: str
@@ -89,10 +95,103 @@ class TextSequenceDatasetConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _require_single_byte_column_for_alignment(self) -> Self:
+        """Reject multi-column byte alignment (concatenation blurs boundaries).
+
+        The cached ``x`` column is ``pl.concat_list(self.x)``, so several
+        byte-encoded source columns are joined into one blob and a window edge
+        between columns is not a character edge. Alignment is only defined for
+        a single source column; the byte-encoded dtype is checked later, once
+        the cached schema is known.
+        """
+        if self.byte_align != "off" and len(self.x) > 1:
+            raise ValueError(
+                f"{self.name}: byte_align={self.byte_align!r} requires a "
+                f"single x column; got {self.x}"
+            )
+        return self
+
 
 def is_byte_encoded(dtype: pl.DataType) -> bool:
     """True when ``dtype`` is a raw-byte column (``pl.Binary`` or a list of it)."""
     return dtype == pl.Binary or dtype == pl.List(pl.Binary)
+
+
+def _next_start_index(is_start: Tensor, start: int) -> int:
+    """First index ``>= start`` that begins a character, or ``n`` if none.
+
+    A valid UTF-8 character is at most four bytes, so the scan crosses at most
+    three continuation bytes; malformed input falls back to the sequence end
+    instead of looping forever.
+    """
+    n = int(is_start.numel())
+    idx = max(start, 0)
+    while idx < n and not bool(is_start[idx]):
+        idx += 1
+    return idx
+
+
+def _previous_start_index(is_start: Tensor, end: int) -> int:
+    """Last index ``<= end`` that begins a character (its lead byte).
+
+    ``end`` is a continuation byte, so the scan walks back over at most three
+    continuation bytes to the character's lead.
+    """
+    n = int(is_start.numel())
+    idx = max(min(end, n - 1), 0)
+    while idx > 0 and not bool(is_start[idx]):
+        idx -= 1
+    return idx
+
+
+def align_window(
+    *,
+    n: int,
+    ind: int,
+    max_len: int,
+    start_floor: int,
+    mode: str,
+    is_start: Tensor,
+) -> tuple[int, int]:
+    """Truncation window ``[start, end)`` aligned to UTF-8 character edges.
+
+    ``is_start[i]`` is True where token ``i`` begins a character (or is a
+    special-token boundary, so BOS/EOS never look like continuations). ``ind``
+    is the drawn start (0 for ``truncate``, the random offset otherwise) and
+    ``start_floor`` is the lowest start the caller allows (``min_len`` for the
+    random method, else 0). ``mode`` is ``byte_align``:
+
+    - ``off``: the historical window ``[ind, ind + max_len)``.
+    - ``left``: round ``ind`` up to the next character start; the right edge
+      may still split a character.
+    - ``right``: pull the right edge back off a split character, then shift
+      the start left to keep the window full (clamped to ``start_floor``).
+    - ``both``: align both edges; the window may be shorter than ``max_len``.
+
+    A degenerate alignment that would empty the window (``max_len`` smaller
+    than the character at ``ind``) falls back to the plain window so a sample
+    is never entirely padding.
+    """
+    if mode == "off":
+        return ind, min(ind + max_len, n)
+
+    if mode in ("left", "both"):
+        ind = _next_start_index(is_start, ind)
+
+    end = min(ind + max_len, n)
+    if mode in ("right", "both") and end < n and not bool(is_start[end]):
+        end = _previous_start_index(is_start, end)
+        if mode == "right":
+            # Keep the window full by moving its start left, but never below
+            # the caller's floor.
+            ind = max(end - max_len, start_floor, 0)
+
+    if end <= ind:
+        # ``max_len`` is smaller than the character at ``ind``; keep the sample
+        # non-empty rather than emitting an all-padding window.
+        return ind, min(ind + max_len, n)
+    return ind, end
 
 
 def validate_special_token_dtype(
@@ -118,6 +217,7 @@ def validate_special_token_dtype(
 CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
     "truncate",
     "truncate_method",
+    "byte_align",
     "silent",
     "max_len",
     "offset",
@@ -145,6 +245,8 @@ def cache_manifest(
     limit is recorded as ``drop_max_len`` only in that case (otherwise a
     changed ``max_len`` would serve a frame dropped at the old limit).
     ``offset`` is only read in ``__getitem__`` and never shapes the frame.
+    ``byte_align`` is likewise a per-item truncation rule, so it reworks the
+    window at read time rather than the cached frame.
     ``pad``/``pad_token_id`` are already excluded by ``POST_CACHE_FIELDS``, so
     the ``pad=False`` copy also matches.
     """
@@ -211,6 +313,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.return_id = config.return_id
         self.id_col = config.id_col
         self.subsample = config.subsample
+        self.byte_align = config.byte_align
 
         self.add_special_tokens = config.add_special_tokens
         self.bos_id: int | None = None
@@ -321,6 +424,11 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             add_special_tokens=config.add_special_tokens,
             name=config.name,
         )
+        if config.byte_align != "off" and not is_byte_encoded(x_dtype):
+            raise ValueError(
+                f"{config.name}: byte_align={config.byte_align!r} requires a "
+                f"byte-encoded x column; got {x_dtype}"
+            )
         self.as_tensor = tensor_extractor(x_dtype)
         self.as_tensor_id = (
             tensor_extractor(self.df_id.lazy().collect_schema()[self.id_col])
@@ -373,28 +481,54 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
         # the embedding lookup and the cross-entropy target both need an
         # integer type, so normalise every source to ``long``.
-        x: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
+        raw: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
+
+        # The alignment mask is computed on the RAW bytes, before BOS/EOS are
+        # injected, so the special-token ids never enter the start /
+        # continuation test. A UTF-8 continuation byte is ``0x80-0xBF``;
+        # every other byte starts a character.
+        if self.byte_align != "off":
+            raw_is_start = (raw & 0xC0) != 0x80
+        else:
+            raw_is_start = None
 
         if self.add_special_tokens:
             assert self.bos_id is not None and self.eos_id is not None
             x = torch.cat(
                 [
-                    x.new_full((1,), self.bos_id),
-                    x,
-                    x.new_full((1,), self.eos_id),
+                    raw.new_full((1,), self.bos_id),
+                    raw,
+                    raw.new_full((1,), self.eos_id),
                 ]
             )
+            if raw_is_start is None:
+                is_start = None
+            else:
+                # BOS/EOS are boundaries, never continuations, so a window
+                # edge that lands on one is already character-aligned.
+                is_start = torch.cat(
+                    [
+                        torch.ones(1, dtype=torch.bool),
+                        raw_is_start,
+                        torch.ones(1, dtype=torch.bool),
+                    ]
+                )
+        else:
+            x = raw
+            is_start = raw_is_start
+
+        n = int(x.size(0))
 
         # Pick the window start on the unpadded source so the input and its
         # offset target below are two views of the same tokens.
         ind: int = 0
-        if self.truncate and x.size(0) > self.max_len:
+        if self.truncate and n > self.max_len:
             if self.truncate_method == "random":
                 ind = random_truncation_offset(
                     seed=self.trunc_seed,
                     epoch=self.epoch_counter.value,
                     index=idx,
-                    length=x.size(0),
+                    length=n,
                     max_len=self.max_len,
                     offset=self.offset,
                     min_len=self.min_len,
@@ -406,8 +540,29 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # right of the window instead of always padding its tail; only a
         # source that runs out (or a ``truncate=False`` copy) leaves it short.
         if self.truncate:
-            y = x[ind + self.offset : self.max_len + ind + self.offset]
-            x = x[ind : self.max_len + ind]
+            if is_start is not None:
+                # ``min_len`` is the random draw's start floor; only ``right``
+                # can move the start below the drawn value, so only it re-floors
+                # (``left``/``both`` round the start up, never down).
+                start_floor = self.min_len if self.truncate_method == "random" else 0
+                ind, end = align_window(
+                    n=n,
+                    ind=ind,
+                    max_len=self.max_len,
+                    start_floor=start_floor,
+                    mode=self.byte_align,
+                    is_start=is_start,
+                )
+            else:
+                end = min(ind + self.max_len, n)
+            # One chosen ``end`` feeds both slices, so an aligned (shortened)
+            # input window and its offset target pad consistently: no position
+            # is real in the target but padding in the input. The random draw's
+            # upper bound only promises the target fits in the source; alignment
+            # can only shorten the window, so the target still fits or pads its
+            # tail exactly as the unaligned path did.
+            y = x[ind + self.offset : end + self.offset]
+            x = x[ind:end]
         else:
             y = x[self.offset :]
 

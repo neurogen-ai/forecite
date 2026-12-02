@@ -54,6 +54,7 @@ def _dataset_for_row(
     ds.pad_value = 0
     ds.truncate = True
     ds.truncate_method = truncate_method
+    ds.byte_align = "off"
     ds.offset = 0
     ds.add_special_tokens = add_special_tokens
     ds.bos_id = BOS_ID if add_special_tokens else None
