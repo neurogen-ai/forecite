@@ -121,9 +121,11 @@ re-judges epochs it logged before `start_epoch`; the epoch under evaluation is
 excluded, in-memory values win, and epochs with no sampled baseline are
 skipped.
 
-The stop decision runs before checkpointing (epoch order: train -> scheduler
-step -> eval -> metric report -> early-stop check -> checkpoint), so the
-stopping epoch leaves no checkpoint for that epoch.
+Checkpointing runs before the eval pass (epoch order: train -> scheduler step
+-> checkpoint -> train report -> eval -> val report -> early-stop check), so an
+interval epoch is saved even when the eval pass fails or the early-stop check
+ends the run at that epoch. The stopping epoch is checkpointed; a resume starts
+at the next epoch.
 
 ## What the run records
 

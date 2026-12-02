@@ -24,12 +24,16 @@ check, so the loop behaves identically either way.
 4. Checkpoint every `experiment.checkpoint_interval` epochs: model + optimizer +
    scheduler state dicts plus the main-process RNG state (`torch` CPU/CUDA,
    python `random`, numpy) go to `experiment.checkpoints.save(state, run_id)`
-5. Eval every `experiment.eval_interval` epochs via `eval_epoch()`
-6. Compute `train_*` metrics, call `tracker.report()`, log the returned dict to
+5. Compute `train_*` metrics, call `tracker.report()`, log the returned dict to
    MLflow, then `tracker.clear()`
+6. Eval every `experiment.eval_interval` epochs via `eval_epoch()`, report the
+   `val_*` metrics, log them, then `tracker.clear()`
+7. Update the `top.*` best tags from the union of the epoch's train and val
+   metrics, then run the early-stop check on the same dict
 
-It returns the final epoch's reported metrics dict (`None` when no epochs ran),
-which the train pipeline forwards into its `RunResult`.
+It returns the final epoch's reported metrics (`None` when no epochs ran), the
+union of that epoch's train and val reports, which the train pipeline forwards
+into its `RunResult`.
 
 `eval_epoch(loader=None)` calls `strategy.showcase(dataset=..., epoch=...)`
 once at the start of the pass, then runs `strategy.validation_step` over a
