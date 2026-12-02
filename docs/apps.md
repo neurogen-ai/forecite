@@ -354,31 +354,11 @@ client-side, maps the job onto the Modal volumes, and spawns a
 returns immediately with the MLflow run id and the Modal FunctionCall id.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
 Modal-trained run resumes locally. The compile mode is forwarded to the
-container unchanged, and experiment files are untouched.
-
-### Modal config
-
-`[runtime.modal]` in the project `config.toml` holds every Modal setting. The
-data apps use `project`, `gpu`, `python_version`, and `embedder_batch_size`.
-Train and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
-`staged_volume`, `checkpoint_volume`, and the optional `tracking_uri` override.
-An empty `tracking_uri` inherits `[env].tracking_uri`.
-`config.env.modal_runtime_config(env)` is the typed accessor. Pass
-`require_checkpoint_volume=True` on train and eval dispatch paths, so a missing
-`checkpoint_volume` fails fast with the key to set. The staged volume is not
-auto-created. Create it once with `modal volume create <label>` before
-dispatch.
-
-`python_version` sets the image interpreter and may differ from the CLI's
-Python. Modal pickles the job payload, and `pathlib.Path` is version-specific:
-Python 3.13 pickles `pathlib._local.PosixPath`, which a 3.12 image cannot
-import. The train and eval payload is therefore kept free of `pathlib`
-objects. `runtime.modal_env.wire_env` stringifies `artifact_loc` on dispatch,
-and `restore_env` rebuilds it in the container. `assert_no_paths` rejects any
-new `Path` field before spawn, rather than failing inside the container.
+container unchanged, and experiment files are untouched. See
+[modal-runtime.md](modal-runtime.md) for the settings and the volumes.
 
 Code: src/neurogen/apps/train.py, src/neurogen/training/pipeline/train.py,
-src/neurogen/config/experiment_configs/, src/neurogen/runtime/modal_runtime.py
+src/neurogen/runtime/modal_runtime.py, src/neurogen/config/experiment_configs/
 
 ## cache
 

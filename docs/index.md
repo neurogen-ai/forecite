@@ -68,6 +68,7 @@ files, is internal and may move in a minor release.
 - [apps.md](apps.md) - the CLI apps: init, preprocess, describe, engineer, tune, eval, train, cache, deploy
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
+- [modal-runtime.md](modal-runtime.md) - Modal settings, dispatch, and volumes
 - [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
 - [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
