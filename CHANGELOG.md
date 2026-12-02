@@ -15,12 +15,13 @@ order.
   <details>
   <summary>Details</summary>
 
-  The value is a sum-reduced cross entropy over text tokens, divided by their
-  UTF-8 byte count. Special ids (BOS, EOS, PAD) are excluded from both the
-  numerator and the denominator. A token with zero bytes is masked out, so it
-  cannot inflate the ratio. The builtin `single_byte_level` tokenizer uses a
-  fast path, because each of its ids is exactly one byte. The byte table is built
-  once, from the tokenizer.
+  The value is a metric-only, sum-reduced cross entropy over text tokens,
+  divided by their UTF-8 byte count. The dataset builds the byte table once,
+  from its tokenizer, and puts each example's `n_bytes` on the batch after
+  truncation and offset selection. Special ids (BOS, EOS, PAD) are excluded from
+  both the numerator and the denominator. A token with zero bytes is masked out,
+  so it cannot inflate the ratio. The builtin `single_byte_level` tokenizer uses
+  a fast path, because each of its ids is exactly one byte.
 
   </details>
 
@@ -115,8 +116,9 @@ order.
   column carries no byte boundaries.
 - `right` alignment can move the window start below the drawn offset, down to
   `min_len`. The offset target still fits in the source.
-- The bits-per-byte table decodes the whole vocabulary at strategy construction,
-  which costs time on large tokenizers.
+- The bits-per-byte table decodes the whole vocabulary at dataset construction,
+  which costs time on large tokenizers. A dataset without `tokenizer_name` has
+  no byte table, so the strategy skips the metric for its batches.
 - A loss with a different reduction or `ignore_index` is rejected, not measured.
 
 Record: [plans/releases/0.7.0.md](plans/releases/0.7.0.md)
