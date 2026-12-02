@@ -219,12 +219,15 @@ a project experiment is refused with the D7 message.
 
 Main training entry point. The app reads the experiment file's bytes into a
 `TrainJob`; `LocalRuntime.run_train` creates the MLflow run client-side, then
-`run_train_pipeline` loads the experiment from those bytes, optionally
-torch-compiles the model (`--compile mode`, `--fullgraph`), restores state from
-`--load-id` + `--load-epoch` if resuming (`--model-only` skips
-optimizer/scheduler), restores the checkpointed RNG state so sampling
+`run_train_pipeline` loads the experiment from those bytes, compiles the model,
+restores state from `--load-id` + `--load-epoch` if resuming (`--model-only`
+skips optimizer/scheduler), restores the checkpointed RNG state so sampling
 continues the original stream, and runs `engine.fit()` inside the pre-created
 run.
+
+`--compile` selects the `torch.compile` mode and defaults to `max-autotune`,
+so the model is compiled by default. Passing an empty value (`--compile ""`)
+disables compilation. `--diagnose-nan` turns compilation off for the run.
 
 Run naming: `--name` sets it explicitly, or `--suffix` produces
 `<ModelClass>-<suffix>`; exactly one of the two is required. The final name is
