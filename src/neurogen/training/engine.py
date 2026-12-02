@@ -76,9 +76,7 @@ class Engine[T_Batch: _HasBatchSize]:
         self.stop_reason: str | None = None
 
         if progress is not None:
-            self._epoch_task = progress[0].add_task(
-                "Epochs", total=experiment.epochs
-            )
+            self._epoch_task = progress[0].add_task("Epochs", total=experiment.epochs)
             self._train_task = progress[1].add_task(
                 "Train Examples",
                 total=self._total_examples(experiment.train_loader),
@@ -274,8 +272,7 @@ class Engine[T_Batch: _HasBatchSize]:
                     # The stopper owns the detailed reason and log; a stopper
                     # without one (tests, older fakes) reports a threshold stop.
                     self.stop_reason = (
-                        getattr(self._early_stopper, "stop_reason", None)
-                        or "threshold"
+                        getattr(self._early_stopper, "stop_reason", None) or "threshold"
                     )
                     logger.warning(
                         "Early stopping at epoch %d: metric %r (reason %s)",
@@ -313,9 +310,7 @@ class Engine[T_Batch: _HasBatchSize]:
         end-of-fit flush in :meth:`_log_best_tags` covers a carried
         ``initial_best`` that never improves.
         """
-        changed = update_best(
-            self._best, metrics, epoch, override=self._top_directions
-        )
+        changed = update_best(self._best, metrics, epoch, override=self._top_directions)
         for name in changed:
             _value, _epoch = self._best[name]
             mlflow.set_tag(f"top.{name}", _value)
