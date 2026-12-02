@@ -347,3 +347,14 @@ def test_init_allows_non_byte_x_when_off(tmp_path, monkeypatch) -> None:
     config = _config(x=["tokens"], byte_align="off")
 
     assert TextSequenceDataset(config=config, source=object()).byte_align == "off"
+
+
+def test_init_rejects_multi_column_config_copied_around_validator(
+    tmp_path, monkeypatch
+) -> None:
+    """``with_config`` uses ``model_copy``, which skips validators."""
+    _patch_dataset_io(monkeypatch, tmp_path, pl.DataFrame({"x": [b"hi", b"yo"]}))
+    bypassed = _config(byte_align="both").model_copy(update={"x": ["a", "b"]})
+
+    with pytest.raises(ValueError, match="single x column"):
+        TextSequenceDataset(config=bypassed, source=object())

@@ -48,6 +48,23 @@ logger = getLogger(__name__)
 _ = setup_logger(logger)
 
 
+def _require_single_byte_column(
+    *, name: str, x: list[str], byte_align: str
+) -> None:
+    """Reject multi-column byte alignment (concatenation blurs boundaries).
+
+    The cached ``x`` column is ``pl.concat_list(config.x)``, so several
+    byte-encoded source columns are joined into one blob and a window edge
+    between columns is not a character edge. Alignment is only defined for a
+    single source column.
+    """
+    if byte_align != "off" and len(x) > 1:
+        raise ValueError(
+            f"{name}: byte_align={byte_align!r} requires a single x column; "
+            f"got {x}"
+        )
+
+
 class TextSequenceDatasetConfig(BaseModel):
     loc: str
     x: list[str]
@@ -105,11 +122,9 @@ class TextSequenceDatasetConfig(BaseModel):
         a single source column; the byte-encoded dtype is checked later, once
         the cached schema is known.
         """
-        if self.byte_align != "off" and len(self.x) > 1:
-            raise ValueError(
-                f"{self.name}: byte_align={self.byte_align!r} requires a "
-                f"single x column; got {self.x}"
-            )
+        _require_single_byte_column(
+            name=self.name, x=self.x, byte_align=self.byte_align
+        )
         return self
 
 
@@ -286,6 +301,12 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
     ) -> None:
         super().__init__()
         self.config = config
+        # ``with_config`` copies the config with ``model_copy``, which does not
+        # re-run pydantic validators, so re-assert the alignment guard here
+        # (``__init__`` always runs).
+        _require_single_byte_column(
+            name=config.name, x=config.x, byte_align=config.byte_align
+        )
         self.source = source
         self.trunc_seed = trunc_seed
         # Shared with persistent DataLoader workers so each virtual epoch
