@@ -13,12 +13,12 @@ serverless GPUs.
 
 ## How a run works
 
-1. Pick an experiment module with `--experiment` (or set it in the project
-   `config.toml`). Experiment modules live in `src/neurogen/experiments/`
-   (builtin) or in a project package under `<package>/experiments/`, and
-   declare the full object graph for a run: model, datasets, samplers,
-   DataLoader, loss, strategy, tracker, and checkpoint processor, all validated
-   by Pydantic. See [docs/experiments.md](experiments.md).
+1. Pick an experiment module with `--experiment`, or set it in the project
+   `config.toml`. Builtin modules live in `src/neurogen/experiments/`, and
+   project modules live under `<package>/experiments/`. A module declares the
+   full object graph for a run: model, datasets, samplers, DataLoader, loss,
+   strategy, tracker, and checkpoint processor, all validated by Pydantic. See
+   [docs/experiments.md](experiments.md).
 2. The CLI (`src/neurogen/cli.py`) resolves the experiment and dispatches to a
    Typer subcommand:
    - `preprocess` - clean, tokenise, embed, byte-encode the raw data

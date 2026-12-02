@@ -71,10 +71,10 @@ Keys per kind: `col` (all kinds, repeatable, identical to a bare column),
 `suffix` (`tokenise`/`embed`/`byte-encoding`), `tokeniser` (`tokenise`) and
 `embedder` (`embed`). Unknown keys are rejected with a close-match
 suggestion. Token splitting is quote/bracket aware, so a JSON value with
-commas survives as one token. `tokeniser=` and `embedder=` references are
-validated at parse time (scheme syntax, and the builtin name against the
-builder table), so a typo such as `builtin:single_byte_levl` fails before the
-run starts instead of mid-pipeline.
+commas survives as one token. A `tokeniser=` or `embedder=` reference is
+validated at parse time for scheme syntax, and its builtin name is checked
+against the builder table. A typo such as `builtin:single_byte_levl` therefore
+fails before the run starts, not mid-pipeline.
 
 Derived columns are named `<col><suffix>`. The defaults are `_tokens` for
 tokenise, `_embedding` for embed and `_bytes` for byte-encoding; pass
@@ -82,12 +82,12 @@ tokenise, `_embedding` for embed and `_bytes` for byte-encoding; pass
 
 Clean params attach to clean ops in order (the Nth occurrence of each param
 flag configures the Nth clean op). `--tokeniser-kwargs` and
-`--embedder-kwargs` are comma-separated `key=value` lists; repeated
-occurrences merge into one dict (later keys win) that applies to every
-tokenise/embed op respectively, and is passed to the constructor with `**`
-unpacking. Values are JSON-decoded when possible, so `batch_size=16` is an
-int and `device=cpu` stays a string; quote a value (e.g. `revision="20240101"`)
-to force it to stay a string.
+`--embedder-kwargs` are comma-separated `key=value` lists. Repeated occurrences
+merge into one dict, where later keys win. The dict applies to every tokenise
+op or every embed op, and is passed to the constructor with `**` unpacking.
+Values are JSON-decoded when possible, so `batch_size=16` becomes an int and
+`device=cpu` stays a string. Quote a value such as `revision="20240101"` to
+force it to stay a string.
 
 Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
 <float>` (drop rows longer than mean + N*sigma lengths),
@@ -131,13 +131,14 @@ document type, and license. License filtering is off by default
 and reads `is_license_safe` when provided.
 Output is partitioned via
 `--partitions`/`-p` or `--rows-per-part`/`-rp` with zstd compression
-(`--compression-level`). Dataset-wide row numbering is off by default:
-`--assign-id` opts in and writes the row number into `id`, offset by the rows
-the destination already holds so ids stay unique across every run that feeds
-it. With numbering on, a destination that already holds rows is appended to
-without de-duplication, so re-applying the same source duplicates those rows,
-and an `id` column the source carried is overwritten with its values dropped;
-both cases log a warning. A default run leaves the source columns untouched.
+(`--compression-level`). Dataset-wide row numbering is off by default. `--assign-id` opts in and writes
+the row number into `id`, offset by the rows the destination already holds, so
+ids stay unique across every run that feeds it.
+
+With numbering on, a destination that already holds rows is appended to without
+de-duplication. Re-applying the same source therefore duplicates those rows.
+An `id` column the source carried is overwritten and its values dropped. Both
+cases log a warning. A default run leaves the source columns untouched.
 `--field-id`, `--lang`, and `--type` whitelist rows by field id, language, and
 document type. Each is repeatable and empty by default. `--max-threads`
 (default 8) caps the polars thread pool. `--clear-temp` (default on) deletes
@@ -150,22 +151,26 @@ src/neurogen/data/preprocess/pipeline.py
 
 ## describe
 
-Dataset profiling. Always logs every dataset column and its dtype as a
-readable table at INFO (rendered and colourised by the logger's
-`RichHandler`), then prints statistics over columns chosen with `--column`
-(comma-separated and/or repeated),
-optionally bucketed by value ranges (`--bucket`) and filtered by time window
-(`--start-time`/`--end-time` on `--time-col`) or a raw Polars expression
-(`--filter-expr`). Runs on any runtime.
+Dataset profiling. The app always logs every dataset column and its dtype as a
+readable table at INFO, rendered and colourised by the logger's `RichHandler`.
+It then prints statistics over the columns chosen with `--column`, which is
+comma-separated and repeatable.
 
-A random row sample is printed after the statistics (`--sample`/`-n`, default
-10; `0` disables it). Sampling uses `--column` when given and all columns
-otherwise. Each sampled row is a separate segment: a bright coloured
-separator and `Sample i/n` header, then the selected columns stacked
-vertically, each value on its own line with a dim `dtype=` descriptor (plus
-`charlength=` for string values) and a subtle dim separator between columns.
-Values print in full up to `--char-limit`/`-cl` characters (default 500,
-truncated with `…`); embedded newlines render as `↵` and nulls as `null`.
+`--bucket` buckets the values by range. A time window can filter the rows,
+through `--start-time` and `--end-time` on `--time-col`, and `--filter-expr`
+takes a raw Polars expression. All of this runs on any runtime.
+
+A random row sample is printed after the statistics. `--sample`/`-n` sets the
+row count, 10 by default, and `0` disables it. Sampling uses `--column` when
+given and all columns otherwise.
+
+Each sampled row is a separate segment. A bright coloured separator and a
+`Sample i/n` header come first, then the selected columns stacked vertically.
+Each value sits on its own line with a dim `dtype=` descriptor, plus
+`charlength=` for string values, and a subtle dim separator sits between
+columns. Values print in full up to `--char-limit`/`-cl` characters, 500 by
+default, and truncation adds `…`. Embedded newlines render as `↵` and nulls as
+`null`.
 
 Code: src/neurogen/apps/describe.py, src/neurogen/data/pipeline/describe.py
 
@@ -185,61 +190,68 @@ Code: src/neurogen/apps/engineer.py, src/neurogen/data/pipeline/engineer.py
 ## tune
 
 Grid sweeps over experiment config values. The app reads a per-experiment
-sweep spec from the project's `<package>/config/tune.py` (`SWEEPS` mapping
-config variable name to the values to sweep, in declaration order), validates
-it strictly, and renders one temp instance config per cartesian-grid
-combination. `neurogen init` scaffolds a spec with an example
-`classification_example` sweep over `BATCH_SIZE` and `LR`; the spec and the
-base configs it targets resolve from the project, so the same project
-experiment can be swept without editing the installed package. A sweep needs a
-project: builtin-only runs have no project-owned spec.
+sweep spec from the project's `<package>/config/tune.py`. The `SWEEPS` mapping
+goes from a config variable name to the values to sweep, in declaration order.
+The app validates the spec strictly, then renders one temp instance config per
+cartesian-grid combination.
+
+`neurogen init` scaffolds a spec with an example `classification_example`
+sweep over `BATCH_SIZE` and `LR`. The spec and the base configs it targets
+resolve from the project, so the same project experiment can be swept without
+editing the installed package. A sweep needs a project, because builtin-only
+runs have no project-owned spec.
+
 Each combination launches the real `train` CLI as a subprocess under a tune
-parent MLflow run (`tune-<experiment>` by default, or `--name`, or attach with
-`--parent-id`). Launches are sequential. `--runtime`, `--gpu`, `--progress`,
-`--tracking-uri`, and `--artifact-loc` are forwarded to train; `--compile` is
-deliberately not. The
-early-stopping flags (`--early-stop`, `--early-stop-threshold`,
+parent MLflow run. The parent is `tune-<experiment>` by default, or `--name`,
+or an existing run attached with `--parent-id`. Launches are sequential.
+`--runtime`, `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are
+forwarded to train, and `--compile` is not.
+
+The early-stopping flags are validated against the base config and forwarded to
+every launch. They are `--early-stop`, `--early-stop-threshold`,
 `--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
-`--early-stop-parent-id`, `--early-stop-run-name`) are validated against the
-base config and forwarded to every launch; see
-the [train early-stopping section](apps.md#early-stopping). Temp config files
-are deleted after each launch.
+`--early-stop-parent-id`, and `--early-stop-run-name`. See the
+[train early-stopping section](apps.md#early-stopping). Temp config files are
+deleted after each launch.
 
-`--dry-run` prints the resolved run count and every run name and touches
-nothing. With `--samples N`, each combination gets a sub-parent run and N
-train launches named `samp-1`..`samp-N`, where sample i sets
-`seed = <base seed> + i`; unseeded experiments (base config declares
-`seed = None`) reject `--samples > 1` because replicates differing only by
-runtime nondeterminism are meaningless. An unknown spec variable or a
-non-literal assignment fails at load time, before anything launches.
+`--dry-run` prints the resolved run count and every run name, and touches
+nothing. With `--samples N`, each combination gets a sub-parent run and N train
+launches named `samp-1` to `samp-N`. Sample i sets `seed = <base seed> + i`.
+Unseeded experiments, whose base config declares `seed = None`, reject
+`--samples > 1`, because replicates that differ only by runtime nondeterminism
+are meaningless. An unknown spec variable or a non-literal assignment fails at
+load time, before anything launches.
 
-Recorded limitation: eval and resume rebuilds re-execute the experiment file
-against the base config, so tuned values do not survive them until the eval
-pipeline learns to fetch config artifacts. The per-run `config_override.py`
-artifact is the mitigation and the data source for that future fix.
+Eval and resume rebuilds re-execute the experiment file against the base
+config. Tuned values therefore do not survive them until the eval pipeline
+learns to fetch config artifacts. The per-run `config_override.py` artifact is
+the mitigation and the data source for that future fix.
 
 Code: src/neurogen/apps/tune.py, src/neurogen/config/tune_spec.py
 
 ## eval
 
-Evaluates a trained run over sliding time windows. Requires an MLflow `--run-id`
-and `--epoch` to load the checkpoint from, plus a window spec: `--start-date`,
-`--interval` (in years; the only unit currently supported) and optional
-`--end-date`. Omitting `--start-date` (with `--interval`/`--end-date`) skips
-windowing and runs one evaluation pass over the whole validation split.
+Evaluates a trained run over sliding time windows. It requires an MLflow
+`--run-id` and `--epoch` to load the checkpoint from, plus a window spec:
+`--start-date`, `--interval` in years, and an optional `--end-date`.
 
-The app builds an `EvalJob`; `LocalRuntime.run_eval` creates the eval run
-client-side in `<experiment>-EVAL` (or `eval-<run_id>` for a project
-experiment), then runs `run_eval_pipeline` locally. For each window it slices
-the validation dataset with `with_window`, runs one eval epoch through the
-Engine, and logs both metrics and prediction exports as MLflow artifacts
-(`exports/<year>`) on the eval run; a dateless single pass reuses the
-experiment's own `val_loader` and logs one window as `exports/full`. The
-experiment file is downloaded from the
-checkpoint store, so the exact training config is reproduced without CLI
-re-specification. The dataset must satisfy the `WindowedDataset` protocol,
-which the shipped `TextSequenceDataset` does. `--no-gpu` forces CPU;
-`--clean-up` deletes temp files afterwards.
+Omitting `--start-date` skips windowing and runs one evaluation pass over the
+whole validation split. That form takes `--interval` or `--end-date` only.
+
+The app builds an `EvalJob`. `LocalRuntime.run_eval` creates the eval run
+client-side, named `<experiment>-EVAL`, or `eval-<run_id>` for a project
+experiment, then runs `run_eval_pipeline` locally.
+
+For each window the pipeline slices the validation dataset with `with_window`
+and runs one eval epoch through the Engine. It logs metrics and prediction
+exports as `exports/<year>` MLflow artifacts on the eval run. A dateless single
+pass reuses the experiment's own `val_loader` and logs one window as
+`exports/full`.
+
+The experiment file is downloaded from the checkpoint store, so the exact
+training config is reproduced without CLI re-specification. The dataset must
+satisfy the `WindowedDataset` protocol, which the shipped `TextSequenceDataset`
+does. `--no-gpu` forces CPU, and `--clean-up` deletes temp files afterwards.
 
 `--interval-unit` (default `y`) sets the unit of the interval quantity, and
 years are the only unit the pipeline accepts. `--prefix` (default empty)
@@ -247,14 +259,17 @@ prefixes the MLflow run name. `--temp-dir` (default `./.temp/`) is the folder
 for temp data. `--dry-run` (default off) pins the dataset subsample to 512.
 
 With `--runtime modal`, `ModalRuntime.run_eval` creates the eval run
-client-side (same `<experiment>-EVAL` naming), maps the job onto the Modal
-volumes (staged dataset + checkpoint scratch), and spawns a `ModalTrainingGPU`
-container that runs the identical pipeline headless. It returns immediately
-with the eval run id and the Modal FunctionCall id; follow the job with
-`modal.FunctionCall.from_id(<id>).get()`. Exports land as
-`exports/<year>` artifacts on that run either way. Modal eval runs builtin
-experiments only: a project experiment is refused because the image carries no
-project code.
+client-side, with the same `<experiment>-EVAL` naming. It maps the job onto the
+Modal volumes, which hold the staged dataset and the checkpoint scratch. It
+then spawns a `ModalTrainingGPU` container that runs the identical pipeline
+headless.
+
+The call returns immediately with the eval run id and the Modal FunctionCall
+id. Follow the job with `modal.FunctionCall.from_id(<id>).get()`. Exports land
+as `exports/<year>` artifacts on that run either way.
+
+Modal eval runs builtin experiments only. A project experiment is refused,
+because the image carries no project code.
 
 Code: src/neurogen/apps/eval.py, src/neurogen/training/pipeline/eval.py,
 src/neurogen/data/datasets/types.py
@@ -263,9 +278,9 @@ src/neurogen/data/datasets/types.py
 
 Main training entry point. The app reads the experiment file's bytes into a
 `TrainJob`. `LocalRuntime.run_train` creates the MLflow run client-side, then
-`run_train_pipeline` loads the experiment from those bytes, compiles the model,
-restores state when resuming, restores the checkpointed RNG state, and runs
-`engine.fit()` inside the pre-created run.
+`run_train_pipeline` loads the experiment from those bytes and compiles the
+model. It restores state when resuming, restores the checkpointed RNG state,
+and runs `engine.fit()` inside the pre-created run.
 
 ### Naming
 
@@ -292,8 +307,8 @@ the packaged experiment configs. For a project experiment it lives at
 `<project_root>/<package>/config/<stem>.py`.
 
 The file's bytes are carried on the `TrainJob` and pinned in place of the base
-config module for the run, so the experiment file's hardcoded config import
-resolves to them. The file is logged onto the run as the `config_override.py`
+config module for the run. The experiment file's hardcoded config import
+therefore resolves to them. The file is logged onto the run as the `config_override.py`
 artifact next to `experiment.py`. A path that is not a file raises a parameter
 error.
 
@@ -362,11 +377,15 @@ src/neurogen/runtime/modal_runtime.py, src/neurogen/config/experiment_configs/
 
 ## cache
 
-`neurogen cache` manages the shared dataset IPC cache. `cache list` prints the
-cached datasets and takes `--experiment` and `--json`; `cache build` warms the
-caches for the resolved experiment; `cache remove` deletes them and takes
-`--all`, `--name`, `--experiment`, `--yes/-y`, and `--dry-run`. See
-[data-pipeline.md#datasets](data-pipeline.md#datasets) for the cache layout.
+`neurogen cache` manages the shared dataset IPC cache.
+
+- `cache list` prints the cached datasets, with `--experiment` and `--json`.
+- `cache build` warms the caches for the resolved experiment.
+- `cache remove` deletes them, with `--all`, `--name`, `--experiment`,
+  `--yes/-y`, and `--dry-run`.
+
+See [data-pipeline.md#datasets](data-pipeline.md#datasets) for the cache
+layout.
 
 Code: src/neurogen/apps/cache.py, src/neurogen/data/datasets/ipc_cache.py
 

@@ -33,9 +33,9 @@ check, so the loop behaves identically either way.
 7. Update the `top.*` best tags from the union of the epoch's train and val
    metrics, then run the early-stop check on the same dict
 
-It returns the final epoch's reported metrics (`None` when no epochs ran), the
-union of that epoch's train and val reports, which the train pipeline forwards
-into its `RunResult`.
+It returns the final epoch's reported metrics, or `None` when no epochs ran.
+That dict is the union of the epoch's train and val reports, and the train
+pipeline forwards it into its `RunResult`.
 
 `eval_epoch(loader=None)` calls `strategy.showcase(dataset=..., epoch=...)`
 once at the start of the pass, then runs `strategy.validation_step` over a
@@ -55,30 +55,32 @@ Code: src/neurogen/training/engine.py
 execute a full train or eval schedule:
 
 - `TrainJob` / `run_train_pipeline(job, progress=None)`: writes the job's raw
-  experiment-file bytes to a temp file, builds a `RunContext`, loads the
+  experiment-file bytes to a temp file and builds a `RunContext`. It loads the
   experiment from that path, handles compile and checkpoint resume, then runs
   `Engine.fit` inside the pre-created MLflow run (`job.run_id`). The runtime
   wrapper owns creating that run client-side and stamping the id onto the job.
 - `EvalJob` / `run_eval_pipeline(job, progress=None)`: downloads the training
-  run's experiment file and checkpoint through `MlflowCheckpointProcessor`
-  (failing fast with "No experiment file found" when missing), rebuilds the
-  sliding-window loaders, and logs per-window metrics plus prediction exports
-  as `exports/<year>` MLflow artifacts on the eval run.
+  run's experiment file and checkpoint through `MlflowCheckpointProcessor`. A
+  missing experiment file fails fast with "No experiment file found". It then
+  rebuilds the sliding-window loaders, and logs per-window metrics plus
+  prediction exports as `exports/<year>` MLflow artifacts on the eval run.
 
 Both functions are identical on every execution venue; machine-level settings
 arrive only via the `Env` on the job. Dispatch is owned by the `Runtime`
-backends: `LocalRuntime` creates the MLflow run client-side and runs the
-pipeline in-process; `ModalRuntime` (`--runtime modal`) maps the `Env` onto
-Modal volumes and spawns a headless `ModalTrainingGPU` container running the
-same pipeline, returning a `RunResult(status="spawned")` plus the Modal
-FunctionCall id for follow-up. The CLI apps stay thin parse-and-delegate
+backends. `LocalRuntime` creates the MLflow run client-side and runs the
+pipeline in-process. `ModalRuntime`, selected by `--runtime modal`, maps the
+`Env` onto Modal volumes. It spawns a headless `ModalTrainingGPU` container
+running the same pipeline, and returns a `RunResult(status="spawned")` plus the
+Modal FunctionCall id for follow-up. The CLI apps stay thin parse-and-delegate
 layers.
 
-Shared helpers live in the pipeline common module: `experiment_file` (temp-file
-context manager for experiment bytes), `build_run_context` (device selection
-stays inside the venue, jobs never carry one), and `model_source_file`
-(resolves a model's source file through the imported module rather than a
-project-root marker).
+Shared helpers live in the pipeline common module.
+
+- `experiment_file` is a temp-file context manager for experiment bytes.
+- `build_run_context` selects the device inside the venue, and jobs never
+  carry one.
+- `model_source_file` resolves a model's source file through the imported
+  module rather than through a project-root marker.
 
 Code: src/neurogen/training/pipeline/train.py,
 src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.py
@@ -86,9 +88,9 @@ src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.p
 ## Cross-runtime resume and staged data
 
 MLflow artifacts are the canonical checkpoint store. A checkpoint saved on
-Modal resumes locally and vice versa with no new code paths: the same
-`MlflowCheckpointProcessor` uploads on save (`artifact_loc` is in-container
-scratch on the checkpoint volume) and downloads on load. Resume with
+Modal resumes locally and the reverse, with no new code paths. The same
+`MlflowCheckpointProcessor` uploads on save and downloads on load, and
+`artifact_loc` is in-container scratch on the checkpoint volume. Resume with
 `--load-id <run> --load-epoch <n>` from either venue.
 
 ### Deterministic resume
@@ -102,7 +104,7 @@ the experiment seed:
 - Each loader gets a dedicated `torch.Generator`, so the multiprocessing
   `_base_seed` draw never touches the global RNG. Without it, resume would
   build a fresh iterator and shift the sampler stream by one draw.
-- DataLoader worker RNG is deliberately not captured. The only worker-side
+- DataLoader worker RNG is not captured. The only worker-side
   randomness in this tree is the `truncate_method="random"` offset, which
   `TextSequenceDataset` derives deterministically from
   `(trunc_seed, epoch, sample index)`. The engine calls `Dataset.set_epoch`
@@ -117,10 +119,10 @@ The builtin experiments keep persistent workers so the per-worker RNG advances
 across virtual epochs instead of being reseeded each epoch. The shared epoch
 value makes truncation resume-exact without capturing per-worker RNG state.
 
-A missing staged dataset fails fast when the dataset is constructed:
+A missing staged dataset fails fast when the dataset is constructed.
 `assert_dataset_present` resolves the source and raises `FileNotFoundError`
-naming the resolved path instead of letting an empty Modal volume surface as an
-opaque polars scan error deep in training. Produce the dataset with
+naming the resolved path. An empty Modal volume therefore fails at construction,
+not as an opaque polars scan error deep in training. Produce the dataset with
 `neurogen preprocess --runtime modal` before training on Modal.
 
 Code: src/neurogen/training/checkpointing/rng.py,
@@ -135,19 +137,20 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
 `bind_dataset`, `showcase`, `close`, `set_nan_diagnostics`, `scheduler_step`,
 `load_optimizer_state`.
 
-- **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
-  strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
-  stream, device, `examples_per_epoch`, `accumulation_steps` (default 1),
-  `showcase`, and `numerics` (`NumericsConfig`: compute dtype, optional fp32
-  precision and reduced-precision reduction flags, and the autocast policy).
-  Runtime values like device are injected; experiment-relevant values come from
-  the experiment module.
-- **`BaseStrategy`** - shared machinery: applies the experiment's `NumericsConfig`
-  (skipping unset precision fields so torch's defaults stay in place), exposes
-  `numerics_context()` for strategies to wrap their forward+loss, builds the
-  optimizer/scheduler from specs, resets per-epoch counters in `start_epoch`,
-  moves nested batch objects to device non-blocking, and restores
-  optimizer/scheduler state on resume (accepting live objects or raw state dicts).
+- **`StrategyConfig`** - Pydantic model with `extra="forbid"`. It declares what
+  every strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec,
+  CUDA stream, device, `examples_per_epoch`, `accumulation_steps` (default 1),
+  `showcase`, and `numerics`. `NumericsConfig` carries the compute dtype, the
+  optional fp32 precision and reduced-precision reduction flags, and the
+  autocast policy. Runtime values like device are injected, and
+  experiment-relevant values come from the experiment module.
+- **`BaseStrategy`** - shared machinery. It applies the experiment's
+  `NumericsConfig`, skipping unset precision fields so torch's defaults stay in
+  place. It exposes `numerics_context()` for strategies to wrap their forward
+  and loss, and builds the optimizer and scheduler from specs. It resets
+  per-epoch counters in `start_epoch` and moves nested batch objects to device
+  non-blocking. On resume it restores optimizer and scheduler state, accepting
+  live objects or raw state dicts.
 - **`ClassificationStrategy`** - the concrete binary-classification strategy.
   Batch layout protocol: `(id, x, y, mask, weight)` tensors; model output must
   expose `.logits` and `.probs`.
@@ -156,10 +159,10 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
   accuracy, bits-per-byte, and tail accuracies, and owns the validation
   showcase panel.
 
-Its training step does: stash targets in the tracker, move batch to device under
-the CUDA stream, forward, compute loss, divide by `accumulation_steps`, backward,
-and take an optimizer step every `accumulation_steps` batches (or at the last
-partial step of the epoch). The forward and loss run inside
+Its training step stashes targets in the tracker and moves the batch to device
+under the CUDA stream. It then runs the forward, computes the loss, and divides
+by `accumulation_steps`. The optimizer steps every `accumulation_steps` batches,
+or at the last partial step of the epoch. The forward and loss run inside
 `numerics_context()`, so autocast is explicitly disabled unless the run enables
 it. Loss and detached logits/probs go into the tracker; per-batch loss is also
 logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
@@ -175,14 +178,17 @@ epoch boundary.
 
 `{prefix}_bits_per_byte` normalises the loss by the amount of text, so runs
 over different tokenisers stay comparable. It is the summed cross entropy over
-the batch's text tokens divided by their UTF-8 byte count. The denominator is a per-vocabulary-id
-byte table built once at strategy construction: the special ids are zero, the
-builtin `single_byte_level` layout assigns one byte to ids `0..255`, and every
-other token is decoded and measured. The numerator comes from a metric-only,
-sum-reduced cross entropy over the same logits, because the training loss is
-mean-reduced. One mask (real target, not special, non-zero byte length) drives
-both the numerator and the denominator, so a zero-byte token cannot add cross
-entropy without bytes, and a batch with no text bytes logs nothing.
+the batch's text tokens divided by their UTF-8 byte count.
+
+The denominator is a per-vocabulary-id byte table, built once at strategy
+construction. Special ids are zero, and the builtin `single_byte_level` layout
+assigns one byte to ids `0..255`. Every other token is decoded and measured.
+
+The numerator comes from a metric-only, sum-reduced cross entropy over the same
+logits, because the training loss is mean-reduced. One mask drives both the
+numerator and the denominator: real target, not special, non-zero byte length.
+A zero-byte token therefore cannot add cross entropy without bytes, and a batch
+with no text bytes logs nothing.
 
 The strategy validates its loss once in the constructor: the reduction must be
 `mean` and the `ignore_index` must equal the tokeniser pad id. Perplexity is
@@ -193,24 +199,24 @@ would make the inline metrics meaningless; the constructor raises instead.
 
 `eval_epoch` calls `strategy.showcase(dataset=..., epoch=...)` once at the
 start of every evaluation pass, before any `validation_step`. It is the escape
-hatch for heavy, qualitative eval artifacts that do not belong in the scalar
-`val_*` metrics: a generated-text comparison panel, a confusion matrix, a
-dump of misclassified examples, top-k retrieval hits, and so on.
+hatch for heavy, qualitative eval artifacts, which do not belong in the scalar
+`val_*` metrics. Examples are a generated-text comparison panel, a confusion
+matrix, a dump of misclassified examples, or top-k retrieval hits.
 
 The convention, which the engine relies on:
 
 - **Name and signature**: keep the method `showcase` and
   `showcase(*, dataset, epoch=None)`, so the engine can call it on any strategy
   without type-specific wiring. The default `BaseStrategy.showcase` is a no-op,
-  so a strategy opts in simply by overriding it.
+  so a strategy opts in by overriding it.
 - **Timing**: once per eval pass, before the example loop. The hook reads the
   model and `dataset` directly; it never consumes validation outputs, so it
   sees the same model state it would at the end of the pass.
 - **Ownership**: the strategy owns the artifact's format, filename, and
   destination, plus its own failure handling. The engine calls the hook
-  unconditionally, so it must not raise (a showcase failure must never fail
-  the run); write to the active MLflow run when one exists and fall back to a
-  log line when not.
+  unconditionally, so it must not raise, because a showcase failure must never
+  fail the run. Write to the active MLflow run when one exists, and fall back
+  to a log line when not.
 - **Epoch**: `epoch` is the eval step, which lets a strategy emit one artifact
   per window instead of overwriting a single file.
 - **Config**: `StrategyConfig.showcase` carries optional per-strategy settings
@@ -273,9 +279,9 @@ src/neurogen/utils/build_helper.py
 ## Metric trackers
 
 Trackers accumulate raw outputs on CPU during steps, then compute task metrics
-at report time. The base `MetricTracker` stores named tensors, supports
-weighted metrics, prints a Rich results table, optionally exports stores to disk
-(`export`, `export_loc`, used by eval), and clears between epochs.
+at report time. The base `MetricTracker` stores named tensors and supports
+weighted metrics. It prints a Rich results table, clears between epochs, and can
+export stores to disk through `export` and `export_loc`, which eval uses.
 
 Subclasses declare which stores they consume via `store_names` and override
 `calc_metrics`:

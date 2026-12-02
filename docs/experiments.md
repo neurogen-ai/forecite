@@ -1,8 +1,8 @@
 # Experiments
 
-An experiment module is a single self-contained Python file that declares the
-full object graph for a run: datasets, model, loss, optimizer, scheduler,
-strategy, tracker, DataLoaders, and checkpoint processor. There is no hidden
+An experiment module is one self-contained Python file. It declares the full
+object graph for a run: datasets, model, loss, optimizer, scheduler, strategy,
+tracker, DataLoaders, and checkpoint processor. There is no hidden
 global config. Everything a run needs is built in one place, so `train`, `eval`,
 and MLflow all see the same setup.
 
@@ -21,12 +21,12 @@ It may optionally declare a third:
 
 - `seed: int | None` - run seed; absent or `None` leaves the run unseeded.
   When declared, the loader seeds the torch and numpy globals before calling
-  `build()`, and `build()` must copy the declared value onto the built
-  `Experiment`'s `seed` field so the loader can verify the wiring.
+  `build()`. `build()` must copy the declared value onto the built
+  `Experiment`'s `seed` field, so the loader can verify the wiring.
 
 The file name (without `.py`) is what you pass to `--experiment` or set as
-`experiment` in the project `config.toml`. Resolution order: CLI flag > config.toml >
-error listing available experiments.
+`experiment` in the project `config.toml`. Resolution order is the CLI flag,
+then `config.toml`, then an error that lists the available experiments.
 
 Code: src/neurogen/config/loader.py
 
@@ -91,7 +91,7 @@ Code: src/neurogen/experiments/
 ### Example skeleton
 
 `NumericsConfig` precision and reduction fields default to `None`, which leaves
-torch's own default in place; set a concrete value only when the run needs a
+torch's own default in place. Set a concrete value only when the run needs a
 non-default numeric contract. Autocast is off by default and, when enabled,
 targets `autocast_dtype` independently of the compute `dtype`.
 

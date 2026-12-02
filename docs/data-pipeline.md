@@ -1,9 +1,12 @@
 # Data pipeline
 
-`data/` covers everything between raw parquet files and model-ready batches:
-sources (where data lives), the preprocess and engineer pipelines (batch ETL),
-datasets and samplers (per-example serving), and formaters (per-row value
-transforms).
+`data/` covers everything between raw parquet files and model-ready batches.
+It holds four layers:
+
+- sources, where the data lives
+- the preprocess and engineer pipelines, which are batch ETL
+- datasets and samplers, which serve per example
+- formaters, which transform values per row
 
 Code: src/neurogen/data/
 
@@ -39,11 +42,11 @@ CLI parses ordered `--op` flags into this tuple. See [apps.md](apps.md) for the
 flag surface.
 
 `PreprocessJob` is a frozen, serialisable description of a job: global filter
-and partition parameters plus the `steps` tuple. It carries no runtime state;
+and partition parameters plus the `steps` tuple. It carries no runtime state.
 `Runtime.run_preprocess` decides whether to run it locally or dispatch it to a
-remote container (the Modal runtime pickles whole jobs via `fn.remote(job)`, so
-step specs need only be picklable, but dict serialisation is kept for metadata
-and tests).
+remote container. The Modal runtime pickles whole jobs through `fn.remote(job)`,
+so step specs need only be picklable. Dict serialisation is kept for metadata
+and tests.
 
 `run_preprocess_pipeline` scans every parquet file under the origin source and
 sinks the result to partitioned zstd parquet.
@@ -260,16 +263,16 @@ Code: src/neurogen/data/pipeline/describe.py, src/neurogen/apps/describe.py
 Datasets are PyTorch `Dataset`s configured by Pydantic models and instantiated
 through the `@component` factory pattern. Two text datasets ship:
 
-- **TextSequenceDataset** - concatenates the
-  requested token columns (for example `x = ["title", "abstract_tokens"]`)
-  into a padded, truncated token sequence and returns a `TextSequenceBatch`
-  per example whose target is the input window shifted by `offset`
-  (`offset=0` is a plain autoencoder). Pair it with `TextSequenceStrategy`.
-- **TextScalarDataset** - the classification
-  sibling: the same token columns, but the target comes from a dedicated `y`
-  column and is formatted by a per-row `formatter` supplied to the
-  constructor (default: a `(1,)` float tensor; `ThresholdTargetFormater` for
-  binary labels). Returns a `TokenBatch` for `ClassificationStrategy`.
+- **TextSequenceDataset** - concatenates the requested token columns into a
+  padded, truncated token sequence. For example, `x = ["title",
+  "abstract_tokens"]` names two columns. Each example returns a
+  `TextSequenceBatch` whose target is the input window shifted by `offset`, so
+  `offset=0` is a plain autoencoder. Pair it with `TextSequenceStrategy`.
+- **TextScalarDataset** - the classification sibling. It takes the same token
+  columns, but the target comes from a dedicated `y` column. A per-row
+  `formatter` supplied to the constructor formats it. The default is a `(1,)`
+  float tensor, and `ThresholdTargetFormater` maps binary labels. Each example
+  returns a `TokenBatch` for `ClassificationStrategy`.
 
 Neither builds a citation-graph neighbourhood, so they suit Transformer-style
 sequence and classification models.
@@ -289,14 +292,16 @@ Their configs carry the knobs a run needs:
 
 `byte_align` (`off`, `left`, `right`, `both`; default `off`) aligns the
 per-item truncation window to UTF-8 character boundaries, so a multi-byte
-character is not cut in half. `left` rounds the start up to the next character,
-`right` pulls the end back to the current character's lead byte and shifts the
-start left to keep the window full, and `both` may return a shorter window and
-pad the tail. The start and continuation mask is computed on the raw bytes
+character is not cut in half.
+
+- `left` rounds the start up to the next character.
+- `right` pulls the end back to the current character's lead byte, then shifts
+  the start left to keep the window full.
+- `both` may return a shorter window and pad the tail. The start and continuation mask is computed on the raw bytes
 before BOS/EOS injection, so special ids are boundaries rather than
 continuations. Only a byte-encoded (`pl.Binary`) column can be aligned, and only
-one source column, because the cached column concatenates `x` and a boundary
-between columns is not a character edge. Alignment reworks the window at read
+one source column can be named. The cached column concatenates `x`, and a
+boundary between columns is not a character edge. Alignment reworks the window at read
 time and does not change the cached frame.
 
 `with_window(t_start=..., t_end=...)` returns a copy over the same source with
@@ -330,8 +335,8 @@ src/neurogen/data/samplers/portion_sampler.py
 ## Formaters
 
 A `Formater` is a per-row callable that transforms already-selected values into
-model tensors. It deliberately does not choose columns; datasets own column
-selection, formaters own value formatting.
+model tensors. It does not choose columns, because datasets own column
+selection and formaters own value formatting.
 
 - **GraphFormater** - tensor conversion, x truncation, graph_x pad/truncate to
   `top_k`, class-weight lookup.
