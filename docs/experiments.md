@@ -73,9 +73,8 @@ shape:
    `runtime.device` and the declared dtype (`NUMERICS.torch_dtype`).
 5. **Loss + tracker**, matched to task type (e.g.
    `BinaryCrossEntropyLoss` + `BinaryClassificationTracker`). A
-   `TextSequenceStrategy` additionally requires a mean-reduced loss whose
-   `ignore_index` is the tokeniser pad id; the strategy raises at construction
-   otherwise.
+   `TextSequenceStrategy` recomputes its text metrics from the logits, so its
+   loss is not tied to a particular reduction or ignore id.
 6. **Strategy.** `ClassificationStrategy` (or regression variants) wrapping a
    `StrategyConfig`: model, loss, tracker, `AdamWSpec`, scheduler spec, CUDA
    stream context (use `nullcontext()` on CPU), accumulation steps,
