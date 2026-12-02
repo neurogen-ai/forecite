@@ -19,7 +19,8 @@ order.
   UTF-8 byte count. Special ids (BOS, EOS, PAD) are excluded from both the
   numerator and the denominator. A token with zero bytes is masked out, so it
   cannot inflate the ratio. The builtin `single_byte_level` tokenizer uses a
-  fast path, because each of its ids is exactly one byte.
+  fast path, because each of its ids is exactly one byte. The byte table is built
+  once, from the tokenizer.
 
   </details>
 
@@ -41,10 +42,12 @@ order.
   <summary>Details</summary>
 
   The option takes `off`, `left`, `right`, or `both`. The default is `off`. A
-  byte starts a character unless it matches `0x80` to `0xBF`. Alignment needs a
-  single byte-encoded `x` column, and the config validator and the dataset
-  constructor both check it. A window that would contain no real bytes falls
-  back to the plain window.
+  byte starts a character unless it matches `0x80` to `0xBF`. The mask is computed
+  on the raw bytes before BOS and EOS are added. One chosen end sets both the
+  input and the offset target, so they stay aligned. Alignment needs a single
+  byte-encoded `x` column, and the config validator and the dataset constructor
+  both check it. If a character is longer than `max_len`, the window falls back
+  to the plain window, so no sample is all padding.
 
   ```python
   TextSequenceDatasetConfig(byte_align="both")
@@ -90,8 +93,10 @@ Project-owned sweep specs and an early-stop rewrite.
   <summary>Details</summary>
 
   A sweep needs a project, and it raises when the experiment has only inline
-  config. The grid is a `SWEEPS` mapping keyed by experiment name. Check a grid
-  without launching it:
+  config. The grid is a `SWEEPS` mapping keyed by experiment name.
+
+  `default_base_config` and `DEFAULT_SPEC_PATH` are removed. `validate_sweep` and
+  `render_config` now require `base_config`. Check a grid without launching it:
 
   ```console
   neurogen -e classification_example tune --dry-run
@@ -118,7 +123,7 @@ Project-owned sweep specs and an early-stop rewrite.
   A reference run that improves at a later step no longer fails the whole
   history and stops the run. The modes are `all_to_epoch`, `all_at_epoch`,
   `align_to_best`, and `align_to_best_at_epoch`. A missing baseline counts as a
-  pass.
+  pass. `all_any_epoch` judges against the latest reference baseline instead.
 
   ```console
   neurogen -e classification_example train --early-stop val_loss:p=5,t=0.05 --early-stop-mode all_to_epoch
@@ -143,7 +148,8 @@ Project-owned sweep specs and an early-stop rewrite.
 
   A failed refresh never stops a run by itself. When a resumed run starts, its
   own logged history is merged in, so epochs before the resume point are judged
-  again. A source that recovers and then goes missing warns again.
+  again. A source that recovers and then goes missing warns again. Only a run that
+  never completed a refresh treats its reference data as unavailable.
 
   </details>
 
@@ -165,6 +171,15 @@ Project-owned sweep specs and an early-stop rewrite.
 
   The eval pipeline logs the same message before it compiles on CUDA. Before
   0.6.0 it compiled without a message.
+
+  </details>
+
+- **Expanded README**: the README documents every machine-settings key, the CLI
+  apps, and the Sweeps section.
+  <details>
+  <summary>Details</summary>
+
+  Repository links are absolute, so PyPI can render the README on its own.
 
   </details>
 
@@ -194,9 +209,21 @@ Classification examples in `neurogen init`.
   <details>
   <summary>Details</summary>
 
-  Both examples split the rows by id, with train and val as separate dataset
-  names, so their IPC caches do not evict each other. Targets are binary because
+  Both examples split the rows by id. Rows where `id % 5` is not 0 go to train,
+  and the rest go to val. The two splits have separate dataset names, so their IPC
+  caches do not evict each other. Targets are binary because
   `ClassificationStrategy` expects a classification target.
+
+  </details>
+
+- **Example docs**: the README quickstart, the experiments guide, and the
+  changelog describe both examples and the `.gitignore` contract.
+  <details>
+  <summary>Details</summary>
+
+  The init record is
+  [plans/releases/init-classification-examples.md](plans/releases/init-classification-examples.md),
+  which records the naming alternatives and the data decisions.
 
   </details>
 
@@ -250,7 +277,8 @@ Classification examples in `neurogen init`.
   </details>
 
 - **Tutorial modules**: the generated local modules carry docstrings for their
-  inputs, outputs, and dtypes, and they now work with `eval`.
+  inputs, outputs, and dtypes. `TinyScalarDataset`, `TinyModel`, and
+  `TinyClassificationStrategy` are the examples, and they now work with `eval`.
   <details>
   <summary>Details</summary>
 
@@ -291,8 +319,9 @@ A classification dataset, per-item cache fixes, and a dateless eval pass.
   <summary>Details</summary>
 
   None of the three was read by the sequence path. Experiments that set them
-  must drop them. The dataset also no longer claims to be a classifier. Its
-  target is the input shifted by `offset`.
+  must drop them. The threshold now lives in `ThresholdTargetFormater`, which
+  `TextScalarDataset` takes. The dataset also no longer claims to be a classifier.
+  Its target is the input shifted by `offset`.
 
   </details>
 
@@ -302,7 +331,7 @@ A classification dataset, per-item cache fixes, and a dateless eval pass.
 
   Both are applied in `__getitem__`, so changing them does not rebuild the frame.
   `truncate_method="drop"` still records `drop_max_len`, because it filters rows
-  during the build.
+  during the build. `TextScalarDataset` excludes the same per-item fields.
 
   </details>
 
@@ -312,7 +341,9 @@ A classification dataset, per-item cache fixes, and a dateless eval pass.
   <summary>Details</summary>
 
   The pass logs under `exports/full`. The window flags need a start date:
-  `--interval` and `--end-date` are rejected without `--start-date`.
+  `--interval` and `--end-date` are rejected without `--start-date`. The run
+  params log an absent date and interval as empty strings, because MLflow params
+  cannot hold `None`.
 
   ```console
   neurogen -e classification_example eval
@@ -365,6 +396,10 @@ Right-context offset targets and tail token metrics.
   window reached the end of its source. A source that runs out still pads, so
   short rows behave as before.
 
+  `Strategy` and `BaseStrategy` gain a `bind_dataset` hook. `Engine` calls it on
+  each train and eval pass, and `TextSequenceStrategy` reads the offset from the
+  dataset through it.
+
   </details>
 
 - **Random start reserves room**: the random truncation start leaves room for
@@ -385,6 +420,8 @@ Right-context offset targets and tail token metrics.
 
   The shortest kept row is BOS plus one token. Rows with no target beyond the
   first token no longer add noise to training or the new tail metrics.
+  `TextSequenceDatasetConfig.min_length` is now `min_len`, so update configs that
+  set the old name.
 
   ```python
   TextSequenceDatasetConfig(min_len=2)
@@ -460,14 +497,17 @@ instead of restarting from the experiment seed.
 
   </details>
 
-- **Random truncation by epoch**: the random truncation offset depends on the
-  seed, the epoch, and the sample index.
+- **Random truncation by epoch**: with `truncate_method="random"`, the offset
+  depends on the seed, the epoch, and the sample index.
   <details>
   <summary>Details</summary>
 
   The engine calls `set_epoch` before each epoch, and persistent workers read the
   shared epoch value. Worker RNG state is not captured. The offset uses a stable
   hash, so it does not change across platforms or Python versions.
+
+  `trunc_seed` carries over to the copies that `with_bounds` and `with_config`
+  return.
 
   </details>
 
@@ -541,8 +581,8 @@ The first public release, on PyPI as `neurogen`.
   <details>
   <summary>Details</summary>
 
-  `--project PATH` selects a project. `-e` accepts a name, a dotted module,
-  `neurogen:name`, or a path to a `.py` file.
+  `--project PATH` selects a project. `-e` accepts `name`, `pkg.mod.name`,
+  `neurogen:name`, or `path/to/file.py`.
 
   </details>
 
