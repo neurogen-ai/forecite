@@ -398,3 +398,33 @@ and `--strategy`. Packaging a user project into the image is not supported.
 See [README.md#deploy-to-modal](../README.md#deploy-to-modal).
 
 Code: src/neurogen/apps/deploy.py
+
+## Troubleshooting
+
+The table lists the errors the CLI and the pipelines raise most often. Each
+message is quoted from the code that writes it.
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| `No experiment selected. Use --experiment/-e or set 'experiment' in the project config.toml` | No `-e` flag was passed and `config.toml` sets no `experiment` key. | Pass `-e`, or set `experiment` in `config.toml`. |
+| `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. |
+| `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
+| `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |
+| `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |
+| `No experiment file found for run <run_id>` | The run carries no `experiment.py` artifact, so eval cannot rebuild it. | Check the run id, or retrain so the run logs the artifact. |
+| `--config-file needs an experiment that imports a config module; <module> has inline config` | `--config-file` was passed for an experiment that has no config module. | Drop `--config-file`, or use an experiment with a config module. |
+| `One of 'run-name' or 'run-suffix' must be specified` | `train` got neither `--name` nor `--suffix`. | Pass exactly one of `--name` or `--suffix`. |
+| `Provide a run id` | `eval` ran without `--run-id`. | Pass `--run-id`. |
+| `Provide an epoch to load checkpoint from` | `eval` ran without `--epoch`. | Pass `--epoch`. |
+| `load id/epoch only work together` | `--load-id` or `--load-epoch` was given alone. | Pass both, or neither. |
+| `Loss is NaN, training collapsed` | The loss became non-finite during a training step. | See [NaN detection](training.md#nan-detection). The run writes a report, and `--diagnose-nan` adds activation capture. |
+| `Unknown hf embedder <name>. Available: [...]` | The embedder reference names an HF key that is not registered. | Use a listed key, or register a local embedder as `local:<name>`. |
+| `Empty model reference` or `Empty tokeniser reference` | The `embedder=` or `tokeniser=` value is empty. | Give a `<scheme>:<name>` reference or a bare name. |
+| `Unknown model scheme` or `Unknown tokeniser scheme` | The reference uses a scheme outside the valid set. | Use `hf`, `local`, or `tf` for a model, and `hf`, `local`, or `builtin` for a tokeniser. |
+| `Model reference <ref> is missing a name after scheme` | The reference has a scheme and nothing after the colon. | Add the model or tokeniser name after the colon. |
+| `Unexpected ':' in model name` or `Unexpected ':' in tokeniser name` | The reference holds more than one colon. | Keep one `<scheme>:<name>` separator. |
+
+Code: src/neurogen/config/loader.py, src/neurogen/apps/train.py,
+src/neurogen/apps/eval.py, src/neurogen/training/strategies/base.py,
+src/neurogen/data/preprocess/model_ref.py, src/neurogen/data/tokenisers/ref.py,
+src/neurogen/data/preprocess/embed.py
