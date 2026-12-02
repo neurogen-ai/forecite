@@ -162,6 +162,13 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 - **Examples are real.** Flags come from `neurogen <app> --help` and
   `docs/apps.md`. A config key appears as the TOML or Python the user writes. Do
   not show a config field as a flag.
+- **Docs bullet.** Documentation changes go in a **Documentation** bullet, with
+  the new pages listed and every correction named. A reader on an older release
+  has no other way to learn that a page now says something different.
+- **Breaking changes and known limits.** Each release that has them gets a
+  `### Breaking changes` and a `### Known limits` subsection after its bullets,
+  as plain bullets with no details block. Take them from the release record. A
+  release with none of either omits both headings.
 - **Record link.** Each release ends with a link to its record in
   `plans/releases/` or `plans/releases/archive/`.
 - **Markdown spacing.** Leave a blank line after `<details>` and after
