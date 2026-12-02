@@ -44,6 +44,8 @@ def _dataset_for_row(
     ds.bos_id = None
     ds.eos_id = None
     ds.return_id = False
+    ds.bytes_per_token = None
+    ds.special_token_ids = torch.empty(0, dtype=torch.long)
     return ds
 
 

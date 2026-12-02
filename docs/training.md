@@ -180,15 +180,20 @@ epoch boundary.
 over different tokenisers stay comparable. It is the summed cross entropy over
 the batch's text tokens divided by their UTF-8 byte count.
 
-The denominator is a per-vocabulary-id byte table, built once at strategy
-construction. Special ids are zero, and the builtin `single_byte_level` layout
-assigns one byte to ids `0..255`. Every other token is decoded and measured.
+The denominator is a per-example `n_bytes` field on `TextSequenceBatch`. The
+dataset owns it because it owns truncation and the offset target: the count is
+taken from the final target window, not the source row. The dataset also builds
+the per-vocabulary-id byte table once, when its `tokenizer_name` is set. Special
+ids are zero, and the builtin `single_byte_level` layout assigns one byte to ids
+`0..255`. Every other token is decoded and measured. A dataset without a
+tokenizer ref puts zero bytes on the batch, so the strategy logs nothing.
 
 The numerator comes from a metric-only, sum-reduced cross entropy over the same
-logits, because the training loss is mean-reduced. One mask drives both the
-numerator and the denominator: real target, not special, non-zero byte length.
-A zero-byte token therefore cannot add cross entropy without bytes, and a batch
-with no text bytes logs nothing.
+logits, because the training loss is mean-reduced. The dataset counts bytes for
+real target positions and excludes zero-byte text tokens; the strategy then
+masks special ids (BOS/EOS) out of the numerator. The numerator and denominator
+therefore cover the same text positions, and a batch with no text bytes logs
+nothing.
 
 The strategy validates its loss once in the constructor: the reduction must be
 `mean` and the `ignore_index` must equal the tokeniser pad id. Perplexity is

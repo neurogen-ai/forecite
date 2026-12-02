@@ -11,13 +11,7 @@ from torch import Tensor
 
 # from torchviz import make_dot
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.tokenisers import (
-    BYTE_VOCAB_SIZE,
-    TOKENIZER_NAME,
-    is_builtin_tokenizer,
-    load_tokenizer,
-)
-from neurogen.data.tokenisers.ref import parse_tokeniser_ref
+from neurogen.data.tokenisers import load_tokenizer
 from neurogen.training.tracking.text_showcase import (
     ComparisonRow,
     ShowcaseConfig,
@@ -60,51 +54,6 @@ def _batch_size(batch: TextSequenceBatch) -> int:
     """
     seq = batch.x if hasattr(batch, "x") else batch.emb  # type: ignore[attr-defined]
     return int(seq.shape[0])
-
-
-def _is_byte_level_tokenizer(reference: str) -> bool:
-    """True when ``reference`` names the builtin single-byte-level tokenizer.
-
-    Only that tokenizer maps token id ``i`` to UTF-8 byte ``i`` for ``i`` in
-    ``0..255``; every other tokenizer needs its tokens decoded to measure a
-    byte length. Detection is by the recorded reference rather than the
-    tokenizer object, whose ``name_or_path`` is empty for the code-assembled
-    builtin. Both the undashed name and its dashed alias are accepted.
-    """
-    if not is_builtin_tokenizer(reference):
-        return False
-    name = parse_tokeniser_ref(reference).name
-    return name in {TOKENIZER_NAME, TOKENIZER_NAME.replace("_", "-")}
-
-
-def _build_bytes_per_token(tokenizer, *, byte_level: bool) -> Tensor:
-    """UTF-8 byte length of every vocabulary id, specials zeroed.
-
-    The table is the bits-per-byte denominator: special tokens (BOS/EOS/PAD)
-    carry no text bytes and must not count. ``byte_level`` selects the builtin
-    layout where ids ``0..255`` are exactly one byte each; decoding a lone
-    byte-level token yields U+FFFD and would overcount, so that path assigns
-    the known length instead. Every other token is decoded and its UTF-8
-    length measured.
-    """
-    special_ids = [int(i) for i in tokenizer.all_special_ids]
-    largest_special = max(special_ids, default=-1)
-    vocab_size = max(len(tokenizer), largest_special + 1)
-    table = torch.zeros(vocab_size, dtype=torch.long)
-    if byte_level:
-        table[:BYTE_VOCAB_SIZE] = 1
-    else:
-        for token_id in range(len(tokenizer)):
-            if token_id in special_ids:
-                continue
-            token = tokenizer.convert_ids_to_tokens(token_id)
-            if token is None:
-                continue
-            text = tokenizer.convert_tokens_to_string([token])
-            table[token_id] = len(text.encode("utf-8"))
-    for special_id in special_ids:
-        table[special_id] = 0
-    return table
 
 
 class _MetricCrossEntropy:
@@ -172,18 +121,15 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
 
         _validate_loss_config(self.loss_fn, self.tokenizer)
 
-        # Bits-per-byte support. Special ids (BOS/EOS/PAD) are masked to the
-        # loss's ignore id before the metric CE, so they must not count toward
-        # the byte denominator either: ``bytes_per_token`` is zero for them.
+        # Bits-per-byte support. The dataset owns the byte table and puts each
+        # target's UTF-8 byte count on the batch; this strategy only needs the
+        # special ids to keep BOS/EOS out of the metric CE numerator.
         self._metric_ce = _MetricCrossEntropy(ignore_index=self.loss_fn.ignore_index)
         self._special_token_ids = torch.tensor(
             sorted(int(i) for i in self.tokenizer.all_special_ids),
             dtype=torch.long,
             device=self.device,
         )
-        self.bytes_per_token = _build_bytes_per_token(
-            self.tokenizer, byte_level=_is_byte_level_tokenizer(t_name)
-        ).to(self.device)
 
         self.rouge = rouge_scorer.RougeScorer(
             ["rouge1", "rouge2", "rougeL"],
@@ -338,21 +284,18 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         """Log ``{prefix}_bits_per_byte`` for this batch's text tokens.
 
         The numerator is the *summed* nats over text tokens only: special ids
-        (BOS/EOS/PAD) are replaced by the loss's ignore id so they leave both
-        the sum and the byte denominator (they are zero in
-        ``bytes_per_token``). The denominator is the batch's UTF-8 byte count.
+        (BOS/EOS/PAD) are replaced by the loss's ignore id so they leave the
+        sum. The denominator is the UTF-8 byte count the dataset put on the
+        batch for those same target positions.
         """
-        byte_lens = self.bytes_per_token[batch.y]
-        specials = torch.isin(batch.y, self._special_token_ids)
-        # Exclude from the CE exactly the positions excluded from the byte
-        # count: padding, specials, and any token that carries no text bytes
-        # (a None/empty decode in the general path). Otherwise a zero-byte
-        # token would contribute CE with no bytes and inflate the metric.
-        metric_mask = mask & ~specials & (byte_lens > 0)
-        targets = batch.y.masked_fill(~metric_mask, self._metric_ce.ignore_index)
-        n_bytes = int(byte_lens[metric_mask].sum().item())
+        if batch.n_bytes is None:
+            return
+        n_bytes = int(batch.n_bytes.sum().item())
         if n_bytes == 0:
             return
+        specials = torch.isin(batch.y, self._special_token_ids)
+        metric_mask = mask & ~specials
+        targets = batch.y.masked_fill(~metric_mask, self._metric_ce.ignore_index)
         with torch.no_grad():
             ce_sum = self._metric_ce(out.logits, targets)
         self.tracker.log_metric(

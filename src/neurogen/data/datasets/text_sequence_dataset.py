@@ -40,7 +40,13 @@ from neurogen.data.datasets.truncation import (
 )
 from neurogen.data.datasets.types import TextSequenceBatch
 from neurogen.data.sources import DataSource
-from neurogen.data.tokenisers import load_tokenizer
+from neurogen.data.tokenisers import (
+    BYTE_VOCAB_SIZE,
+    TOKENIZER_NAME,
+    is_builtin_tokenizer,
+    load_tokenizer,
+)
+from neurogen.data.tokenisers.ref import parse_tokeniser_ref
 from neurogen.utils import component
 from neurogen.utils.logging import setup_logger
 
@@ -131,6 +137,51 @@ class TextSequenceDatasetConfig(BaseModel):
 def is_byte_encoded(dtype: pl.DataType) -> bool:
     """True when ``dtype`` is a raw-byte column (``pl.Binary`` or a list of it)."""
     return dtype == pl.Binary or dtype == pl.List(pl.Binary)
+
+
+def _is_byte_level_tokenizer(reference: str) -> bool:
+    """True when ``reference`` names the builtin single-byte-level tokenizer.
+
+    Only that tokenizer maps token id ``i`` to UTF-8 byte ``i`` for ``i`` in
+    ``0..255``; every other tokenizer needs its tokens decoded to measure a
+    byte length. Detection is by the recorded reference rather than the
+    tokenizer object, whose ``name_or_path`` is empty for the code-assembled
+    builtin. Both the undashed name and its dashed alias are accepted.
+    """
+    if not is_builtin_tokenizer(reference):
+        return False
+    name = parse_tokeniser_ref(reference).name
+    return name in {TOKENIZER_NAME, TOKENIZER_NAME.replace("_", "-")}
+
+
+def _build_bytes_per_token(tokenizer, *, byte_level: bool) -> Tensor:
+    """UTF-8 byte length of every vocabulary id, specials zeroed.
+
+    The table is the bits-per-byte denominator: special tokens (BOS/EOS/PAD)
+    carry no text bytes and must not count. ``byte_level`` selects the builtin
+    layout where ids ``0..255`` are exactly one byte each; decoding a lone
+    byte-level token yields U+FFFD and would overcount, so that path assigns
+    the known length instead. Every other token is decoded and its UTF-8
+    length measured.
+    """
+    special_ids = [int(i) for i in tokenizer.all_special_ids]
+    largest_special = max(special_ids, default=-1)
+    vocab_size = max(len(tokenizer), largest_special + 1)
+    table = torch.zeros(vocab_size, dtype=torch.long)
+    if byte_level:
+        table[:BYTE_VOCAB_SIZE] = 1
+    else:
+        for token_id in range(len(tokenizer)):
+            if token_id in special_ids:
+                continue
+            token = tokenizer.convert_ids_to_tokens(token_id)
+            if token is None:
+                continue
+            text = tokenizer.convert_tokens_to_string([token])
+            table[token_id] = len(text.encode("utf-8"))
+    for special_id in special_ids:
+        table[special_id] = 0
+    return table
 
 
 def _next_start_index(is_start: Tensor, start: int) -> int:
@@ -339,13 +390,32 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.add_special_tokens = config.add_special_tokens
         self.bos_id: int | None = None
         self.eos_id: int | None = None
+
+        # The byte table belongs with the dataset because the dataset owns
+        # truncation and the offset target: ``n_bytes`` must describe the final
+        # ``y`` window, not the source row or an ``_bytes`` column. Without a
+        # tokenizer ref there is no byte mapping; the batch then carries zero
+        # bytes and the strategy skips the metric.
+        self.bytes_per_token: Tensor | None = None
+        self.special_token_ids = torch.empty(0, dtype=torch.long)
+        tokenizer = None
+        if config.tokenizer_name is not None:
+            tokenizer = load_tokenizer(config.tokenizer_name)
+            self.bytes_per_token = _build_bytes_per_token(
+                tokenizer,
+                byte_level=_is_byte_level_tokenizer(config.tokenizer_name),
+            )
+            self.special_token_ids = torch.tensor(
+                sorted(int(i) for i in tokenizer.all_special_ids),
+                dtype=torch.long,
+            )
+
         if config.add_special_tokens:
-            if config.tokenizer_name is None:
+            if tokenizer is None:
                 raise ValueError(
                     f"{config.name}: add_special_tokens=True requires "
                     "tokenizer_name to resolve the BOS/EOS ids"
                 )
-            tokenizer = load_tokenizer(config.tokenizer_name)
             if tokenizer.bos_token_id is None or tokenizer.eos_token_id is None:
                 raise ValueError(
                     f"{config.name}: tokeniser {config.tokenizer_name!r} has no "
@@ -608,6 +678,22 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         mask = (x != self.pad_value).bool()
         target_mask = (y != self.pad_value).bool()
 
+        # ``n_bytes`` covers exactly the target positions the strategy scores:
+        # padding and specials contribute no bytes, and a regular token whose
+        # decode is empty (general tokenizer path) is removed from both the
+        # numerator and this denominator. Specials stay in ``target_mask`` so
+        # training and token accuracy keep seeing BOS/EOS; the strategy removes
+        # them from the metric CE separately.
+        n_bytes = torch.zeros((), dtype=torch.long)
+        if self.bytes_per_token is not None:
+            byte_lens = self.bytes_per_token[y]
+            if self.special_token_ids.numel():
+                specials = torch.isin(y, self.special_token_ids)
+            else:
+                specials = torch.zeros_like(target_mask)
+            target_mask &= specials | (byte_lens > 0)
+            n_bytes = byte_lens[target_mask].sum()
+
         id_out = torch.tensor(float("nan"))
         if self.return_id:
             assert self.df_id is not None  # cached when return_id
@@ -620,4 +706,5 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             y=y,
             mask=mask,
             target_mask=target_mask,
+            n_bytes=n_bytes,
         )

@@ -120,6 +120,9 @@ class TextSequenceBatch(NamedTuple):
     mask: boolean input key-padding mask for attention
     target_mask: boolean mask over real target positions; ``None`` means the
         target shares the input's ``mask``
+    n_bytes: UTF-8 byte count of this example's scored target text. The
+        dataset computes it from the final (truncated/offset) target window;
+        ``None`` means no byte count is available.
     """
 
     id: Tensor
@@ -127,6 +130,7 @@ class TextSequenceBatch(NamedTuple):
     y: Tensor
     mask: Tensor
     target_mask: Tensor | None = None
+    n_bytes: Tensor | None = None
 
 
 class EmbeddedSequenceBatch(NamedTuple):

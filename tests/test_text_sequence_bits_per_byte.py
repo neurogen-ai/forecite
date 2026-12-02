@@ -17,12 +17,14 @@ import torch.nn.functional as F
 
 import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
 from neurogen.config.numerics import NumericsConfig
+from neurogen.data.datasets.text_sequence_dataset import (
+    _build_bytes_per_token,
+    _is_byte_level_tokenizer,
+)
 from neurogen.data.datasets.types import TextSequenceBatch
 from neurogen.data.tokenisers import load_tokenizer
 from neurogen.training.strategies.text_sequence import (
     TextSequenceStrategy,
-    _build_bytes_per_token,
-    _is_byte_level_tokenizer,
     _MetricCrossEntropy,
     _validate_loss_config,
 )
@@ -68,17 +70,19 @@ def _make_strategy(
     strategy.dataset_offset = None
     strategy._metric_ce = _MetricCrossEntropy(ignore_index=ignore_index)
     strategy._special_token_ids = torch.tensor(special_ids, dtype=torch.long)
-    strategy.bytes_per_token = torch.tensor(byte_lengths, dtype=torch.long)
     return strategy, tracker
 
 
-def _make_batch(y: torch.Tensor, target_mask: torch.Tensor) -> TextSequenceBatch:
+def _make_batch(
+    y: torch.Tensor, target_mask: torch.Tensor, *, n_bytes: int = 4
+) -> TextSequenceBatch:
     return TextSequenceBatch(
         id=torch.zeros(y.shape[0]),
         x=y.clone(),
         y=y,
         mask=target_mask.clone(),
         target_mask=target_mask,
+        n_bytes=torch.tensor(n_bytes, dtype=torch.long),
     )
 
 
@@ -225,7 +229,34 @@ def test_bits_per_byte_skipped_without_text_bytes() -> None:
         logits=logits,
     )
 
-    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics(
+        "val", _Out(logits), _make_batch(y, target_mask, n_bytes=0), 0.5
+    )
+
+    assert "val_bits_per_byte" not in tracker.metrics
+
+
+def test_bits_per_byte_skipped_when_batch_has_no_byte_count() -> None:
+    """A batch without ``n_bytes`` (older or tokenizer-less data) logs nothing."""
+    y = torch.tensor([[0, 1, 2]])
+    target_mask = torch.tensor([[True, True, True]])
+    logits = torch.randn(1, 3, 5)
+
+    strategy, tracker = _make_strategy(
+        special_ids=[3, 4],
+        byte_lengths=[1, 2, 1, 0, 0],
+        ignore_index=4,
+        logits=logits,
+    )
+    batch = TextSequenceBatch(
+        id=torch.zeros(1),
+        x=y.clone(),
+        y=y,
+        mask=target_mask.clone(),
+        target_mask=target_mask,
+    )
+
+    strategy._log_text_metrics("val", _Out(logits), batch, 0.5)
 
     assert "val_bits_per_byte" not in tracker.metrics
 
