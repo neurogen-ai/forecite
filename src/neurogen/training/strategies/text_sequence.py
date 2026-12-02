@@ -57,48 +57,35 @@ def _batch_size(batch: TextSequenceBatch) -> int:
 
 
 class _MetricCrossEntropy:
-    """Metric-only sum-reduced cross entropy for the bits-per-byte numerator.
+    """Metric-only cross entropy over the target mask.
 
-    The training ``loss_fn`` is mean-reduced and keeps BOS/EOS, so its value
-    cannot be divided by a byte count. This recomputes the *summed* nats over
-    the text tokens using the same logits. It is metric-only: no parameters,
-    never used for backward.
+    The optimisation loss is free to choose any reduction, so the text metrics
+    cannot read their values from it. This recomputes cross entropy from the
+    same logits with each reduction fixed in its own method: ``mean`` for
+    perplexity and ``sum`` for the bits-per-byte numerator. It is metric-only:
+    no parameters, never used for backward.
     """
 
     def __init__(self, ignore_index: int) -> None:
         self.ignore_index = ignore_index
 
-    def __call__(self, logits: Tensor, targets: Tensor) -> Tensor:
+    def _cross_entropy(
+        self, logits: Tensor, targets: Tensor, *, reduction: str
+    ) -> Tensor:
         return F.cross_entropy(
             logits.view(-1, logits.size(-1)).to(dtype=torch.float32),
             targets.view(-1),
             ignore_index=self.ignore_index,
-            reduction="sum",
+            reduction=reduction,
         )
 
+    def mean(self, logits: Tensor, targets: Tensor) -> Tensor:
+        """Mean-reduced nats per target token, for perplexity."""
+        return self._cross_entropy(logits, targets, reduction="mean")
 
-def _validate_loss_config(loss_fn, tokenizer) -> None:
-    """Reject a loss the inline text metrics cannot interpret.
-
-    Perplexity is ``exp(loss)`` and the bits-per-byte numerator is a sum over
-    the target mask, so the loss must be mean-reduced and must ignore exactly
-    the tokenizer's pad id (the target mask is ``y != pad``). Checked once in
-    the constructor, never per batch.
-    """
-    reduction = getattr(loss_fn, "reduction", "mean")
-    if reduction != "mean":
-        raise ValueError(
-            "text metrics assume a mean-reduced loss (perplexity = exp(loss)); "
-            f"got reduction={reduction!r}"
-        )
-    ignore_index = getattr(loss_fn, "ignore_index", None)
-    pad_token_id = tokenizer.pad_token_id
-    if ignore_index != pad_token_id:
-        raise ValueError(
-            "text metrics exclude padding with the loss's ignore_index, so it "
-            "must equal the tokenizer pad id; got "
-            f"ignore_index={ignore_index!r} and pad_token_id={pad_token_id!r}"
-        )
+    def sum(self, logits: Tensor, targets: Tensor) -> Tensor:
+        """Sum-reduced nats over target tokens, for bits-per-byte."""
+        return self._cross_entropy(logits, targets, reduction="sum")
 
 
 class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
@@ -119,12 +106,15 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         self.tokenizer_ref = t_name
         self.tokenizer = load_tokenizer(t_name)
 
-        _validate_loss_config(self.loss_fn, self.tokenizer)
+        # Metric CE is independent of the optimisation loss, so its ignore id
+        # comes from the tokenizer rather than the loss configuration.
+        self._metric_ce = _MetricCrossEntropy(
+            ignore_index=self.tokenizer.pad_token_id
+        )
 
         # Bits-per-byte support. The dataset owns the byte table and puts each
         # target's UTF-8 byte count on the batch; this strategy only needs the
         # special ids to keep BOS/EOS out of the metric CE numerator.
-        self._metric_ce = _MetricCrossEntropy(ignore_index=self.loss_fn.ignore_index)
         self._special_token_ids = torch.tensor(
             sorted(int(i) for i in self.tokenizer.all_special_ids),
             dtype=torch.long,
@@ -175,7 +165,6 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         prefix: str,
         out: _ForwardOutput,
         batch: TextSequenceBatch,
-        loss_item: float,
     ) -> None:
         """Log one batch's text metrics.
 
@@ -197,8 +186,11 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         if n_tokens == 0:
             return
 
+        targets = batch.y.masked_fill(~mask, self._metric_ce.ignore_index)
+        with torch.no_grad():
+            metric_loss = self._metric_ce.mean(out.logits, targets)
         try:
-            perplexity = math.exp(loss_item)
+            perplexity = math.exp(float(metric_loss.item()))
         except OverflowError:
             perplexity = math.inf
         self.tracker.log_metric(f"{prefix}_perplexity", perplexity, n_tokens)
@@ -297,7 +289,7 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         metric_mask = mask & ~specials
         targets = batch.y.masked_fill(~metric_mask, self._metric_ce.ignore_index)
         with torch.no_grad():
-            ce_sum = self._metric_ce(out.logits, targets)
+            ce_sum = self._metric_ce.sum(out.logits, targets)
         self.tracker.log_metric(
             f"{prefix}_bits_per_byte",
             float(ce_sum.item()) / (n_bytes * math.log(2)),
@@ -451,7 +443,7 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             self.optimizer.zero_grad(set_to_none=True)
 
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
-        self._log_text_metrics("train", out, batch, loss_cpu_item)
+        self._log_text_metrics("train", out, batch)
 
         assert self.epoch_i is not None
         assert self._batch_steps_i is not None
@@ -481,6 +473,6 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
 
         loss_cpu_item = loss_cpu.item()
         self.tracker.log_metric("val_loss", loss_cpu_item, _batch_size(batch))
-        self._log_text_metrics("val", out, batch, loss_cpu_item)
+        self._log_text_metrics("val", out, batch)
 
         return loss_cpu_item

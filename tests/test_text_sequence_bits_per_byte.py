@@ -26,7 +26,6 @@ from neurogen.data.tokenisers import load_tokenizer
 from neurogen.training.strategies.text_sequence import (
     TextSequenceStrategy,
     _MetricCrossEntropy,
-    _validate_loss_config,
 )
 
 
@@ -150,7 +149,7 @@ def test_bits_per_byte_equals_summed_nll_over_bytes() -> None:
         logits=logits,
     )
 
-    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask))
 
     text = target_mask & ~torch.isin(y, torch.tensor(special_ids))
     n_bytes = sum(byte_lengths[t] for t in y[text].tolist())
@@ -176,7 +175,7 @@ def test_special_token_ce_does_not_affect_bits_per_byte() -> None:
         ignore_index=4,
         logits=logits,
     )
-    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask))
     baseline = tracker.metrics["val_bits_per_byte"]
 
     # Make EOS maximally wrong; its CE must leave BPB untouched.
@@ -184,7 +183,7 @@ def test_special_token_ce_does_not_affect_bits_per_byte() -> None:
     hostile[0, 2, :] = -10.0
     hostile[0, 2, 0] = 10.0
     strategy.model.logits = hostile
-    strategy._log_text_metrics("val", _Out(hostile), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics("val", _Out(hostile), _make_batch(y, target_mask))
     after = tracker.metrics["val_bits_per_byte"]
 
     assert after == baseline
@@ -204,14 +203,14 @@ def test_pad_positions_are_excluded_from_bits_per_byte() -> None:
         ignore_index=4,
         logits=logits,
     )
-    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics("val", _Out(logits), _make_batch(y, target_mask))
     baseline = tracker.metrics["val_bits_per_byte"]
 
     # A hostile prediction at the masked-out pad position must not count.
     hostile = logits.clone()
     hostile[0, 2, :] = -10.0
     hostile[0, 2, 0] = 10.0
-    strategy._log_text_metrics("val", _Out(hostile), _make_batch(y, target_mask), 0.5)
+    strategy._log_text_metrics("val", _Out(hostile), _make_batch(y, target_mask))
 
     assert tracker.metrics["val_bits_per_byte"] == baseline
 
@@ -230,7 +229,7 @@ def test_bits_per_byte_skipped_without_text_bytes() -> None:
     )
 
     strategy._log_text_metrics(
-        "val", _Out(logits), _make_batch(y, target_mask, n_bytes=0), 0.5
+        "val", _Out(logits), _make_batch(y, target_mask, n_bytes=0)
     )
 
     assert "val_bits_per_byte" not in tracker.metrics
@@ -256,40 +255,19 @@ def test_bits_per_byte_skipped_when_batch_has_no_byte_count() -> None:
         target_mask=target_mask,
     )
 
-    strategy._log_text_metrics("val", _Out(logits), batch, 0.5)
+    strategy._log_text_metrics("val", _Out(logits), batch)
 
     assert "val_bits_per_byte" not in tracker.metrics
 
 
-# --- constructor guards ---------------------------------------------------
+# --- metric CE ------------------------------------------------------------
 
 
-class _GuardLoss:
-    def __init__(self, reduction: str, ignore_index: int | None) -> None:
-        self.reduction = reduction
-        self.ignore_index = ignore_index
+def test_metric_ce_reductions_are_fixed_and_ignore_the_ignore_index() -> None:
+    y = torch.tensor([[0, 1, 4]])
+    logits = torch.randn(1, 3, 5)
+    metric_ce = _MetricCrossEntropy(ignore_index=4)
 
-
-class _GuardTokenizer:
-    pad_token_id = 3
-
-
-def test_validate_loss_config_accepts_mean_loss_ignoring_pad() -> None:
-    _validate_loss_config(_GuardLoss("mean", 3), _GuardTokenizer())
-
-
-def test_validate_loss_config_defaults_missing_reduction_to_mean() -> None:
-    class _NoReduction:
-        ignore_index = 3
-
-    _validate_loss_config(_NoReduction(), _GuardTokenizer())
-
-
-def test_validate_loss_config_rejects_non_mean_reduction() -> None:
-    with pytest.raises(ValueError, match="mean-reduced"):
-        _validate_loss_config(_GuardLoss("sum", 3), _GuardTokenizer())
-
-
-def test_validate_loss_config_rejects_mismatched_ignore_index() -> None:
-    with pytest.raises(ValueError, match="pad id"):
-        _validate_loss_config(_GuardLoss("mean", 2), _GuardTokenizer())
+    nll = _nll(logits, y)[0, :2]
+    assert metric_ce.mean(logits, y).item() == pytest.approx(nll.mean().item())
+    assert metric_ce.sum(logits, y).item() == pytest.approx(nll.sum().item())

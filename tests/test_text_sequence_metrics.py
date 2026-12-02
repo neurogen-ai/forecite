@@ -11,6 +11,7 @@ from contextlib import nullcontext
 
 import pytest
 import torch
+import torch.nn.functional as F
 
 import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
 from neurogen.config.numerics import NumericsConfig
@@ -106,6 +107,19 @@ def _make_logits(y: torch.Tensor) -> torch.Tensor:
     return logits
 
 
+def _masked_perplexity(
+    logits: torch.Tensor, y: torch.Tensor, mask: torch.Tensor
+) -> float:
+    """Perplexity from a mean CE over ``mask``, independent of the loss stub."""
+    targets = y.masked_fill(~mask, -1)
+    ce = F.cross_entropy(
+        logits.view(-1, logits.size(-1)).float(),
+        targets.view(-1),
+        ignore_index=-1,
+    )
+    return math.exp(float(ce))
+
+
 def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTracker]:
     batch = _make_batch()
     tracker = RecordingTracker()
@@ -136,11 +150,14 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
 
 def test_training_step_logs_perplexity_and_accuracy() -> None:
     strategy, tracker = _make_strategy(loss_value=0.5)
+    batch = _make_batch()
 
-    strategy.training_step(_make_batch())
+    strategy.training_step(batch)
 
     perplexity, weight = tracker.metrics["train_perplexity"]
-    assert perplexity == pytest.approx(math.exp(0.5))
+    assert perplexity == pytest.approx(
+        _masked_perplexity(strategy.model.logits, batch.y, batch.mask)
+    )
     assert weight == 4
 
     accuracy, acc_weight = tracker.metrics["train_token_accuracy"]
@@ -200,8 +217,8 @@ def test_log_text_metrics_hands_every_prefix_to_the_tracker() -> None:
     strategy, tracker = _make_strategy(loss_value=0.5)
     batch = _make_batch()
 
-    strategy._log_text_metrics("val", strategy.model, batch, 0.5)
-    strategy._log_text_metrics("train", strategy.model, batch, 0.5)
+    strategy._log_text_metrics("val", strategy.model, batch)
+    strategy._log_text_metrics("train", strategy.model, batch)
 
     assert tracker.buffered == ["val", "train"]
 
@@ -216,8 +233,8 @@ def test_log_text_metrics_buffers_val_only_in_real_tracker() -> None:
     )
     strategy.tracker = tracker
 
-    strategy._log_text_metrics("val", strategy.model, batch, 0.5)
-    strategy._log_text_metrics("train", strategy.model, batch, 0.5)
+    strategy._log_text_metrics("val", strategy.model, batch)
+    strategy._log_text_metrics("train", strategy.model, batch)
 
     assert len(tracker._token_buffer) == 1
     assert len(tracker._target_buffer) == 1
