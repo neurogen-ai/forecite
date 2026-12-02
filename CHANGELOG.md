@@ -77,9 +77,47 @@ order.
   <summary>Details</summary>
 
   Each `mlflow.log_metrics` call now carries one phase's keys. Early stopping and
-  the `top.*` tags still see the merged metrics.
+  the `top.*` tags still see the merged metrics. Train and val are two calls at
+  the same `step=epoch`, so a dashboard that expects one call per step sees two.
 
   </details>
+
+- **Documentation pass**: the README, reference pages, and changelog were
+  reorganised around the first run and per-topic lookup, and some pages were
+  corrected.
+  <details>
+  <summary>Details</summary>
+
+  New pages and sections: a Modal runtime guide, a separate early-stopping page,
+  troubleshooting tables in the apps and early-stopping pages, and a glossary and
+  first-run path in `docs/index.md`. The rules behind the layout are in
+  [docs/design/documentation.md](docs/design/documentation.md).
+
+  Corrections: the data pipeline documents tokenise output as
+  `pl.List(pl.UInt16)`, the type the code has written since 0.1.0. The apps
+  reference documents the compile default and the empty-value behaviour of its
+  flags.
+
+  </details>
+
+### Breaking changes
+
+- Constructing a `TextSequenceStrategy` raises when its loss is not mean-reduced,
+  or when its `ignore_index` is not the tokenizer pad id.
+- A `TextSequenceDatasetConfig` with `byte_align` other than `off` and more than
+  one `x` column raises. The `off` path is unchanged.
+- Train and val metrics arrive in two `log_metrics` calls per epoch, at the same
+  step.
+
+### Known limits
+
+- `byte_align` applies only to byte-encoded (`pl.Binary`) columns. A token-id
+  column carries no byte boundaries.
+- `right` alignment can move the window start below the drawn offset, down to
+  `min_len`. The offset target still fits in the source.
+- The bits-per-byte table decodes the whole vocabulary at strategy construction,
+  which costs time on large tokenizers.
+- A loss with a different reduction or `ignore_index` is rejected, not measured.
 
 Record: [plans/releases/0.7.0.md](plans/releases/0.7.0.md)
 
