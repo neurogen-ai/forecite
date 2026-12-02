@@ -266,8 +266,8 @@ change does not reach the builtin image. `--wheel PATH` installs a prebuilt
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
 [apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
-[apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal-config
-[data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources-datasources
-[data-embedders]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#embedders-embedpy-embed_huggingfacepy-embed_modalpy
+[apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal
+[data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources
+[data-embedders]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#embedders
 [training-resume]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#cross-runtime-resume-and-staged-data
 [mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
