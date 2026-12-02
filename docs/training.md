@@ -122,8 +122,9 @@ Modal.
 A strategy owns device placement, the per-batch step, and optimizer/scheduler
 construction. The contract is the `Strategy` protocol in `base.py`
 (Lightning-compatible hook names): `configure_optimizers`, `start_epoch`,
-`move_to_device`, `training_step`, `validation_step`, `showcase`,
-`scheduler_step`, `load_optimizer_state`.
+`move_to_device`, `training_step`, `validation_step`, `flush_metrics`,
+`bind_dataset`, `showcase`, `close`, `set_nan_diagnostics`, `scheduler_step`,
+`load_optimizer_state`.
 
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"` declaring what every
   strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec, CUDA
@@ -265,11 +266,17 @@ Subclasses declare which stores they consume via `store_names` and override
 | `BinaryClassificationTracker` | binary tasks: ROC/PR curves, thresholded metrics |
 | `ClassificationTracker` | multiclass |
 | `OrdinalRegressionTracker` | ordinal citation bands |
-| `HeteroscedasticRegressionTracker` | mean/variance regression heads |
-| `RegressionTracker` | plain regression |
+| `HSRegregressionTracker` | heteroscedastic regression |
+| `RegregressionTracker` | plain regression |
+| `TextAutoencoderTracker` | text-sequence autoencoders: validation-only ROUGE and BLEU |
 
-Supporting modules: `plot_funcs.py` (curve plots), `calc_metrics.py`,
-`log_lrs.py` / `log_params.py` (MLflow logging helpers).
+`TextAutoencoderTracker` holds no logit stores, because per-token logits of
+shape `(B, T, V)` would grow with the vocabulary. It decodes and scores the
+buffered validation predictions at the epoch boundary. Training text metrics
+stay inline in the strategy.
+
+Supporting modules: `plot_funcs.py` for curve plots, `calc_metrics.py`, and
+`log_lrs.py`, `params.py`, `param_keys.py` for MLflow logging helpers.
 
 ## NaN detection
 
