@@ -61,8 +61,8 @@ Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
    staged data (column names, tokeniser pad id).
 2. **Constants** for source name, columns, hyperparameters, and the
    `NumericsConfig`.
-3. **Datasets.** Build train/val configs with disjoint time windows
-   (`t_start`/`t_end` on `publication_date`). Pass the config file's
+3. **Datasets.** Build train/val configs that split by disjoint time windows
+   (`t_start`/`t_end`) or by disjoint filter expressions. Pass the config file's
    `SUBSAMPLE` through as `subsample=SUBSAMPLE` to scope the slice.
 4. **Model** via its `.config(...)` constructor, then instantiate with
    `runtime.device` and the declared dtype (`NUMERICS.torch_dtype`).
@@ -102,8 +102,8 @@ def build(runtime, env):
     subsample = SUBSAMPLE
 
     source = build_default_source_backend(env).get_source(_SOURCE_NAME)
-    train_ds = TextSequenceDataset(config=train_config, source=source)  # t_end 1990
-    val_ds = TextSequenceDataset(config=val_config, source=source)      # 1990-1991
+    train_ds = TextScalarDataset(config=train_config, source=source)  # config: train split
+    val_ds = TextScalarDataset(config=val_config, source=source)      # config: val split
 
     model = MyModel(config=MyModel.config(...), device=device, dtype=dtype)
     loss_fn = BinaryCrossEntropyLoss(config=None)
@@ -172,14 +172,13 @@ runs. Pick a distinct `experiment_name` in your own experiment modules.
 
 ## Eval and experiment files
 
-When you train, the app saves the experiment module itself to the checkpoint
-store (see `_experiment_file_path` in `neurogen/apps/train.py`). `eval --run-id ...`
-downloads that file and loads it with `load_experiment_from_path`, rebuilding
-the exact configuration used at training time. Consequence: after changing an
-experiment module mid-project, old runs still evaluate correctly against their
-original config, but new fields read by old files must keep working. Keep
-modules backward compatible or accept that eval of old runs uses their frozen
-copy.
+When you train, the checkpoint store keeps a copy of the experiment module as
+the `experiment.py` artifact. `eval --run-id ...` downloads that file and loads
+it with `load_experiment_from_path`, rebuilding the exact configuration used at
+training time. Consequence: after changing an experiment module mid-project,
+old runs still evaluate correctly against their original config, but new fields
+read by old files must keep working. Keep modules backward compatible or accept
+that eval of old runs uses their frozen copy.
 
 ## Checklist for a new experiment
 
