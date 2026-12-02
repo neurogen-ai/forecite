@@ -27,6 +27,21 @@ dataset identity lives in the experiment file and location in the environment.
 
 Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
 
+## Defaults
+
+| Setting | Default |
+| --- | --- |
+| Source backend | `local` |
+| Runtime | `local` |
+| Compile mode | `max-autotune` |
+| Early-stop threshold | `0.05` |
+| Early-stop patience | `5` |
+| Early-stop mode | `all_any_epoch` |
+| Engineer partitions | `64` |
+| Preprocess dry-run rows | `500` |
+| Engineer dry-run rows | `50` |
+| Eval dry-run subsample | `512` |
+
 ## init
 
 `neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
@@ -123,6 +138,11 @@ it. With numbering on, a destination that already holds rows is appended to
 without de-duplication, so re-applying the same source duplicates those rows,
 and an `id` column the source carried is overwritten with its values dropped;
 both cases log a warning. A default run leaves the source columns untouched.
+`--field-id`, `--lang`, and `--type` whitelist rows by field id, language, and
+document type. Each is repeatable and empty by default. `--max-threads`
+(default 8) caps the polars thread pool. `--clear-temp` (default on) deletes
+temp files whether the run succeeds or fails.
+
 Supports `--runtime modal` for GPU embedding; `--dry-run` slices 500 rows.
 
 Code: src/neurogen/apps/preprocess.py, src/neurogen/apps/preprocess_ops.py,
@@ -220,6 +240,11 @@ checkpoint store, so the exact training config is reproduced without CLI
 re-specification. The dataset must satisfy the `WindowedDataset` protocol,
 which the shipped `TextSequenceDataset` does. `--no-gpu` forces CPU;
 `--clean-up` deletes temp files afterwards.
+
+`--interval-unit` (default `y`) sets the unit of the interval quantity, and
+years are the only unit the pipeline accepts. `--prefix` (default empty)
+prefixes the MLflow run name. `--temp-dir` (default `./.temp/`) is the folder
+for temp data. `--dry-run` (default off) pins the dataset subsample to 512.
 
 With `--runtime modal`, `ModalRuntime.run_eval` creates the eval run
 client-side (same `<experiment>-EVAL` naming), maps the job onto the Modal
