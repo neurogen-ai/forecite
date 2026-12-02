@@ -236,23 +236,41 @@ class Engine[T_Batch: _HasBatchSize]:
             self.train_epoch(epoch)
             strategy.scheduler_step()
 
-            if self.experiment.eval_interval > 0 and epoch % self.experiment.eval_interval == 0:
-                self.eval_epoch(epoch)
-
             self.experiment.tracker.calc_metrics(prefix="train", step=epoch)
-            metrics = self.experiment.tracker.report(
+            train_metrics = self.experiment.tracker.report(
                 progress_bar=(
                     self._progress[0] if self._progress is not None else None
                 ),
                 epoch=epoch,
             )
-            last_metrics: dict[str, float] | None = metrics
-            if metrics:
+            if train_metrics:
                 mlflow.log_metrics(
-                    metrics, step=epoch, synchronous=False
+                    train_metrics, step=epoch, synchronous=False
                 )
-                self._log_best(metrics, epoch)
             self.experiment.tracker.clear()
+
+            val_metrics: dict[str, float] = {}
+            if (
+                self.experiment.eval_interval > 0
+                and epoch % self.experiment.eval_interval == 0
+            ):
+                self.eval_epoch(epoch)
+                val_metrics = self.experiment.tracker.report(
+                    progress_bar=(
+                        self._progress[0] if self._progress is not None else None
+                    ),
+                    epoch=epoch,
+                )
+                if val_metrics:
+                    mlflow.log_metrics(
+                        val_metrics, step=epoch, synchronous=False
+                    )
+                self.experiment.tracker.clear()
+
+            metrics = {**train_metrics, **val_metrics}
+            last_metrics = metrics
+            if metrics:
+                self._log_best(metrics, epoch)
             self._advance_epoch()
 
             if self._early_stopper is not None:
