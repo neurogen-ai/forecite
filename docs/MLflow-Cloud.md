@@ -1,10 +1,10 @@
 # MLflow in the Cloud for neurogen
 
-This guide sets up a **single-person, ~$10/month MLflow stack** for running
-neurogen training and evaluation on Modal, while keeping your local
-workflow intact.
+This guide sets up a single-person MLflow stack for about $10 per month. It
+runs neurogen training and evaluation on Modal and keeps the local workflow
+intact.
 
-## Why this stack?
+## Why this stack
 
 | Component | Choice | Reason |
 |---|---|---|
@@ -12,7 +12,7 @@ workflow intact.
 | Public access | Cloudflare Tunnel | HTTPS on your own domain without opening firewall ports |
 | Tracking DB | Postgres on the same VPS | Handles concurrent Modal runs safely; SQLite risks corruption |
 | Artifact store | Cloudflare R2 | S3-compatible, no egress fees, cheap storage, good for large checkpoints later |
-| Local backup | Download small artifacts into your mutagen → Dropbox folder | Manual or scripted; big model checkpoints stay in R2 |
+| Local backup | Download small artifacts into your mutagen-synced Dropbox folder | Manual or scripted; big model checkpoints stay in R2 |
 
 ## What you need before starting
 
@@ -178,9 +178,10 @@ networks:
 
 ---
 
-## Step 6: Create the environment file
+## Step 6: Create the VPS environment file
 
-Create `/opt/mlflow-cloud/.env`:
+Create the VPS environment file `/opt/mlflow-cloud/.env`. It is separate from
+the repo-root `.env` in Step 11.
 
 ```bash
 # MLflow version: match pyproject.toml
@@ -205,28 +206,33 @@ Protect it:
 chmod 600 /opt/mlflow-cloud/.env
 ```
 
+The VPS file holds the server settings. Client credentials go in the repo-root
+`.env`.
+
 ---
 
 ## Step 7: Create the Cloudflare R2 bucket
 
-1. Go to the Cloudflare dashboard → **R2**.
+1. Open the Cloudflare dashboard, then **R2**.
 2. Click **Create bucket**.
-3. Name it `citef-mlflow-artifacts` (or your preferred name).
-4. Go to **R2 → Manage R2 API Tokens**.
+3. Name it `citef-mlflow-artifacts` or another name of your choice.
+4. Open **R2**, then **Manage R2 API Tokens**.
 5. Create a token with **Object Read & Write** permissions.
-6. Copy the **Access Key ID** and **Secret Access Key** into `.env`.
-7. Note your **Account ID** for the endpoint URL:
+6. Copy the **Access Key ID** and **Secret Access Key** into
+   `/opt/mlflow-cloud/.env`.
+7. Copy your **Account ID** for the endpoint URL:
    `https://<account-id>.r2.cloudflarestorage.com`.
 
 ---
 
 ## Step 8: Create the Cloudflare Tunnel
 
-1. Go to Cloudflare Zero Trust → **Networks → Tunnels**.
-2. Click **Create a tunnel** → choose **Cloudflared**.
-3. Name it (e.g. `mlflow`).
+1. Open Cloudflare Zero Trust, then **Networks**, then **Tunnels**.
+2. Click **Create a tunnel**, then choose **Cloudflared**.
+3. Give it a name such as `mlflow`.
 4. Choose **Docker** as the connector.
-5. Copy the **token** (a long string) into `.env` as `TUNNEL_TOKEN`.
+5. Copy the token, a long string, into `/opt/mlflow-cloud/.env` as
+   `TUNNEL_TOKEN`.
 6. Add a **Public Hostname**:
    - Subdomain: `mlflow` (or any subdomain you want)
    - Domain: your Cloudflare-managed domain
@@ -242,20 +248,21 @@ can reach it by the service name `mlflow` on port 5000.
 ## Step 8b: Protect the hostname with Cloudflare Access
 
 The tunnel gives you HTTPS, not authentication. Add a Cloudflare Access
-application so only your identity and a service token can reach MLflow. In
-Zero Trust → **Access → Applications**:
+application so only your identity and a service token can reach MLflow. Open
+Zero Trust, then **Access**, then **Applications**.
 
-1. **Add an application → Self-hosted.**
-2. Application domain: `mlflow.yourdomain.com`.
+1. Click **Add an application**, then **Self-hosted**.
+2. Set the application domain to `mlflow.yourdomain.com`.
 3. Add two policies:
-   - An **Allow** policy for your own email (browser/UI access).
+   - An **Allow** policy for your own email, for browser and UI access.
    - A **Service Auth** policy for the service token you create next.
 4. Save.
 
-Then go to Zero Trust → **Access → Service Auth → Service Tokens** and create a
-token (e.g. `modal-mlflow`). Copy the **Client ID** and **Client Secret**. The
-secret is shown once. They become `CF_ACCESS_CLIENT_ID` and
-`CF_ACCESS_CLIENT_SECRET` in the client environment (Step 11).
+Open Zero Trust, then **Access**, then **Service Auth**, then **Service
+Tokens**, and create a token named `modal-mlflow`. Copy the **Client ID** and
+the **Client Secret**. The secret is shown once. They become
+`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` in the client environment,
+which Step 11 covers.
 
 API requests must then send both headers:
 
@@ -336,24 +343,20 @@ modal secret create mlflow-creds \
   MLFLOW_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
 ```
 
-For local runs, put the same `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`
-in the gitignored repo-root `.env`. The credentials loader reads it and the CF
-Access runtime hook sends the headers.
+For local runs, put the same `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` in the gitignored repo-root `.env`. The credentials
+loader reads that file, and the CF Access runtime hook sends the headers.
+
+Modal attaches the repo-root `.env` as well when the file exists. The Cloudflare
+Access service token can therefore live only there, with no Modal secret.
 
 Code: src/neurogen/config/credentials.py,
 src/neurogen/runtime/mlflow_cf_access.py
 
-MLflow's own basic auth (`MLFLOW_TRACKING_USERNAME` / `MLFLOW_TRACKING_PASSWORD`)
-is disabled for now: `neurogen.config.credentials.disable_mlflow_basic_auth()` scrubs
-those variables even if a stale secret still carries them, so Cloudflare Access
-is the only client-side gate. Re-enabling basic auth is a one-line change
-there.
-
-> **Server side:** the client no longer sends basic auth, so the MLflow server
-> must stop demanding it. If the VPS command still has `--app-name basic-auth`
-> (and a mounted `basic_auth.ini`), drop that flag and restart the container:
-> `docker compose up -d --force-recreate mlflow`. Cloudflare Access now runs the
-> gate in front of the server.
+MLflow basic auth is off. `neurogen.config.credentials.disable_mlflow_basic_auth()`
+scrubs `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` even when a
+stale secret carries them, so Cloudflare Access is the only client-side gate.
+Re-enabling basic auth is a one-line change there.
 
 Reference the secret in `config.toml` under `[runtime.modal]`; the Modal
 runtime attaches each named secret to the training container:
@@ -380,6 +383,11 @@ checkpoint should appear in your R2 bucket.
 
 ### Modal test
 
+The dataset the experiment reads must already exist on the staged volume. Run
+the preprocess step for that experiment once before the Modal run. See
+[apps.md#preprocess](apps.md#preprocess) for the flags and
+[training.md](training.md) for the train pipeline.
+
 Run a Modal training smoke test:
 
 ```bash
@@ -391,8 +399,8 @@ should land in R2.
 
 ### Check R2
 
-In the Cloudflare dashboard, go to **R2 → citef-mlflow-artifacts**. You should
-see artifact paths like `<experiment-id>/<run-id>/artifacts/...`.
+In the Cloudflare dashboard, open **R2**, then `citef-mlflow-artifacts`. You
+should see artifact paths like `<experiment-id>/<run-id>/artifacts/...`.
 
 ---
 
@@ -431,7 +439,7 @@ You can run this manually or schedule it with cron.
 ## Large models and future considerations
 
 For multi-billion-parameter models, checkpoints can be tens to hundreds of
-gigabytes. R2 remains a good home because:
+gigabytes. R2 remains a good home for three reasons.
 
 - Storage is cheap (~$0.015/GB/month).
 - There are **no egress fees** from R2.
