@@ -45,41 +45,51 @@ remote container (the Modal runtime pickles whole jobs via `fn.remote(job)`, so
 step specs need only be picklable, but dict serialisation is kept for metadata
 and tests).
 
-`run_preprocess_pipeline` scans all parquet files under the origin source,
-applies global filters up front:
+`run_preprocess_pipeline` scans every parquet file under the origin source and
+sinks the result to partitioned zstd parquet.
 
-- license filter (`is_license_safe`, off by default; `--filt-license` enables
-  it and then reads the column)
-- publication date window (`start_date` inclusive, `end_date` exclusive)
-- field id, language, and document type whitelists
+Global filters run up front, before any partition is processed:
 
-Optionally, it numbers the rows first (`--assign-id`, off by default; ids are
-the row number offset by the row count the destination already holds, which
-keeps one id space for the destination across every run that feeds it). With
-numbering on, the anti-join against rows already in the destination is
-skipped, because assigned ids no longer identify the rows they came from. A
-run then appends without de-duplicating them, and any `id` column the source
-carried is overwritten with its values dropped; both cases log a warning. It
-then assigns rows to partitions (`--partitions` or `--rows-per-part`;
-defaults to one partition per input file), and processes each partition in
-sequence, applying
-license scrubbing first (when
-`replace_non_permissive_cols` is non-empty, those columns are nulled where
-`is_license_safe` is false; this reads the column even with the filter off),
-then each pipeline step in order via its registered handler (`HANDLERS`),
-sinking to `part_<i>.parquet` with zstd compression. Step handlers:
+- license filter: `--filt-license` drops rows where `is_license_safe` is false.
+  The column is read only when the filter is on.
+- publication date window: `start_date` is inclusive and `end_date` is
+  exclusive.
+- field id, language, and document type whitelists.
+
+Row numbering is off by default. `--assign-id` writes the row number into `id`,
+offset by the row count the destination already holds. One id space therefore
+spans every run that feeds the destination.
+
+Numbering changes how existing rows are handled. The anti-join against rows
+already in the destination is skipped, because assigned ids no longer identify
+the rows they came from. The run appends without de-duplicating them, so
+re-applying the same source duplicates those rows. An `id` column the source
+carried is overwritten and its values are dropped. Both cases log a warning.
+
+Partitions come from `--partitions` or `--rows-per-part`. With neither set, each
+input file becomes one partition. Each partition is then processed in sequence:
+
+1. License scrubbing. When `replace_non_permissive_cols` is non-empty, those
+   columns are nulled where `is_license_safe` is false. The column is read even
+   with the filter off.
+2. Each pipeline step, in order, through its registered handler.
+3. A sink to `part_<i>.parquet` with zstd compression.
+
+Each step handler owns one transformation of the partition:
 
 - **CleanStep** - see below.
 - **DropNaStep** - `lf.drop_nulls(subset=cols)`.
 - **EmbedStep** - embed columns are wrapped in BOS/EOS tokens, concatenated,
-  and encoded via `map_batches`. Output column: `<cols>_embedding` as a
+  and encoded via `map_batches`. The output column is `<cols>_embedding`, a
   fixed-width Float32 array.
-- **TokeniseStep** - `<col>_tokens` as `pl.List(pl.UInt16)`, nulls become empty
-  lists.
+- **TokeniseStep** - one `<col>_tokens` column of `pl.List(pl.UInt16)`, with
+  nulls as empty lists.
 
 A `metadata.json` of all job params (including the serialised steps) is written
 alongside the parts. `--dry-run` slices 500 rows and prints the result. It still
 writes `metadata.json`.
+
+See [apps.md#preprocess](apps.md#preprocess) for the `--op` flag syntax.
 
 Code: src/neurogen/data/preprocess/steps.py,
 src/neurogen/data/preprocess/pipeline.py,
@@ -87,48 +97,55 @@ src/neurogen/apps/preprocess_ops.py
 
 ### CleanStep semantics
 
-Applied to a single column, in order: lowercase (optional) → quality markers →
-language handling → length trim → terminal period. Rows whose text contains any
-`EXCLUDE_QUALITY` substring (boilerplate like "log in", "uses cookies", "an
-abstract is not available") are nulled unless `drop_quality=False`. Rows
-containing a non-English marker from `EXCLUDE_LANG` (CJK function words,
-accented characters) follow `lang_policy`: `mark` sets `language` to
-`"unknown"` without dropping (default), `drop` removes them, `off` ignores
-them.
+CleanStep transforms a single text column. The stages run in order: lowercase
+(optional), quality markers, language handling, length trim, then terminal
+period. Rows whose text contains any `EXCLUDE_QUALITY` substring are nulled
+unless `drop_quality=False`. The list covers boilerplate such as "log in",
+"uses cookies", and "an abstract is not available".
 
-Length trim (`LengthTrim`) rules:
+Rows containing a non-English marker from `EXCLUDE_LANG` follow `lang_policy`.
+The markers are CJK function words and accented characters. `mark` sets
+`language` to `"unknown"` without dropping, and it is the default. `drop`
+removes the rows. `off` ignores the markers.
 
-- `min_chars` is a hard minimum: rows with `len_chars < min_chars` are dropped.
-- When `max_sigma` is set, mean/std of character length are computed once per
-  column per partition (one streaming collect) and rows with
-  `len > mean + max_sigma * std` are dropped.
-- There is deliberately **no lower statistical bound**: short rows are governed
-  solely by `min_chars`.
+Length trim (`LengthTrim`) has three rules:
 
-Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>,tokeniser=whitespace"`,
-`--op "embed:<cols>,embedder=hf:modernbert-base"`, `--op "dropna:<cols>"`.
+- `min_chars` is a hard minimum. Rows with `len_chars < min_chars` are dropped.
+- With `max_sigma` set, the mean and standard deviation of character length are
+  computed once per column per partition. Rows with `len > mean + max_sigma *
+  std` are dropped.
+- There is no lower statistical bound. Short rows are governed only by
+  `min_chars`.
+
 The `tokeniser=` and `embedder=` references are validated when the CLI parses
-the ops, so a malformed scheme or an unknown `builtin:` tokeniser name fails
-before the pipeline starts (no progress bar).
+the ops. A malformed scheme or an unknown `builtin:` tokeniser name fails
+before the pipeline starts, with no progress bar.
 
-`--op "tokenise:<cols>"` writes one `pl.List(pl.UInt16)` column per source
-column, named `<col>_tokens` by default; `--op "embed:<cols>"` writes
-`<col>_embedding`. Pass `suffix=` inside the op to change the extension,
-e.g. `--op "tokenise:title,suffix=_tok"` writes `title_tok`. Constructor
-kwargs for every tokenise/embed op come from `--tokeniser-kwargs` /
-`--embedder-kwargs` (comma-separated `key=value`, JSON-decoded values,
-merged across repeated flags). Tokeniser kwargs bypass the tokeniser disk
-cache so they always take effect; the Hugging Face hub cache still avoids a
-re-download.
+Code: src/neurogen/data/preprocess/clean.py,
+src/neurogen/data/preprocess/tokenise.py, src/neurogen/data/preprocess/embed.py
 
-`--op "byte-encoding:<cols>"` writes one `pl.Binary` column per source column,
-named `<col>_bytes` by default (override with `suffix=`, e.g.
-`--op "byte-encoding:title,suffix=_raw"`). String columns are cast straight to their raw UTF-8
-bytes (Polars' `str.encode` only does hex/base64, so `cast(pl.Binary)` is the
-native path); every other scalar dtype is cast through `pl.String` to its
-canonical text bytes. Binary input is passed through unchanged. Nulls are
-preserved (not filled), and an existing `<col>_bytes` target is replaced.
-Nested dtypes have no native string cast and raise a Polars error.
+### Tokenise, embed, and byte-encoding steps
+
+Each step writes one derived column per source column, named `<col><suffix>`.
+The defaults are `_tokens` for tokenise, `_embedding` for embed, and `_bytes`
+for byte-encoding.
+
+TokeniseStep produces `pl.List(pl.UInt16)` columns. Nulls become empty lists.
+Constructor kwargs apply to every tokenise op in the run. Tokeniser kwargs
+bypass the tokeniser disk cache, so they always take effect. The Hugging Face
+hub cache still avoids a re-download.
+
+EmbedStep produces one column per source column, using a fixed-width array
+dtype built from the embedder's `output_shape`. Constructor kwargs apply to
+every embed op in the run.
+
+Byte-encoding produces one `pl.Binary` column per source column. String columns
+are cast straight to their raw UTF-8 bytes, because Polars' `str.encode` only
+does hex or base64 and `cast(pl.Binary)` is the native path. Every other scalar
+dtype is cast through `pl.String` to its canonical text bytes. Binary input is
+passed through unchanged. Nulls are preserved, not filled. An existing
+`<col>_bytes` target is replaced. Nested dtypes have no native string cast and
+raise a Polars error.
 
 Code: src/neurogen/data/preprocess/clean.py,
 src/neurogen/data/preprocess/tokenise.py, src/neurogen/data/preprocess/embed.py
