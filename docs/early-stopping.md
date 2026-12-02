@@ -3,6 +3,10 @@
 _The engine-owned stopper. See [training.md](training.md) for the Engine loop,
 strategies, and trackers._
 
+Early stopping compares a watched metric against its best value. The run stops
+when the metric stays worse than that best, beyond the threshold, for
+`patience` epochs in a row.
+
 The engine owns the stopper. The `train` CLI configures it and `tune` forwards
 the same flags to every launch. Stopping is declared on the command line, not
 in the experiment config.
@@ -37,37 +41,62 @@ Here `val_MAE` follows the single reference run selected by `val_loss`, while
 `val_loss` keeps the global `all_any_epoch` default.
 
 Thresholds are relative. A maximised (`max`) metric fails an epoch when
-`value < best * (1 - threshold)`; a minimised (`min`) metric fails when
-`value > best * (1 + threshold)`; a NaN value counts as a failure. A
-metric stops the run after `patience` consecutive failed evaluations; a passing
-evaluation resets its counter, and a metric absent from an epoch's report
+`value < best * (1 - threshold)`. A minimised (`min`) metric fails when
+`value > best * (1 + threshold)`. A NaN value counts as a failure.
+
+A metric stops the run after `patience` consecutive failed evaluations. A
+passing evaluation resets its counter. A metric absent from an epoch's report
 neither increments nor resets it.
 
+## Worked example
+
+Watch `val_loss` with the default `min` direction, a threshold of `0.05`, and
+`patience` of 3. The cutoff is the best value so far multiplied by `1.05`.
+
+| Epoch | val_loss | Best so far | Cutoff | Verdict | Trailing failures |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2.00 | 2.00 | 2.10 | pass | 0 |
+| 2 | 2.06 | 2.00 | 2.10 | pass | 0 |
+| 3 | 2.15 | 2.00 | 2.10 | fail | 1 |
+| 4 | 2.12 | 2.00 | 2.10 | fail | 2 |
+| 5 | 2.20 | 2.00 | 2.10 | fail | 3, stop |
+
+Epoch 2 improves on nothing but stays inside the cutoff, so the count stays at
+zero. Epochs 3 to 5 all land above the cutoff, and the third failure stops the
+run.
+
+## How the counter is judged
+
 The counter is recomputed each epoch from the observed history. Every
-evaluation is re-judged against the baseline the current reference data
-samples for its own epoch, so a concurrent reference run that revises a past
-MLflow point re-judges that past evaluation. For `all_any_epoch` the sampled
-baseline is the global best across every step, so a tighter one can stop the
-run at once; for the epoch-bounded modes (`all_to_epoch`, `all_at_epoch`,
-`align_to_best`, `align_to_best_at_epoch`) the baseline for epoch E only draws
-on reference points at or before E, so a reference that merely improves at a
-later step does not retroactively fail earlier epochs. A baseline that loosens
-recomputes to a smaller trailing count the same way. A previously observed
-epoch whose freshly sampled baseline is `None` is treated as passing and
-breaks the trailing streak; a successful search never ends a run merely
+evaluation is re-judged against the baseline that the current reference data
+samples for its own epoch. A concurrent reference run that revises a past
+MLflow point therefore re-judges that past evaluation.
+
+The mode decides which reference points a baseline draws on. For
+`all_any_epoch` the sampled baseline is the global best across every step, so a
+tighter one can stop the run at once. For the epoch-bounded modes
+(`all_to_epoch`, `all_at_epoch`, `align_to_best`, `align_to_best_at_epoch`) the
+baseline for epoch E draws only on reference points at or before E. A reference
+that improves at a later step therefore does not retroactively fail earlier
+epochs.
+
+A baseline that loosens recomputes to a smaller trailing count in the same way.
+A previously observed epoch whose freshly sampled baseline is `None` counts as
+a pass and breaks the trailing streak. A successful search never ends a run
 because a reference point went missing.
 
-Every successful refresh traces baseline changes at INFO: the stopper logs
-when the current-epoch baseline moves or any previously observed epoch's
-baseline is revised, independently of whether the run stops, so asynchronous
-reference updates that alter early stopping stay visible. A stop is tagged
-`baseline_moved` when the firing rule has revised past epochs this refresh,
-and `threshold` otherwise.
+Every successful refresh traces baseline changes at INFO. The stopper logs when
+the current-epoch baseline moves, and when a previously observed epoch's
+baseline is revised. It logs both whether or not the run stops, so asynchronous
+reference updates that alter early stopping stay visible.
 
-Every active rule also logs one INFO line per epoch: the current value, the
-absolute cutoff the metric is compared against, the reference value before the
-threshold calculation, the rule's direction, the pass or fail verdict, and the
-trailing failure count out of patience.
+A stop is tagged `baseline_moved` when the firing rule has revised past epochs
+this refresh, and `threshold` otherwise.
+
+Every active rule also logs one INFO line per epoch. The line carries the
+current value, the absolute cutoff the metric is compared against, the
+reference value before the threshold calculation, the rule's direction, the
+pass or fail verdict, and the trailing failure count out of patience.
 
 ## Reference baselines
 
@@ -80,38 +109,41 @@ has one. With no parent ids and no run names, the stopper compares against
 every other run in the experiment and warns once at launch; that scope is a
 fallback, not a recommendation.
 
-`--early-stop-mode` is the default for specs without `m=`; each metric's
-effective mode picks how its baseline is sampled:
+`--early-stop-mode` is the default for specs without `m=`. The mode picks how
+a baseline is sampled.
 
-- `all_any_epoch` (default): the best value across every logged step of every
-  reference run, read from `get_metric_history`, including steps past the
-  current epoch. A run whose history read succeeds but holds no points for a
-  metric falls back to its latest `data.metrics` snapshot; a run whose history
-  read fails is skipped for that metric only.
-- `all_to_epoch`: the best value among reference points at or before the
-  current epoch E (`step <= E`). Points beyond E are excluded even when they
-  are better, and a run whose history has no qualifying point contributes
-  nothing. There is no snapshot fallback in this mode, because the snapshot
-  may reflect a step after E.
-- `all_at_epoch`: the best value among reference points at the same step E as
-  the current epoch. A reference with no point at E contributes nothing.
-- `align_to_best:<metric>`: first pick the single reference run whose best
-  value of `<metric>` over any epoch is best in that metric's direction, then
-  use the `all_to_epoch` rule against that one run (`step <= E`).
-- `align_to_best_at_epoch:<metric>`: the same single-run selection, then the
-  `all_at_epoch` rule (`step == E`).
+| Mode | Baseline | When to use it |
+| --- | --- | --- |
+| `all_any_epoch` (default) | Best value across every logged step of every reference run, including steps past the current epoch | Compare against the whole reference history |
+| `all_to_epoch` | Best value among reference points at or before the current epoch E | Ignore reference points later than the current epoch |
+| `all_at_epoch` | Best value among reference points at the same step E | Compare like-for-like epochs |
+| `align_to_best:<metric>` | The `all_to_epoch` rule against the one run whose best `<metric>` is best | Follow one best sibling run |
+| `align_to_best_at_epoch:<metric>` | The `all_at_epoch` rule against that same run | Follow one best sibling run at matching epochs |
+
+Baselines are read from `get_metric_history`. In `all_any_epoch` a run whose
+history holds no point for the metric falls back to its latest
+`data.metrics` snapshot. In `all_to_epoch` there is no snapshot fallback,
+because the snapshot may reflect a step after E. A run whose history read
+fails is skipped for that metric only.
+
+`all_to_epoch` excludes points beyond E even when they are better. A run with
+no qualifying point contributes nothing, and so does a run with no point at E
+in `all_at_epoch`.
 
 The selector metric for the `align_to_best` modes must resolve to a known
 `min`/`max` direction, watched or not. Selection reads metric history only,
-with no snapshot fallback, breaks ties on run id ascending, and is
-re-evaluated every epoch, so the selected run can move as sibling runs keep
-training; the selected run is logged each epoch and whenever it changes. Rules
-that share a selector share the selection, so they follow the same run. Rules
-with different selectors select different runs and warn once at launch. In
-all four epoch-bounded modes, the rule is inert for the epoch when no
-reference has a qualifying point (no counter change, no stop), and the mode
-warns when a reference run's comparability params (`examples_per_epoch`,
-`EPOCHS`, `_EPOCHS`, `epochs`) differ from the current run's.
+with no snapshot fallback. Ties break on run id ascending.
+
+Selection is re-evaluated every epoch, so the selected run can move as sibling
+runs keep training. The selected run is logged each epoch and whenever it
+changes. Rules that share a selector share the selection, so they follow the
+same run. Rules with different selectors select different runs and warn once at
+launch.
+
+The four epoch-bounded modes make the rule inert for an epoch with no
+qualifying reference point, with no counter change and no stop. They also warn
+when a reference run's comparability params (`examples_per_epoch`, `EPOCHS`,
+`_EPOCHS`, `epochs`) differ from the current run's.
 
 Baselines are cached at launch and refreshed once per epoch; a failed refresh
 keeps the previous reference view and all cached baselines for every mode, and
