@@ -15,7 +15,10 @@ import torch
 import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
 from neurogen.config.numerics import NumericsConfig
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.training.strategies.text_sequence import TextSequenceStrategy
+from neurogen.training.strategies.text_sequence import (
+    TextSequenceStrategy,
+    _MetricCrossEntropy,
+)
 from neurogen.training.tracking import TextAutoencoderTracker
 
 
@@ -123,6 +126,11 @@ def _make_strategy(loss_value: float) -> tuple[TextSequenceStrategy, RecordingTr
     strategy._batch_steps_i = 0
     strategy._total_steps_i = 0
     strategy.dataset_offset = None
+    # Bits-per-byte state normally built in ``__init__``; a sentinel ignore
+    # index keeps it off every real target in the small synthetic vocab.
+    strategy._metric_ce = _MetricCrossEntropy(ignore_index=-1)
+    strategy._special_token_ids = torch.empty(0, dtype=torch.long)
+    strategy.bytes_per_token = torch.ones(4, dtype=torch.long)
     return strategy, tracker
 
 

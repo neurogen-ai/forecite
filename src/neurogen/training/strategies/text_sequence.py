@@ -262,6 +262,8 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
             f"{prefix}_token_accuracy", correct / n_tokens, n_tokens
         )
 
+        self._log_bits_per_byte(prefix, out, batch, mask)
+
         # Tail accuracies. ``mask`` is the target mask, so only "predicted"
         # (real target) positions count: input-only positions and an offset
         # target's dropped tail never enter these numbers.
@@ -324,6 +326,34 @@ class TextSequenceStrategy(BaseStrategy[TextSequenceBatch]):
         # buffered for epoch-end corpus ROUGE/BLEU.
         self.tracker.buffer_predictions(
             prefix=prefix, preds=preds, targets=batch.y
+        )
+
+    def _log_bits_per_byte(
+        self,
+        prefix: str,
+        out: _ForwardOutput,
+        batch: TextSequenceBatch,
+        mask: Tensor,
+    ) -> None:
+        """Log ``{prefix}_bits_per_byte`` for this batch's text tokens.
+
+        The numerator is the *summed* nats over text tokens only: special ids
+        (BOS/EOS/PAD) are replaced by the loss's ignore id so they leave both
+        the sum and the byte denominator (they are zero in
+        ``bytes_per_token``). The denominator is the batch's UTF-8 byte count.
+        """
+        specials = torch.isin(batch.y, self._special_token_ids)
+        excluded = ~mask | specials
+        targets = batch.y.masked_fill(excluded, self._metric_ce.ignore_index)
+        n_bytes = int(self.bytes_per_token[batch.y][mask].sum().item())
+        if n_bytes == 0:
+            return
+        with torch.no_grad():
+            ce_sum = self._metric_ce(out.logits, targets)
+        self.tracker.log_metric(
+            f"{prefix}_bits_per_byte",
+            float(ce_sum.item()) / (n_bytes * math.log(2)),
+            n_bytes,
         )
 
     def showcase(self, *, dataset, epoch: int | None = None) -> None:
