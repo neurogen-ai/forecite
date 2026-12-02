@@ -114,6 +114,7 @@ experiment module at that dataset name. See
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
 - [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
 - [naming-conventions.md](design/naming-conventions.md) - dataset, batch, and strategy names
+- [documentation.md](design/documentation.md) - how these docs are written: one home per fact, the README and CHANGELOG rules
 
 ## Further reading
 
