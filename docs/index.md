@@ -70,6 +70,7 @@ files, is internal and may move in a minor release.
 - [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
 - [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
+- [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
 - [naming-conventions.md](design/naming-conventions.md) - dataset, batch, and strategy names
 
 ## Further reading
