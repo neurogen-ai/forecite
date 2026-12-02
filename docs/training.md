@@ -189,16 +189,17 @@ ids are zero, and the builtin `single_byte_level` layout assigns one byte to ids
 tokenizer ref puts zero bytes on the batch, so the strategy logs nothing.
 
 The numerator comes from a metric-only, sum-reduced cross entropy over the same
-logits, because the training loss is mean-reduced. The dataset counts bytes for
-real target positions and excludes zero-byte text tokens; the strategy then
-masks special ids (BOS/EOS) out of the numerator. The numerator and denominator
-therefore cover the same text positions, and a batch with no text bytes logs
-nothing.
+logits. The dataset counts bytes for real target positions and excludes
+zero-byte text tokens; the strategy then masks special ids (BOS/EOS) out of the
+numerator. The numerator and denominator therefore cover the same text
+positions, and a batch with no text bytes logs nothing.
 
-The strategy validates its loss once in the constructor: the reduction must be
-`mean` and the `ignore_index` must equal the tokeniser pad id. Perplexity is
-`exp(loss)` and the target mask is `y != pad`, so a loss outside that contract
-would make the inline metrics meaningless; the constructor raises instead.
+Perplexity and bits-per-byte both come from `_MetricCrossEntropy`, which
+recomputes cross entropy from the logits with each reduction fixed in its own
+method: `mean` for perplexity and `sum` for the bits-per-byte numerator. Its
+ignore id is the tokeniser pad id. The optimisation loss is therefore
+independent of the text metrics: it may use any reduction or ignore id, and the
+metrics follow the target mask rather than the loss's configuration.
 
 ### The `showcase` hook
 
