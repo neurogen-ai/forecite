@@ -1,52 +1,39 @@
 # neurogen
 
-`neurogen` is a CLI-based machine learning framework for forecasting outcomes
-from text corpora over time. It began life as a citation-impact predictor, but
-nothing in the pipeline is specific to academic papers: embed a text dataset,
-track it across time windows, train, and evaluate.
+`neurogen` trains and evaluates models that forecast outcomes from text over
+time. You embed a text dataset, split it into time windows, train a model, and
+evaluate it on each window. MLflow tracks every run. Each app runs on your
+machine, or on Modal GPUs with `--runtime modal`.
 
-The core training loop and data pre-processing are driven entirely by the CLI
-and integrate with MLflow to track experiments. Each experiment is a single
-self-contained Python module that instantiates its own models, datasets,
-samplers, DataLoaders, strategy, tracker, and checkpoint processor, and every
-app runs either locally or on Modal GPUs with one `--runtime` flag.
+It started as a citation-impact predictor. Nothing in the pipeline is specific
+to academic papers.
 
 ## Install
 
-`neurogen` installs as one top-level package with a `neurogen` console script.
-PyTorch is not a core dependency; it arrives through one of the mutually
-exclusive `cpu`, `cuda126`, or `cuda130` extras.
+PyTorch is not a core dependency. Pick one extra, `cpu`, `cuda126`, or
+`cuda130`, and the extra resolves the matching PyTorch build.
 
 ```console
-pip install neurogen            # CLI only; no torch
-pip install "neurogen[cpu]"     # CPU PyTorch
-```
-
-`pip` ignores `[tool.uv.sources]`, so select the PyTorch build with its index
-explicitly:
-
-```console
-# CPU
-pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install "neurogen[cpu]"
-
-# CUDA 12.6 (use cuda130 and the whl/cu130 index for CUDA 13.0)
-pip install torch --index-url https://download.pytorch.org/whl/cu126
-pip install "neurogen[cuda126]"
 ```
 
-With [uv](https://docs.astral.sh/uv/), the extras resolve the matching index
-for you:
+With [uv](https://docs.astral.sh/uv/):
 
 ```console
 uv add "neurogen[cpu]"            # or [cuda126] / [cuda130]
 ```
 
-Python 3.12 and 3.13 are supported (`requires-python = ">=3.12,<3.14"`).
+`pip` ignores `[tool.uv.sources]`, so install PyTorch from its index first:
+
+```console
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install "neurogen[cpu]"
+```
+
+For CUDA 12.6, use `whl/cu126` and the `cuda126` extra. For CUDA 13.0, use
+`whl/cu130` and `cuda130`. Python 3.12 and 3.13 are supported.
 
 ## Quick start
-
-Create a project, then train its generated example for one local step:
 
 ```console
 neurogen init demo
@@ -54,196 +41,218 @@ cd demo
 neurogen train -e classification_example --name demo --no-gpu
 ```
 
-`neurogen init [NAME]` writes a real importable package and refuses to
-overwrite existing files unless `--force` is passed. It runs no `git init` and
-no `pip install`. It ships two classification examples over a generated
-`data/example` parquet (a pre-tokenised `tokens` column plus a float `targets`
-column): `classification_example` uses builtin `neurogen` components only, and
-`custom_import_example` imports its strategy, model, and dataset from local
-modules. It also writes `demo/config/tune.py` with an example sweep of
-`classification_example` over `BATCH_SIZE` and `LR`. Pass `--no-examples` for
-a bare package skeleton, or `--no-gitignore` to leave `.gitignore` alone. The
-generated layout is:
+`init` writes a project named `demo` with a sample dataset and two
+classification examples. It refuses to overwrite files unless you pass
+`--force`. It runs no `git init` and no `pip install`. Pass `--no-examples` for
+a bare package, or `--no-gitignore` to leave `.gitignore` alone.
+
+## Projects
+
+A project is a directory with a `neurogen.toml` marker, or a `[tool.neurogen]`
+table in `pyproject.toml`. The CLI walks up from the working directory to find
+it, adds the project root to `sys.path`, and imports experiments by their full
+module path. `--project PATH` skips discovery.
 
 ```text
 demo/
-├── neurogen.toml               # project marker and manifest
-├── pyproject.toml              # project name, dependencies, [tool.neurogen]
-├── config.toml                 # [env], [source], and [runtime] defaults
-├── .gitignore
-├── README.md
-├── data/example/data.parquet   # generated sample: tokens + targets
-└── demo/
-    ├── __init__.py
-    ├── config/classification_example.py
-    ├── config/custom_import_example.py
-    ├── config/tune.py
-    ├── experiments/classification_example.py
-    ├── experiments/custom_import_example.py
-    ├── models/tiny.py
-    ├── datasets/tiny.py
-    ├── strategies/tiny.py
-    └── tokenisers/__init__.py
+├── neurogen.toml      # project marker
+├── pyproject.toml     # dependencies and [tool.neurogen]
+├── config.toml        # machine settings
+├── data/example/      # generated sample data
+└── demo/              # the importable package
 ```
 
-`demo/config/*.py` is gitignored (only `demo/config/__init__.py` stays
-tracked); instance configs are machine-local and regenerated by `init`.
-An existing `.gitignore` is never overwritten: the neurogen defaults are
-appended in a marked block after confirmation.
+Dependencies in `pyproject.toml` are yours to install. Packages already in the
+environment are importable, because the CLI runs in that environment.
 
-## Local runs and direct imports
+## Experiments
 
-A project declares itself with a `neurogen.toml` marker or a `[tool.neurogen]`
-table in `pyproject.toml`. The CLI walks up from the working directory to find
-one, prepends the project root to `sys.path`, and imports the experiment
-directly as `<package>.experiments.<name>`. There is no plugin registry and no
-editable install: drop a module under `demo/models/` and import it from an
-experiment module. Project instance configs live under `demo/config/`; each
-generated example imports its own `demo.config.<stem>`, and `--config-file`
-can override that module for a single run.
+`--experiment` (`-e`) accepts four forms:
 
-`--project PATH` overrides discovery. `-e`/`--experiment` accepts four forms:
-
-| Input | Resolution |
+| Value | Resolves to |
 |---|---|
-| `name` | `<project package>.experiments.name` |
+| `name` | `<package>.experiments.name` in the project |
 | `pkg.mod.name` | that dotted module |
-| `neurogen:name` | a builtin experiment in `neurogen.experiments` |
-| `path/to/file.py` | load from the file path |
+| `neurogen:name` | a builtin experiment, such as `neurogen:rhlm` |
+| `path/to/file.py` | the file, loaded by path |
 
-Builtin experiments run with no project at all:
+A project experiment lives in `<package>/experiments/<name>.py`. It defines
+`experiment_name` and `build(runtime, env)`. `build` returns the run's full
+object graph: model, datasets, loaders, strategy, tracker, and checkpoint
+processor. The contract is in [docs/experiments.md][experiments-doc].
+
+Instance settings, such as batch size and learning rate, live in
+`<package>/config/<name>.py`. The generated examples import them as
+`<package>.config.<name>`. `--config-file PATH` overrides that module for one run.
+
+Builtins run with no project:
 
 ```console
 neurogen -e neurogen:rhlm train -s smoke --no-gpu
 ```
 
-Dependencies declared in the project `pyproject.toml` are yours to install;
-third-party packages already in the environment are importable because the CLI
-runs in that environment.
+## Writing components
+
+Models, datasets, strategies, and tokenisers are ordinary modules under the
+package. An experiment imports them directly:
+
+| Kind | Project location | Builtin location |
+|---|---|---|
+| Models | `<package>/models/` | `neurogen.models` |
+| Datasets | `<package>/datasets/` | `neurogen.data.datasets` |
+| Strategies | `<package>/strategies/` | `neurogen.training.strategies` |
+| Tokenisers | `<package>/tokenisers/` | `neurogen.data.tokenisers` |
+
+There is no plugin registry and no editable install. The generated `tiny.py`
+files in the examples carry docstrings that give the input and output shapes
+and dtypes. Read them before writing your own.
+
+Builtin components include `TextSequenceDataset`, `TextScalarDataset`,
+`TextSequenceStrategy`, `ClassificationStrategy`, and
+`BinaryCrossEntropyLoss`. [docs/experiments.md][experiments-doc]
+shows how they fit together.
 
 ## Machine settings
 
-Machine settings live in `config.toml` at the project root, the directory
-holding the `neurogen.toml` marker or the `[tool.neurogen]` table. A project
-that predates the 0.1 layout may keep the file at `config/config.toml`
-instead. With no project marker, discovery finds nothing and the library
-defaults apply. Those defaults are `sqlite:///mlflow.db` for tracking,
-`/tmp/artifacts` for artifacts, and no `[runtime.modal]` section, so a Modal
-run needs a project. `config/config.example.toml` in this repository lists the
-accepted keys. Copy it to `<project>/config.toml` and edit it there.
+`config.toml` sits at the project root, next to the marker. The table lists the
+keys that matter most. The generated value is what `init` writes, when it writes
+one. The full list is in [config/config.example.toml][config-example].
 
-The keys fall into five groups. Top-level `experiment` sets the experiment the
-CLI resolves when `--experiment` is omitted.
+| Key | Meaning | Generated value |
+|---|---|---|
+| `experiment` | Experiment to use when `--experiment` is omitted | none |
+| `[env].tracking_uri` | MLflow store: a SQLite path or an HTTP server URL | `sqlite:///mlflow.db` |
+| `[env].artifact_loc` | Where MLflow writes artifacts and checkpoints | `./artifacts` |
+| `[source].default` | Dataset backend when `--source-backend` is omitted: `local` or `modal` | `local` |
+| `[source.local].base_dir` | Directory that local dataset names resolve under | `./data` |
+| `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
+| `[runtime].default` | Execution backend: `local` or `modal` | `local` |
+| `[runtime.modal]` | Modal app, GPUs, volumes, timeout, secrets, and tracking override | none |
+| `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 
-`[env]` holds the tracking and artifact locations:
+Without a project, the library defaults apply: `sqlite:///mlflow.db` for
+tracking, `/tmp/artifacts` for artifacts, and no Modal section. A Modal run
+therefore needs a project. The Modal keys are in
+[docs/modal-runtime.md][modal-doc].
+Projects from before 0.1 may keep the file at `config/config.toml`.
 
-- `tracking_uri` is the MLflow tracking store, either a local SQLite path or
-  an HTTP server URL. See [MLflow-Cloud.md][mlflow-cloud] for a hosted setup.
-- `artifact_loc` is where MLflow writes run artifacts and checkpoints. See
-  [training.md][training-resume] for how resume reads them back.
-
-`[source]` selects where datasets live:
-
-- `default` picks the backend used when no `--source-backend` flag is passed,
-  `local` or `modal`.
-- `[source.local].base_dir` is the directory that local dataset names resolve
-  under.
-- `[source.modal].volume` is the Modal volume that dataset names resolve under.
-  It must match `[runtime.modal].staged_volume`.
-
-See [data-pipeline.md][data-sources] for the source backends.
-
-`[runtime]` selects how jobs execute:
-
-- `default` is the execution backend, `local` or `modal`.
-- `[runtime.modal]` holds every Modal setting. `project` is the app name,
-  `gpu` is the default GPU for the data apps, and `train_gpu` is the GPU for
-  train and eval. `embedder_batch_size` sets the embedding batch size.
-  `python_version` sets the image interpreter, which may differ from the
-  CLI's Python. `raw_volume`, `staged_volume`, and `checkpoint_volume` name
-  the Modal volumes for raw data, staged datasets, and checkpoint scratch.
-  `timeout` caps the container lifetime in seconds. `secrets` lists Modal
-  secret names to attach. `tracking_uri` optionally overrides
-  `[env].tracking_uri` for Modal runs, so leave it empty to inherit. See
-  [apps.md#modal-config][apps-modal-config].
-
-`[models]` populates the local embedder registry:
-
-- `[models.<name>]` gives the `config`, `code`, `weights`, and `tokenizer`
-  paths for a local embedder, reachable as `local:<name>`. Relative paths
-  resolve against the repository root. See
-  [data-pipeline.md][data-embedders].
+For a hosted MLflow server, follow
+[docs/MLflow-Cloud.md][mlflow-cloud].
 
 ## CLI apps
 
-Each app is a subcommand. The root command resolves the project and the
-experiment before dispatch, so `--experiment/-e` and `--project` go before the
-subcommand. The full flag reference lives in [apps.md][apps-doc].
+Root options such as `--experiment` and `--project` go before the subcommand:
+
+```console
+neurogen -e classification_example train --name run-1 --no-gpu
+```
 
 | App | Purpose |
 |---|---|
-| `init` | Scaffold a project: marker, manifests, `config.toml`, and two classification examples |
+| `init` | Scaffold a project |
 | `preprocess` | Clean, tokenise, embed, and byte-encode raw data |
-| `describe` | Profile a dataset: dtypes, per-column statistics, and a random row sample |
-| `engineer` | Compute derived features such as column lengths and years to first citation |
-| `train` | Train an experiment, with optional `torch.compile`, resume, and early stopping |
-| `eval` | Evaluate a checkpoint over sliding time windows, or once over the validation split |
-| `tune` | Run a grid sweep from the project's `SWEEPS` spec |
-| `cache` | List, build, and remove the shared dataset IPC cache |
-| `deploy` | Build a wheel and deploy the builtin-only Modal app |
+| `describe` | Profile a dataset: dtypes, per-column statistics, and a row sample |
+| `engineer` | Compute derived features, such as column lengths and years to first citation |
+| `train` | Train an experiment, with `torch.compile`, resume, and early stopping |
+| `eval` | Evaluate a run over sliding time windows, or once over the validation split |
+| `tune` | Run a grid sweep from the project's sweep spec |
+| `cache` | List, build, and remove the shared dataset cache |
+| `deploy` | Build the wheel and deploy the builtin-only Modal app |
+
+Every flag and default is in [docs/apps.md][apps-doc].
+Run `neurogen <app> --help` for the flags in your installed version.
 
 ## Sweeps
 
-`neurogen tune` reads its sweep plan from `<project>/<package>/config/tune.py`,
-the `SWEEPS` mapping keyed by experiment. `neurogen init` scaffolds a file
-there with an example `classification_example` sweep over `BATCH_SIZE` and
-`LR`. A sweep needs a project because the plan and the base configs it
-overrides are project-owned.
+`neurogen tune` runs one train job for each combination in a grid. The grid is
+a `SWEEPS` mapping in `<package>/config/tune.py`, keyed by experiment name. The
+generated file sweeps `classification_example` over `BATCH_SIZE` and `LR`:
 
-## Builtins
+```python
+SWEEPS = {
+    "classification_example": {
+        "BATCH_SIZE": [2, 4],
+        "LR": [1e-3, 1e-4],
+    },
+}
+```
 
-Builtin models, datasets, strategies, tokenisers, losses, and experiments ship
-with the package and resolve from it. `neurogen init` copies two small
-classification examples into the project for editing; the builtin set itself
-does not change in 0.1.
+A value is either one dict of lists, which gives one cartesian product, or a
+list of such dicts, whose products are concatenated.
+
+Check the grid before launching anything:
+
+```console
+neurogen -e classification_example tune --dry-run
+```
+
+The dry run prints four runs for this example. Drop `--dry-run` to launch them
+in sequence under one parent MLflow run. Add `--samples N` to repeat each
+combination with seeds `base + 1` to `base + N`. A sweep needs a project,
+because its grid and base config belong to the project.
 
 ## Deploy to Modal
 
-`neurogen deploy` builds a builtin-only Modal image from a locally built
-`neurogen` wheel and shells out to the Modal CLI. Install the optional extra
-and authenticate once:
+Install the Modal extra and sign in once:
 
 ```console
 pip install "neurogen[modal]"    # or: uv add "neurogen[modal]"
 modal token new
+```
+
+Then build and deploy the app from a checkout of this repository:
+
+```console
 neurogen deploy
 ```
 
-Preprocess, describe, and engineer dispatch to the deployed app by name; train
-and eval spawn ephemeral jobs. Train jobs are spawned fire-and-forget: the CLI
-prints the MLflow run id and Modal FunctionCall id and returns immediately.
-Block until done with `modal FunctionCall.from_id(<id>).get()`, or watch the run
-in the MLflow UI.
+`deploy` builds a wheel from the checkout and shells out to the Modal CLI.
+Pass `--wheel PATH` to deploy a prebuilt wheel instead.
 
-The image carries the builtin framework and pinned torch only. Packaging a
-**user project** into the image is not part of 0.1; that is the subject of the
-[custom-code-on-Modal plan][modal-plan]. A project
-experiment still runs locally
-(`--runtime local`). Re-deploy after changing `neurogen` itself; a project code
-change does not reach the builtin image. `--wheel PATH` installs a prebuilt
-`neurogen` wheel instead of building one from the checkout.
+Once deployed, `--runtime modal` sends `preprocess`, `describe`, and `engineer`
+to the deployed app, and they wait for the result. `train` and `eval` start
+ephemeral jobs. `train` returns at once and prints the MLflow run id and the Modal
+FunctionCall id. To wait for the job, use:
+
+```python
+import modal
+
+modal.FunctionCall.from_id("<function-call-id>").get()
+```
+
+The image holds the builtin framework and a pinned PyTorch. It does not hold
+project code. Run project experiments with `--runtime local`. Packaging projects
+into the image is planned in
+[plans/releases/modal-custom-code.md][modal-plan].
+Redeploy after you change `neurogen` itself. A change to project code does not
+reach the image.
 
 ## Documentation
 
-- [Repository][repo], source code for `neurogen`.
-- [ROADMAP.md][roadmap], the post-0.1 line.
-- [CHANGELOG.md][changelog], releases, starting at 0.1.0.
-- [docs/index.md][docs], the documentation index: apps, experiments, data pipeline, training internals, early stopping.
-- [plans/releases/0.7.0.md][release-0.7.0], the v0.7.0 release record
-  (pending tag).
-- [plans/releases/archive/][release-archive], release records for 0.1.0
-  through 0.6.0.
-- [plans/legacy/legacy-changelog.md][legacy-changelog], pre-0.1 history.
+- [docs/index.md][docs]:
+  the documentation index and a first-run walkthrough.
+- [docs/apps.md][apps-doc]:
+  every CLI app, flag, and default.
+- [docs/experiments.md][experiments-doc]:
+  the experiment contract and worked examples.
+- [docs/data-pipeline.md][data-doc]:
+  sources, preprocessing, datasets, and samplers.
+- [docs/training.md][training-doc]:
+  the training loop, numerics, NaN diagnostics, and resume.
+- [docs/early-stopping.md][early-stop-doc]:
+  stop rules, modes, and reference runs.
+- [docs/design/documentation.md][docs-design-doc]:
+  how these docs are written.
+- [ROADMAP.md][roadmap]:
+  the post-0.1 plan.
+- [CHANGELOG.md][changelog]:
+  every release, newest first.
+- [plans/releases/0.7.0.md][release-0.7.0]:
+  the 0.7.0 release record, pending its tag.
+- [plans/releases/archive/][release-archive]:
+  release records for 0.1.0 through 0.6.0.
+- [plans/legacy/legacy-changelog.md][legacy-changelog]:
+  history before 0.1.
 
 <!--
   Link variables.
@@ -253,21 +262,23 @@ change does not reach the builtin image. `--wheel PATH` installs a prebuilt
   reused by name above. Absolute URLs are required because PyPI renders this
   file standalone and cannot resolve relative paths.
 
-  To move the project, edit [repo] and [docs]; the remaining definitions
-  spell out their full paths because Markdown cannot append to a base URL.
+  To move the project, edit the repository base URL; each definition below
+  spells out its full path because Markdown cannot append to a base URL.
 -->
 
-[repo]: https://github.com/neurogen-ai/forecite
-[docs]: https://github.com/neurogen-ai/forecite/blob/main/docs/index.md
+[experiments-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md
+[config-example]: https://github.com/neurogen-ai/forecite/blob/main/config/config.example.toml
+[modal-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md
+[mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
+[apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
 [modal-plan]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/modal-custom-code.md
+[docs]: https://github.com/neurogen-ai/forecite/blob/main/docs/index.md
+[data-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md
+[training-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md
+[early-stop-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/early-stopping.md
+[docs-design-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/design/documentation.md
 [roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
 [changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
 [release-0.7.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.7.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
-[apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
-[apps-modal-config]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md#modal
-[data-sources]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#sources
-[data-embedders]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md#embedders
-[training-resume]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md#cross-runtime-resume-and-staged-data
-[mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
