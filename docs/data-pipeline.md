@@ -1,11 +1,13 @@
 # Data pipeline
 
-`src/neurogen/data/` covers everything between raw parquet files and model-ready
-batches: sources (where data lives), the preprocess and engineer pipelines
-(batch ETL), datasets and samplers (per-example serving), and formaters
-(per-row value transforms).
+`data/` covers everything between raw parquet files and model-ready batches:
+sources (where data lives), the preprocess and engineer pipelines (batch ETL),
+datasets and samplers (per-example serving), and formaters (per-row value
+transforms).
 
-## Sources (`data/sources/`)
+Code: src/neurogen/data/
+
+## Sources
 
 Two protocols define the interface:
 
@@ -15,24 +17,26 @@ Two protocols define the interface:
 - `SourceBackend` - a named factory for data sources, built from a config dict.
 
 Backends register themselves via `@register_source_backend("local" | "modal")`.
-The CLI selects one with `--source-backend`; see docs/apps.md for the flags.
-Adding a backend means implementing both classes and registering them.
+The CLI selects one with `--source-backend`; see [apps.md](apps.md) for the
+flags. Adding a backend means implementing both classes and registering them.
 
-## Preprocess pipeline (`data/preprocess/`)
+Code: src/neurogen/data/sources/base.py, src/neurogen/data/sources/registry.py,
+src/neurogen/data/sources/local.py, src/neurogen/data/sources/modal.py
+
+## Preprocess pipeline
 
 The pipeline is described by an ordered tuple of step specs:
 
 - `CleanStep` - one text column, with flags for lowercasing, quality-marker
-  nulling, language policy, length trim, terminal-period requirement
-  (`steps.py`)
+  nulling, language policy, length trim, and terminal-period requirement
 - `DropNaStep` - drop rows null in any of the given columns
 - `TokeniseStep` - tokeniser key + columns
 - `EmbedStep` - embedder reference + constructor kwargs + columns
 
 Each spec is a frozen kw-only dataclass with a `tag` literal for
 serialisation (`step_to_dict` / `step_from_dict` dispatch on the tag). The
-CLI parses ordered `--op` flags into this tuple (`apps/preprocess_ops.py`);
-see docs/apps.md for the flag surface.
+CLI parses ordered `--op` flags into this tuple. See [apps.md](apps.md) for the
+flag surface.
 
 `PreprocessJob` is a frozen, serialisable description of a job: global filter
 and partition parameters plus the `steps` tuple. It carries no runtime state;
@@ -62,11 +66,10 @@ sequence, applying
 license scrubbing first (when
 `replace_non_permissive_cols` is non-empty, those columns are nulled where
 `is_license_safe` is false; this reads the column even with the filter off),
-then each pipeline step in order via its registered handler (`HANDLERS` in
-`pipeline.py`), sinking to `part_<i>.parquet` with zstd compression. Step
-handlers:
+then each pipeline step in order via its registered handler (`HANDLERS`),
+sinking to `part_<i>.parquet` with zstd compression. Step handlers:
 
-- **CleanStep** (`clean.py`) - see below.
+- **CleanStep** - see below.
 - **DropNaStep** - `lf.drop_nulls(subset=cols)`.
 - **EmbedStep** - embed columns are wrapped in BOS/EOS tokens, concatenated,
   and encoded via `map_batches`. Output column: `<cols>_embedding` as a
@@ -78,7 +81,11 @@ A `metadata.json` of all job params (including the serialised steps) is written
 alongside the parts. `--dry-run` slices 500 rows and prints the result. It still
 writes `metadata.json`.
 
-### CleanStep semantics (`clean.py`)
+Code: src/neurogen/data/preprocess/steps.py,
+src/neurogen/data/preprocess/pipeline.py,
+src/neurogen/apps/preprocess_ops.py
+
+### CleanStep semantics
 
 Applied to a single column, in order: lowercase (optional) → quality markers →
 language handling → length trim → terminal period. Rows whose text contains any
@@ -123,7 +130,10 @@ canonical text bytes. Binary input is passed through unchanged. Nulls are
 preserved (not filled), and an existing `<col>_bytes` target is replaced.
 Nested dtypes have no native string cast and raise a Polars error.
 
-### Embedders (`embed.py`, `embed_huggingface.py`, `embed_modal.py`)
+Code: src/neurogen/data/preprocess/clean.py,
+src/neurogen/data/preprocess/tokenise.py, src/neurogen/data/preprocess/embed.py
+
+### Embedders
 
 Embedders implement the `TextEmbedder` protocol: `output_shape` plus
 `encode(texts) -> list[Any]`, registered under a string key with
@@ -132,19 +142,18 @@ excluding the batch dimension: `(H,)` for a plain vector, `(k, H)` for a
 stack of vectors. `_run_embed` builds a matching (possibly nested) fixed-size
 polars `Array` dtype from it.
 
-An embedder is selected with a reference of the form `<scheme>:<name>`
-(`model_ref.py`). A bare name defaults to the `hf` scheme, so existing keys
-keep working. The schemes are:
+An embedder is selected with a reference of the form `<scheme>:<name>`. A bare
+name defaults to the `hf` scheme, so existing keys keep working. The schemes
+are:
 
 - `hf:name` - a HuggingFace embedder resolved through `EMBEDDERS` (metadata)
   and `_EMBEDDERS` (class). BOS/EOS wrapping is taken from the metadata.
-- `local:name` - a model registered in the local model registry
-  (`models.py`); the constructed object must satisfy `TextEmbedder`.
+- `local:name` - a model registered in the local model registry; the
+  constructed object must satisfy `TextEmbedder`.
 - `tf:name` - accepted by the parser; the loader is not implemented yet.
 
 The local registry is populated from the `[models]` table in the project
-`config.toml` (template in `config/config.example.toml`). Each entry
-names a model and its four paths:
+`config.toml`. Each entry names a model and its four paths:
 
 ```toml
 [models.rhlm-example]
@@ -178,13 +187,21 @@ key's BOS/EOS tokens so the pipeline can wrap inputs consistently.
 On the modal runtime, `runtime.get_embedder` may return the Modal GPU-backed
 implementation instead; the pipeline code is identical either way.
 
-### Tokeniser (`tokenise.py`)
+Code: src/neurogen/data/preprocess/embed.py,
+src/neurogen/data/preprocess/embed_huggingface.py,
+src/neurogen/data/preprocess/embed_modal.py,
+src/neurogen/data/preprocess/model_ref.py,
+src/neurogen/data/preprocess/models.py, config/config.example.toml
+
+### Tokeniser
 
 Wraps a HuggingFace `AutoTokenizer` (`use_fast=False`). On first use it
 downloads and saves the tokeniser locally; subsequent partitions reuse the
 loaded instance. Adds BOS/EOS special tokens, no truncation or padding.
 
-## Engineer pipeline (`data/pipeline/engineer.py`)
+Code: src/neurogen/data/preprocess/tokenise.py
+
+## Engineer pipeline
 
 Same job-object pattern as preprocess (`EngineerJob` -> `run_engineer_pipeline`,
 dispatched by `Runtime.run_engineer`). Reads the origin dataset, splits into 64
@@ -211,23 +228,27 @@ main pipeline loop yet.
 Output is zstd parquet parts plus `metadata.json` recording the job parameters
 and the runtime that produced the dataset (`local` or `modal`).
 
-## Describe (`data/pipeline/describe.py`)
+Code: src/neurogen/data/pipeline/engineer.py
+
+## Describe
 
 `DescribeJob` backs the `describe` CLI app: time-window filtering on a chosen
 column, optional Polars filter expression, per-column statistics with optional
 bucket boundaries. Dispatched through `Runtime.run_describe`.
 
-## Datasets (`data/datasets/`)
+Code: src/neurogen/data/pipeline/describe.py, src/neurogen/apps/describe.py
+
+## Datasets
 
 Datasets are PyTorch `Dataset`s configured by Pydantic models and instantiated
 through the `@component` factory pattern. Two text datasets ship:
 
-- **TextSequenceDataset** (`text_sequence_dataset.py`) - concatenates the
+- **TextSequenceDataset** - concatenates the
   requested token columns (for example `x = ["title", "abstract_tokens"]`)
   into a padded, truncated token sequence and returns a `TextSequenceBatch`
   per example whose target is the input window shifted by `offset`
   (`offset=0` is a plain autoencoder). Pair it with `TextSequenceStrategy`.
-- **TextScalarDataset** (`text_scalar_dataset.py`) - the classification
+- **TextScalarDataset** - the classification
   sibling: the same token columns, but the target comes from a dedicated `y`
   column and is formatted by a per-row `formatter` supplied to the
   constructor (default: a `(1,)` float tensor; `ThresholdTargetFormater` for
@@ -263,15 +284,20 @@ time and does not change the cached frame.
 
 `with_window(t_start=..., t_end=...)` returns a copy over the same source with
 updated time bounds. Eval's sliding windows require that method through the
-`WindowedDataset` protocol (`data/datasets/types.py`), so any dataset exposing
-it with the same keyword-only semantics can be evaluated.
+`WindowedDataset` protocol, so any dataset exposing it with the same
+keyword-only semantics can be evaluated.
 
-Columnar datasets share `data/datasets/ipc_cache.py`: each dataset writes one
-Arrow IPC file per column under `<cache_root>/hot/<name>/` (streamed with
-`sink_ipc`), reuses them when the recorded manifest matches and
-`auto_remove=False`, and otherwise rebuilds them.
+Columnar datasets share one IPC cache module. Each dataset writes one Arrow IPC
+file per column under `<cache_root>/hot/<name>/` (streamed with `sink_ipc`),
+reuses them when the recorded manifest matches and `auto_remove=False`, and
+otherwise rebuilds them.
 
-## Samplers (`data/samplers/`)
+Code: src/neurogen/data/datasets/types.py,
+src/neurogen/data/datasets/text_sequence_dataset.py,
+src/neurogen/data/datasets/text_scalar_dataset.py,
+src/neurogen/data/datasets/ipc_cache.py
+
+## Samplers
 
 - **AutoBinnedSampler** - a `WeightedRandomSampler` that bins the target column
   (from `df_y` or an attribute), computes inverse-frequency bin weights, and
@@ -281,7 +307,10 @@ Arrow IPC file per column under `<cache_root>/hot/<name>/` (streamed with
 - **PortionSampler** - draws a fixed number of random indices without weights;
   cheap subsampling.
 
-## Formaters (`data/formaters/`)
+Code: src/neurogen/data/samplers/auto_binned_sampler.py,
+src/neurogen/data/samplers/portion_sampler.py
+
+## Formaters
 
 A `Formater` is a per-row callable that transforms already-selected values into
 model tensors. It deliberately does not choose columns; datasets own column
@@ -294,3 +323,6 @@ selection, formaters own value formatting.
 
 Formaters are frozen dataclasses, so they compose cleanly with the Pydantic
 dataset configs.
+
+Code: src/neurogen/data/formaters/base.py, src/neurogen/data/formaters/graph.py,
+src/neurogen/data/formaters/citation_graph.py

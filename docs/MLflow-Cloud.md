@@ -264,10 +264,11 @@ CF-Access-Client-Id: <client-id>
 CF-Access-Client-Secret: <client-secret>
 ```
 
-`src/neurogen/runtime/mlflow_cf_access.py` attaches them to every MLflow
-tracking request.
-MLflow basic auth is disabled for now (`src/neurogen/config/credentials.py`); Cloudflare
-Access is the gate.
+The CF Access runtime hook attaches them to every MLflow tracking request.
+MLflow basic auth is disabled for now, so Cloudflare Access is the gate.
+
+Code: src/neurogen/runtime/mlflow_cf_access.py,
+src/neurogen/config/credentials.py
 
 ---
 
@@ -336,8 +337,11 @@ modal secret create mlflow-creds \
 ```
 
 For local runs, put the same `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`
-in the gitignored repo-root `.env`; `src/neurogen/config/credentials.py` loads it and
-`src/neurogen/runtime/mlflow_cf_access.py` sends the headers.
+in the gitignored repo-root `.env`. The credentials loader reads it and the CF
+Access runtime hook sends the headers.
+
+Code: src/neurogen/config/credentials.py,
+src/neurogen/runtime/mlflow_cf_access.py
 
 MLflow's own basic auth (`MLFLOW_TRACKING_USERNAME` / `MLFLOW_TRACKING_PASSWORD`)
 is disabled for now: `neurogen.config.credentials.disable_mlflow_basic_auth()` scrubs

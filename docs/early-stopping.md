@@ -3,9 +3,11 @@
 _The engine-owned stopper. See [training.md](training.md) for the Engine loop,
 strategies, and trackers._
 
-The engine owns the stopper (`callbacks/early_stop.py`); the `train` CLI
-configures it and `tune` forwards the same flags to every launch. Stopping is
-declared on the command line, not in the experiment config.
+The engine owns the stopper. The `train` CLI configures it and `tune` forwards
+the same flags to every launch. Stopping is declared on the command line, not
+in the experiment config.
+
+Code: src/neurogen/training/callbacks/early_stop.py
 
 `--early-stop <spec>` is repeatable and both enables early stopping and names
 the watched metric. The spec grammar is
@@ -147,9 +149,11 @@ The stop epoch is also logged as the `early_stop.stop_epoch` metric.
 
 Each watched metric must resolve to `min` or `max` before the run is spawned.
 An exact-name entry in the instance config's module-level `_TOP_DIRECTIONS`
-mapping wins; otherwise the default direction map in `tracking/best_metrics.py`
-matches name substrings (for example, `_MAE`/`_WAPE`/`loss`/`entropy`/`perplexity`
-are min; accuracy/F1/ROC_AUC/recall/precision/`_3sd_capture` are max). An unresolved
+mapping wins. Otherwise the default direction map matches name substrings. For
+example, `_MAE`/`_WAPE`/`loss`/`entropy`/`perplexity` are min, and
+accuracy/F1/ROC_AUC/recall/precision/`_3sd_capture` are max. An unresolved
 metric fails `--early-stop` validation with a parameter error, before any
 remote job is dispatched.
+
+Code: src/neurogen/training/tracking/best_metrics.py
 

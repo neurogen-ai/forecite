@@ -1,16 +1,18 @@
 # CLI apps
 
-`src/neurogen/apps/` holds the Typer applications mounted by `src/neurogen/cli.py`. Each app is a
-thin layer: it parses flags, resolves the environment, builds a job object,
-and delegates to `runtime.run_train(...)` / `runtime.run_eval(...)`. The app
-never branches on the runtime; the `Runtime` implementation owns execution.
+The `apps` package holds the Typer applications that the CLI mounts. Each app
+is a thin layer. It parses flags, resolves the environment, builds a job
+object, and delegates to `runtime.run_train(...)` or `runtime.run_eval(...)`.
+The app never branches on the runtime. The `Runtime` implementation owns
+execution.
 
-All apps are invoked as subcommands of `neurogen`, e.g.
-`neurogen train --name my-run -e neurogen:rhlm`.
-The root command resolves the experiment name from `--experiment` or the
-project `config.toml`.
+All apps are invoked as subcommands of `neurogen`, for example
+`neurogen train --name my-run -e neurogen:rhlm`. The root command resolves the
+experiment name from `--experiment` or the project `config.toml`.
 
-## Shared options (`source_args.py`)
+Code: src/neurogen/apps/, src/neurogen/cli.py
+
+## Shared options
 
 The data-pipeline apps (preprocess, describe, engineer) accept source/env flags:
 
@@ -23,6 +25,8 @@ The data-pipeline apps (preprocess, describe, engineer) accept source/env flags:
 location from `env.source` (`[source].default` plus its config section), so
 dataset identity lives in the experiment file and location in the environment.
 
+Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
+
 ## init
 
 `neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
@@ -34,6 +38,8 @@ and `--gitignore/--no-gitignore` skips the ignore file. The generated
 `<package>/config/tune.py` carries an example `classification_example` sweep
 over `BATCH_SIZE` and `LR`. See [README.md#quick-start](../README.md#quick-start)
 for the generated layout.
+
+Code: src/neurogen/apps/init.py
 
 ## preprocess
 
@@ -71,7 +77,8 @@ to force it to stay a string.
 Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
 <float>` (drop rows longer than mean + N*sigma lengths),
 `--require-terminal-period`, `--lang-policy mark|drop|off` (default `mark`),
-`--no-drop-quality`. See docs/data-pipeline.md for exact semantics.
+`--no-drop-quality`. See [data-pipeline.md](data-pipeline.md) for exact
+semantics.
 
 Examples (all verified against `neurogen preprocess --help`):
 
@@ -118,6 +125,9 @@ and an `id` column the source carried is overwritten with its values dropped;
 both cases log a warning. A default run leaves the source columns untouched.
 Supports `--runtime modal` for GPU embedding; `--dry-run` slices 500 rows.
 
+Code: src/neurogen/apps/preprocess.py, src/neurogen/apps/preprocess_ops.py,
+src/neurogen/data/preprocess/pipeline.py
+
 ## describe
 
 Dataset profiling. Always logs every dataset column and its dtype as a
@@ -137,6 +147,8 @@ vertically, each value on its own line with a dim `dtype=` descriptor (plus
 Values print in full up to `--char-limit`/`-cl` characters (default 500,
 truncated with `…`); embedded newlines render as `↵` and nulls as `null`.
 
+Code: src/neurogen/apps/describe.py, src/neurogen/data/pipeline/describe.py
+
 ## engineer
 
 Feature engineering pass. Computes column lengths (`--calc-len`, written as
@@ -147,6 +159,8 @@ Input comes from `--input-path` or `--input-dataset`; output defaults to
 `--n-partitions` sets the partition split. Supports `--runtime modal`. Writes
 `metadata.json` with the job parameters and runtime. `--dry-run` slices 50 rows,
 prints the result, and writes `./temp/engineer-dry-run.json`.
+
+Code: src/neurogen/apps/engineer.py, src/neurogen/data/pipeline/engineer.py
 
 ## tune
 
@@ -184,6 +198,8 @@ against the base config, so tuned values do not survive them until the eval
 pipeline learns to fetch config artifacts. The per-run `config_override.py`
 artifact is the mitigation and the data source for that future fix.
 
+Code: src/neurogen/apps/tune.py, src/neurogen/config/tune_spec.py
+
 ## eval
 
 Evaluates a trained run over sliding time windows. Requires an MLflow `--run-id`
@@ -201,9 +217,9 @@ Engine, and logs both metrics and prediction exports as MLflow artifacts
 experiment's own `val_loader` and logs one window as `exports/full`. The
 experiment file is downloaded from the
 checkpoint store, so the exact training config is reproduced without CLI
-re-specification. The dataset must satisfy the `WindowedDataset` protocol
-(`data/datasets/types.py`), which the shipped `TextSequenceDataset` does.
-`--no-gpu` forces CPU; `--clean-up` deletes temp files afterwards.
+re-specification. The dataset must satisfy the `WindowedDataset` protocol,
+which the shipped `TextSequenceDataset` does. `--no-gpu` forces CPU;
+`--clean-up` deletes temp files afterwards.
 
 With `--runtime modal`, `ModalRuntime.run_eval` creates the eval run
 client-side (same `<experiment>-EVAL` naming), maps the job onto the Modal
@@ -214,6 +230,9 @@ with the eval run id and the Modal FunctionCall id; follow the job with
 `exports/<year>` artifacts on that run either way. Modal eval runs builtin
 experiments only: a project experiment is refused because the image carries no
 project code.
+
+Code: src/neurogen/apps/eval.py, src/neurogen/training/pipeline/eval.py,
+src/neurogen/data/datasets/types.py
 
 ## train
 
@@ -240,8 +259,8 @@ through the experiment's configured processor (local, MLflow store, or S3).
 
 `--config-file <path>` runs the experiment against a caller-selected instance
 config instead of the base config module. The path is resolved relative to the
-current working directory. For a builtin experiment the base config lives under
-`src/neurogen/config/experiment_configs/`; for a project experiment it lives at
+current working directory. For a builtin experiment the base config lives in
+the packaged experiment configs. For a project experiment it lives at
 `<project_root>/<package>/config/<stem>.py`. The file's bytes are carried on
 the `TrainJob`, exec-and-pinned in place of the base config module for the run
 (so the experiment file's hardcoded config import resolves to them), and logged
@@ -285,6 +304,8 @@ References come from `--early-stop-parent-id` and
 id, and with no filters at all the stopper scans the whole experiment and warns
 at launch. See [Early stopping](early-stopping.md) for the full semantics.
 
+Code: src/neurogen/training/callbacks/early_stop.py
+
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side, maps the job onto the Modal volumes, and spawns a
 `ModalTrainingGPU` container running the identical pipeline headless. It
@@ -321,13 +342,18 @@ Useful flags: `--parent-id` to nest MLflow runs, `--start-epoch` to override the
 resume epoch, `--progress/--no-progress` for the Rich bars, `--gpu/--no-gpu`,
 `--runtime` to select the execution backend (overrides `[runtime].default`).
 
+Code: src/neurogen/apps/train.py, src/neurogen/training/pipeline/train.py,
+src/neurogen/config/experiment_configs/
+
 ## cache
 
 `neurogen cache` manages the shared dataset IPC cache. `cache list` prints the
 cached datasets and takes `--experiment` and `--json`; `cache build` warms the
 caches for the resolved experiment; `cache remove` deletes them and takes
 `--all`, `--name`, `--experiment`, `--yes/-y`, and `--dry-run`. See
-[data-pipeline.md#datasets](data-pipeline.md#datasets-datadatasets) for the cache layout.
+[data-pipeline.md#datasets](data-pipeline.md#datasets) for the cache layout.
+
+Code: src/neurogen/apps/cache.py, src/neurogen/data/datasets/ipc_cache.py
 
 ## deploy
 
@@ -336,3 +362,5 @@ caches for the resolved experiment; `cache remove` deletes them and takes
 and a one-time `modal token new`. Core flags are `--wheel`, `--env`, `--tag`,
 and `--strategy`. Packaging a user project into the image is not supported.
 See [README.md#deploy-to-modal](../README.md#deploy-to-modal).
+
+Code: src/neurogen/apps/deploy.py

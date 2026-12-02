@@ -1,11 +1,13 @@
 # Training internals
 
-`src/neurogen/training/` owns everything that happens inside a run: the epoch loop,
+`training/` owns everything that happens inside a run: the epoch loop,
 strategies, losses, optimizers, schedulers, metric trackers, and checkpointing.
-The CLI apps build a `TrainJob`/`EvalJob` and hand it to the runtime; this page
+The CLI apps build a `TrainJob`/`EvalJob` and hand it to the runtime. This page
 explains what the pipelines call into.
 
-## The Engine (`engine.py`)
+Code: src/neurogen/training/
+
+## The Engine
 
 The Engine is the only place with an epoch or batch loop. It takes an
 `Experiment`, a `RunContext`, and three Rich progress bars (epochs, train
@@ -45,10 +47,12 @@ In headless mode the rich table render is skipped too: `tracker.report()`
 takes `progress_bar=None` and returns the aggregated metrics dict without
 drawing a table.
 
-## Train/eval pipelines (`pipeline/`)
+Code: src/neurogen/training/engine.py
 
-`src/neurogen/training/pipeline/` holds frozen job dataclasses and plain runner
-functions that execute a full train or eval schedule:
+## Train/eval pipelines
+
+`pipeline/` holds frozen job dataclasses and plain runner functions that
+execute a full train or eval schedule:
 
 - `TrainJob` / `run_train_pipeline(job, progress=None)`: writes the job's raw
   experiment-file bytes to a temp file, builds a `RunContext`, loads the
@@ -70,11 +74,14 @@ same pipeline, returning a `RunResult(status="spawned")` plus the Modal
 FunctionCall id for follow-up. The CLI apps stay thin parse-and-delegate
 layers.
 
-Shared helpers live in `pipeline/_common.py`: `experiment_file` (temp-file
+Shared helpers live in the pipeline common module: `experiment_file` (temp-file
 context manager for experiment bytes), `build_run_context` (device selection
 stays inside the venue, jobs never carry one), and `model_source_file`
 (resolves a model's source file through the imported module rather than a
 project-root marker).
+
+Code: src/neurogen/training/pipeline/train.py,
+src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.py
 
 ## Cross-runtime resume and staged data
 
@@ -89,9 +96,9 @@ scratch on the checkpoint volume) and downloads on load. Resume with
 A resume continues the original run's random streams instead of restarting from
 the experiment seed:
 
-- The checkpoint carries the main-process RNG state (`checkpointing/rng.py`),
-  captured at save time and restored by `run_train_pipeline` before
-  `Engine.fit`. This reproduces sampler index order and model dropout.
+- The checkpoint carries the main-process RNG state, captured at save time and
+  restored by `run_train_pipeline` before `Engine.fit`. This reproduces sampler
+  index order and model dropout.
 - Each loader gets a dedicated `torch.Generator`, so the multiprocessing
   `_base_seed` draw never touches the global RNG. Without it, resume would
   build a fresh iterator and shift the sampler stream by one draw.
@@ -111,17 +118,19 @@ across virtual epochs instead of being reseeded each epoch. The shared epoch
 value makes truncation resume-exact without capturing per-worker RNG state.
 
 A missing staged dataset fails fast when the dataset is constructed:
-`assert_dataset_present` (in `data/datasets/presence.py`) resolves the source
-and raises `FileNotFoundError` naming the resolved path instead of letting an
-empty Modal volume surface as an opaque polars scan error deep in training.
-Produce the dataset with `neurogen preprocess --runtime modal` before training on
-Modal.
+`assert_dataset_present` resolves the source and raises `FileNotFoundError`
+naming the resolved path instead of letting an empty Modal volume surface as an
+opaque polars scan error deep in training. Produce the dataset with
+`neurogen preprocess --runtime modal` before training on Modal.
 
-## Strategies (`strategies/`)
+Code: src/neurogen/training/checkpointing/rng.py,
+src/neurogen/data/datasets/presence.py
+
+## Strategies
 
 A strategy owns device placement, the per-batch step, and optimizer/scheduler
-construction. The contract is the `Strategy` protocol in `base.py`
-(Lightning-compatible hook names): `configure_optimizers`, `start_epoch`,
+construction. The contract is the `Strategy` protocol, with
+Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
 `move_to_device`, `training_step`, `validation_step`, `flush_metrics`,
 `bind_dataset`, `showcase`, `close`, `set_nan_diagnostics`, `scheduler_step`,
 `load_optimizer_state`.
@@ -213,15 +222,19 @@ panel, runs the model, and renders original-vs-generated HTML. A classification
 or retrieval strategy can follow the same shape without touching the engine.
 
 New task types mean new strategies: implement `BaseStrategy` for the batch/model
-protocol you need, following `classification.py`.
+protocol you need, following the classification strategy.
+
+Code: src/neurogen/training/strategies/base.py,
+src/neurogen/training/strategies/classification.py,
+src/neurogen/training/strategies/text_sequence.py
 
 ## Optimizers and schedulers
 
 Optimizer and scheduler choices are dataclass specs rather than live objects so
 experiments can declare them declaratively:
 
-- `optimizers/specs.py` - `OptimizerSpec` protocol plus `AdamWSpec(lr, weight_decay)`
-- `schedulers.py` - `LRSchedulerSpec` protocol plus two warmup+cosine specs:
+- `OptimizerSpec` protocol plus `AdamWSpec(lr, weight_decay)`
+- `LRSchedulerSpec` protocol plus two warmup+cosine specs:
   - `WarmupCosineSpec(milestones, warmup_start_factor, eta_min, interval)` -
     linear warmup over `milestones[0]`, then `CosineAnnealingWarmRestarts` with
     `T_0 = interval - milestones[0]`. `interval` is the scheduler's own cycle
@@ -234,7 +247,10 @@ Both filter milestones below 1, reject a milestone sum equal
 to their horizon (`interval` and `epochs` respectively), and compose phases with
 `SequentialLR`. Schedulers step once per epoch, not per batch.
 
-## Losses (`losses/`)
+Code: src/neurogen/training/optimizers/specs.py,
+src/neurogen/training/schedulers.py
+
+## Losses
 
 All loss modules are `nn.Module`s taking `(model_output, batch)`:
 
@@ -246,12 +262,14 @@ All loss modules are `nn.Module`s taking `(model_output, batch)`:
 | `WassersteinLoss`, `WassersteinSigmaLoss` | distribution-aware ordinal targets |
 | `WassersteinCrossEntropyLoss`, `WassersteinEntropyLoss` | Wasserstein-distance CE variants |
 
-`norm_entropy_loss` (in `entropy.py`) is used internally by trackers to convert
-probability distributions into scalar entropy scores. The `__init__.py` export
-block is generated by `src/neurogen/utils/build_helper.py`; don't edit it
-by hand.
+`norm_entropy_loss` is used internally by trackers to convert probability
+distributions into scalar entropy scores. The package export block is generated
+by the build helper; don't edit it by hand.
 
-## Metric trackers (`tracking/`)
+Code: src/neurogen/training/losses/, src/neurogen/training/losses/entropy.py,
+src/neurogen/utils/build_helper.py
+
+## Metric trackers
 
 Trackers accumulate raw outputs on CPU during steps, then compute task metrics
 at report time. The base `MetricTracker` stores named tensors, supports
@@ -275,8 +293,15 @@ shape `(B, T, V)` would grow with the vocabulary. It decodes and scores the
 buffered validation predictions at the epoch boundary. Training text metrics
 stay inline in the strategy.
 
-Supporting modules: `plot_funcs.py` for curve plots, `calc_metrics.py`, and
-`log_lrs.py`, `params.py`, `param_keys.py` for MLflow logging helpers.
+Supporting modules cover curve plots, metric computation, and the MLflow
+logging helpers.
+
+Code: src/neurogen/training/tracking/metric_tracker.py,
+src/neurogen/training/tracking/best_metrics.py,
+src/neurogen/training/tracking/plot_funcs.py,
+src/neurogen/training/tracking/calc_metrics.py,
+src/neurogen/training/tracking/log_lrs.py, src/neurogen/training/tracking/params.py,
+src/neurogen/training/tracking/param_keys.py
 
 ## NaN detection
 
@@ -323,13 +348,17 @@ survive an ephemeral venue such as a Modal container, where the container
 filesystem is discarded. All three sinks are best effort: a missing run or a
 write/upload failure is logged and never masks the original error.
 
+Code: src/neurogen/training/diagnostics/
+
 ## Adding a component
 
-1. New loss: add `src/neurogen/training/losses/<name>.py`, then regenerate exports with
-   the build helper.
+1. New loss: add a module under `training/losses/`, then regenerate the exports
+   with the build helper.
 2. New tracker: subclass `MetricTracker`, set `store_names`, override
    `calc_metrics`.
 3. New strategy/task type: subclass `BaseStrategy`, define the batch and output
    protocols, implement the two step methods.
-4. Wire all three from an experiment module in `src/neurogen/experiments/`;
-   nothing in the Engine needs to change.
+4. Wire all three from an experiment module; nothing in the Engine needs to
+   change.
+
+Code: src/neurogen/experiments/

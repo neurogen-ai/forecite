@@ -1,11 +1,12 @@
 # Experiments
 
-An experiment module is a single self-contained Python file in
-`src/neurogen/experiments/` that declares the full object graph for a run:
-datasets, model, loss, optimizer, scheduler, strategy, tracker, DataLoaders,
-and checkpoint processor. There is no hidden global config; everything a run
-needs is built in one place, so `train`, `eval`, and MLflow all see the same
-setup.
+An experiment module is a single self-contained Python file that declares the
+full object graph for a run: datasets, model, loss, optimizer, scheduler,
+strategy, tracker, DataLoaders, and checkpoint processor. There is no hidden
+global config. Everything a run needs is built in one place, so `train`, `eval`,
+and MLflow all see the same setup.
+
+Code: src/neurogen/experiments/
 
 ## Contract
 
@@ -27,9 +28,11 @@ The file name (without `.py`) is what you pass to `--experiment` or set as
 `experiment` in the project `config.toml`. Resolution order: CLI flag > config.toml >
 error listing available experiments.
 
+Code: src/neurogen/config/loader.py
+
 ## The Experiment dataclass
 
-Defined in `config/experiment.py`:
+Every field is declared on the dataclass:
 
 | Field | Purpose |
 | --- | --- |
@@ -52,10 +55,12 @@ Dataset location is machine-level and arrives through `env.source`. Call
 `build_default_source_backend(env).get_source(name)` to resolve a staged
 dataset by name; the dataset *name* itself stays in the experiment file.
 
+Code: src/neurogen/config/experiment.py, src/neurogen/config/env.py
+
 ## Writing an experiment
 
-Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
-`rhae_gen_base.py`, or `rhlm.py`). The usual shape:
+Start from a builtin such as `rhae`, `rhae_gen_base`, or `rhlm`. The usual
+shape:
 
 1. **Module docstring** stating inputs, target, and any assumptions about the
    staged data (column names, tokeniser pad id).
@@ -80,6 +85,8 @@ Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
    `MlflowCheckpointProcessor(artifact_loc=env.artifact_loc,
    tracking_uri=env.tracking_uri, experiment_name=experiment_name)`.
 9. Return the `Experiment`.
+
+Code: src/neurogen/experiments/
 
 ### Example skeleton
 
@@ -139,16 +146,16 @@ def build(runtime, env):
 
 ## Existing examples
 
-The builtin examples live in `src/neurogen/experiments/` and are reachable as
+The builtin examples live in the package and are reachable as
 `neurogen:<name>`. Each builds a `TextSequenceDataset` over the staged text and
 a `TextSequenceStrategy`, so they run with no project once a source is staged.
 
-- `rhae.py` - recurrent hierarchical autoencoder (`RHAE`) experiment.
-- `rhae_gen_base.py` - the generative-base variant (`RHAEGenBase`).
-- `rhlm.py` - text language-model experiment (`RH_LM`) over tokenised text.
+- `rhae` - recurrent hierarchical autoencoder (`RHAE`) experiment.
+- `rhae_gen_base` - the generative-base variant (`RHAEGenBase`).
+- `rhlm` - text language-model experiment (`RH_LM`) over tokenised text.
 
-Each builtin experiment pairs with a shipped default config in
-`src/neurogen/config/experiment_configs/`. A project experiment's instance
+Each builtin experiment pairs with a shipped default config in the packaged
+experiment configs. A project experiment's instance
 config lives at `<project_root>/<package>/config/<stem>.py` and is imported as
 `<package>.config.<stem>`. `neurogen init` scaffolds two classification
 examples: `classification_example` uses builtin components only, and
@@ -160,13 +167,16 @@ Both read the generated `data/example/data.parquet` (`tokens` plus a float
 `--config-file` overrides the base config for one run and accepts a path
 relative to the current working directory.
 
+Code: src/neurogen/experiments/, src/neurogen/config/experiment_configs/,
+src/neurogen/apps/init.py
+
 Sweep plans are project-owned too. `<project_root>/<package>/config/tune.py`
 declares `SWEEPS` keyed by experiment stem, and `neurogen init` scaffolds
 one with an example `classification_example` sweep over `BATCH_SIZE` and
 `LR`. See [apps.md](apps.md#tune) for the grid forms.
 
-`rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
-their runs land in one MLflow experiment namespace. Renaming it would move
+`rhae` and `rhlm` both declare `experiment_name = "rhlm-embedding"`, so their
+runs land in one MLflow experiment namespace. Renaming it would move
 existing runs. Pick a distinct `experiment_name` in your own experiment
 modules.
 
@@ -180,9 +190,11 @@ old runs still evaluate correctly against their original config, but new fields
 read by old files must keep working. Keep modules backward compatible or accept
 that eval of old runs uses their frozen copy.
 
+Code: src/neurogen/config/loader.py, src/neurogen/training/pipeline/eval.py
+
 ## Checklist for a new experiment
 
-- [ ] File in `src/neurogen/experiments/`, unique stem, defines `experiment_name` and `build()`
+- [ ] File in the experiments package, unique stem, defines `experiment_name` and `build()`
 - [ ] Train/val windows don't overlap; val window matches how you plan to use eval
 - [ ] `SUBSAMPLE` passed into dataset configs
 - [ ] Pad token id / embedding dims match the preprocessed source
