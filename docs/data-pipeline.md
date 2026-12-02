@@ -20,7 +20,7 @@ Adding a backend means implementing both classes and registering them.
 
 ## Preprocess pipeline (`data/preprocess/`)
 
-The pipeline is described by an ordered tuple of step specs (plan 2.1):
+The pipeline is described by an ordered tuple of step specs:
 
 - `CleanStep` - one text column, with flags for lowercasing, quality-marker
   nulling, language policy, length trim, terminal-period requirement
@@ -89,7 +89,7 @@ accented characters) follow `lang_policy`: `mark` sets `language` to
 `"unknown"` without dropping (default), `drop` removes them, `off` ignores
 them.
 
-Length trim (`LengthTrim`) semantics were corrected in 2.1:
+Length trim (`LengthTrim`) rules:
 
 - `min_chars` is a hard minimum: rows with `len_chars < min_chars` are dropped.
 - When `max_sigma` is set, mean/std of character length are computed once per
@@ -97,10 +97,6 @@ Length trim (`LengthTrim`) semantics were corrected in 2.1:
   `len > mean + max_sigma * std` are dropped.
 - There is deliberately **no lower statistical bound**: short rows are governed
   solely by `min_chars`.
-
-Pre-2.1 cleaning used cumulative integer levels (`--clean-level N`); the
-current surface composes the same effects from explicit `--op` flags. The
-old-level mapping is in the pre-0.1 history.
 
 Tokenise/embed/dropna steps map directly: `--op "tokenise:<cols>,tokeniser=whitespace"`,
 `--op "embed:<cols>,embedder=hf:modernbert-base"`, `--op "dropna:<cols>"`.

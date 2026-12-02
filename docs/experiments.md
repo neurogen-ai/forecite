@@ -69,7 +69,7 @@ Start from a builtin under `src/neurogen/experiments/` (`rhae.py`,
 5. **Loss + tracker**, matched to task type (e.g.
    `BinaryCrossEntropyLoss` + `BinaryClassificationTracker`). A
    `TextSequenceStrategy` additionally requires a mean-reduced loss whose
-   `ignore_index` is the tokenizer pad id; the strategy raises at construction
+   `ignore_index` is the tokeniser pad id; the strategy raises at construction
    otherwise.
 6. **Strategy.** `ClassificationStrategy` (or regression variants) wrapping a
    `StrategyConfig`: model, loss, tracker, `AdamWSpec`, scheduler spec, CUDA
@@ -166,9 +166,9 @@ one with an example `classification_example` sweep over `BATCH_SIZE` and
 `LR`. See [apps.md](apps.md#tune) for the grid forms.
 
 `rhae.py` and `rhlm.py` both declare `experiment_name = "rhlm-embedding"`, so
-their runs land in one MLflow experiment namespace. That is deliberate: the
-name is inherited from the pre-0.1 tree and renaming it would move existing
-runs. Pick a distinct `experiment_name` in your own experiment modules.
+their runs land in one MLflow experiment namespace. Renaming it would move
+existing runs. Pick a distinct `experiment_name` in your own experiment
+modules.
 
 ## Eval and experiment files
 

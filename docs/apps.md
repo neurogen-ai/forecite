@@ -71,16 +71,15 @@ to force it to stay a string.
 Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
 <float>` (drop rows longer than mean + N*sigma lengths),
 `--require-terminal-period`, `--lang-policy mark|drop|off` (default `mark`),
-`--no-drop-quality`. See docs/data-pipeline.md for exact semantics and the
-old-level → flags mapping.
+`--no-drop-quality`. See docs/data-pipeline.md for exact semantics.
 
 Examples (all verified against `neurogen preprocess --help`):
 
 ```bash
-# Quality/language clean only (equivalent to old level 1)
+# Quality/language clean only
 neurogen preprocess my-dataset --op "clean:text"
 
-# Clean + lowercase + trim short rows, drop rows null in title (old level 2+3 intent)
+# Clean + lowercase + trim short rows, then drop rows null in title
 neurogen preprocess my-dataset \
     --op "clean:title" --lowercase --trim-min-chars 20 --trim-max-sigma 3 \
     --op "dropna:title"
@@ -212,8 +211,9 @@ volumes (staged dataset + checkpoint scratch), and spawns a `ModalTrainingGPU`
 container that runs the identical pipeline headless. It returns immediately
 with the eval run id and the Modal FunctionCall id; follow the job with
 `modal.FunctionCall.from_id(<id>).get()`. Exports land as
-`exports/<year>` artifacts on that run either way. Modal eval is builtin-only:
-a project experiment is refused with the D7 message.
+`exports/<year>` artifacts on that run either way. Modal eval runs builtin
+experiments only: a project experiment is refused because the image carries no
+project code.
 
 ## train
 
@@ -286,10 +286,10 @@ id, and with no filters at all the stopper scans the whole experiment and warns
 at launch. See [Early stopping](early-stopping.md) for the full semantics.
 
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
-client-side (plan P6), maps the job onto the Modal volumes, and spawns a
+client-side, maps the job onto the Modal volumes, and spawns a
 `ModalTrainingGPU` container running the identical pipeline headless. It
 returns immediately with the MLflow run id and the Modal FunctionCall id
-(fire-and-forget, plan P7); poll with
+(fire-and-forget); poll with
 `modal.FunctionCall.from_id(<id>).get()` or open the run in the MLflow UI.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
 Modal-trained run resumes locally (and vice versa) with no extra steps.
@@ -334,5 +334,5 @@ caches for the resolved experiment; `cache remove` deletes them and takes
 `neurogen deploy` builds a builtin-only Modal image from a locally built
 `neurogen` wheel and shells out to the Modal CLI. It needs the `modal` extra
 and a one-time `modal token new`. Core flags are `--wheel`, `--env`, `--tag`,
-and `--strategy`. Packaging a user project into the image is not part of 0.1.
+and `--strategy`. Packaging a user project into the image is not supported.
 See [README.md#deploy-to-modal](../README.md#deploy-to-modal).

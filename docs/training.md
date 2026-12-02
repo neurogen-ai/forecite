@@ -175,7 +175,7 @@ both the numerator and the denominator, so a zero-byte token cannot add cross
 entropy without bytes, and a batch with no text bytes logs nothing.
 
 The strategy validates its loss once in the constructor: the reduction must be
-`mean` and the `ignore_index` must equal the tokenizer pad id. Perplexity is
+`mean` and the `ignore_index` must equal the tokeniser pad id. Perplexity is
 `exp(loss)` and the target mask is `y != pad`, so a loss outside that contract
 would make the inline metrics meaningless; the constructor raises instead.
 
@@ -230,7 +230,7 @@ experiments can declare them declaratively:
     same warmup, then a smooth `CosineAnnealingLR` decay to `eta_min` over the
     remaining `epochs`.
 
-Both filter milestones below 1 (legacy behaviour), reject a milestone sum equal
+Both filter milestones below 1, reject a milestone sum equal
 to their horizon (`interval` and `epochs` respectively), and compose phases with
 `SequentialLR`. Schedulers step once per epoch, not per batch.
 
