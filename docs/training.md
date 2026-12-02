@@ -173,8 +173,9 @@ the same numerics context, with `val_*` prefixes.
 metrics (ROUGE, BLEU) are validation-only and scored by the tracker at the
 epoch boundary.
 
-`{prefix}_bits_per_byte` is the summed cross entropy over the batch's text
-tokens divided by their UTF-8 byte count. The denominator is a per-vocabulary-id
+`{prefix}_bits_per_byte` normalises the loss by the amount of text, so runs
+over different tokenisers stay comparable. It is the summed cross entropy over
+the batch's text tokens divided by their UTF-8 byte count. The denominator is a per-vocabulary-id
 byte table built once at strategy construction: the special ids are zero, the
 builtin `single_byte_level` layout assigns one byte to ids `0..255`, and every
 other token is decoded and measured. The numerator comes from a metric-only,
@@ -305,48 +306,62 @@ src/neurogen/training/tracking/param_keys.py
 
 ## NaN detection
 
-Each training strategy checks `math.isfinite(loss_cpu_item)` on the loss it
-already materialises for logging, so the check adds no extra device sync, and a
-non-finite loss raises `RuntimeError("Loss is NaN, training collapsed")`. The
-check runs immediately after `backward` and before the accumulation-boundary
-`optimizer.step()`/`zero_grad()`, so a poisoned update is never applied and the
-accumulated gradients are still attached to the parameters while the
-diagnostics run.
+A non-finite loss stops training and leaves a report of where the values went
+non-finite.
 
-Before raising, the strategy emits a report through
-`training.diagnostics.NaNInspector`:
+### What happens
 
-- **Weights and accumulated gradients** (`p.grad`) are always probed, at no
-  cost on the hot path: they are read from `named_parameters()` only once a
-  non-finite loss is detected. The report lists every parameter/module with its
-  NaN/Inf counts, sum, and absmax, non-finite rows first, so the module that
-  first diverged is visible.
-- **Activations** are opt-in. `--diagnose-nan` (carried on
-  `TrainJob.diagnose_nan`, handed to `StrategyConfig.nan_diagnostics`) installs a
-  forward hook on every named submodule; each hook keeps 0-dim summary tensors on the
-  device and never calls `.item()`, so capture adds no host sync to the step,
-  only the per-step forward-hook reductions. The model's `forward` is wrapped
-  so the capture clears and the execution index restarts at the start of each
-  pass; strategies call `model.forward(...)` directly, which a root
-  `register_forward_pre_hook` would not catch, so the capture holds only the
-  most recent forward. Because module hooks force graph
-  breaks under `torch.compile`, a diagnostics run is forced uncompiled.
+- Each strategy checks `math.isfinite(loss_cpu_item)` on the loss it already
+  materialises for logging, so the check adds no extra device sync.
+- A non-finite loss raises `RuntimeError("Loss is NaN, training collapsed")`.
+- The check runs after `backward` and before the accumulation-boundary
+  `optimizer.step()`/`zero_grad()`, so a poisoned update is never applied.
+- The accumulated gradients are still attached to the parameters while the
+  diagnostics run.
 
-The rendered report opens with a high-level summary that rolls the probes up
-to the highest-level module names (`encoder_cycles`, `decoder_cycles`,
-`gen_layers`, ...), listing each group's non-finite counts, its worst status,
-and its earliest non-finite probe. Activation rows carry an execution index, so
-repeated invocations of the same module (the decoder runs twice per forward)
-are distinguishable. The report is logged at ERROR level, written to
-`logs/nan_report_<utc>.txt` locally, and uploaded to the active MLflow run as
-`diagnostics/nan_report_step<step>_<utc>.txt`. A weights-and-gradients-only
-report is suffixed `-approx` in both sinks
-(`logs/nan_report_<utc>-approx.txt`); that covers capture turned off and, since
-some submodules are reached only through `forward()`, capture enabled with no
-recorded activation. The upload is what makes the report
-survive an ephemeral venue such as a Modal container, where the container
-filesystem is discarded. All three sinks are best effort: a missing run or a
-write/upload failure is logged and never masks the original error.
+### What the report contains
+
+The strategy emits the report through `training.diagnostics.NaNInspector`.
+
+- **Weights and accumulated gradients** are always probed, and at no cost on
+  the hot path. They are read from `named_parameters()` only once a non-finite
+  loss is detected.
+- The report lists every parameter and module with its NaN/Inf counts, sum, and
+  absmax, with non-finite rows first, so the module that diverged first is
+  visible.
+- **Activations** are opt-in. `--diagnose-nan` travels on
+  `TrainJob.diagnose_nan` and reaches `StrategyConfig.nan_diagnostics`, which
+  installs a forward hook on every named submodule.
+- Each hook keeps 0-dim summary tensors on the device and never calls
+  `.item()`. Capture therefore adds no host sync to the step, only the per-step
+  forward-hook reductions.
+- The model's `forward` is wrapped, so the capture clears and the execution
+  index restarts at the start of each pass. Strategies call `model.forward`
+  directly, which a root `register_forward_pre_hook` would not catch, so the
+  capture holds only the most recent forward.
+- Module hooks force graph breaks under `torch.compile`, so a diagnostics run
+  is forced uncompiled.
+- The report opens with a summary that rolls the probes up to the
+  highest-level module names (`encoder_cycles`, `decoder_cycles`,
+  `gen_layers`, and so on). Each group shows its non-finite counts, its worst
+  status, and its earliest non-finite probe.
+- Activation rows carry an execution index, so repeated invocations of the same
+  module stay distinguishable. The decoder runs twice per forward.
+
+### Where it goes
+
+- The report is logged at ERROR level.
+- It is written to `logs/nan_report_<utc>.txt` locally.
+- It is uploaded to the active MLflow run as
+  `diagnostics/nan_report_step<step>_<utc>.txt`.
+- A weights-and-gradients-only report is suffixed `-approx` in both sinks, as
+  `logs/nan_report_<utc>-approx.txt`. That covers capture turned off, and
+  capture enabled with no recorded activation because some submodules are
+  reached only through `forward()`.
+- The upload is what keeps the report on an ephemeral venue such as a Modal
+  container, where the container filesystem is discarded.
+- All three sinks are best effort. A missing run, a write failure, or an
+  upload failure is logged and never masks the original error.
 
 Code: src/neurogen/training/diagnostics/
 
