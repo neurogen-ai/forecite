@@ -189,3 +189,18 @@ remote job is dispatched.
 
 Code: src/neurogen/training/tracking/best_metrics.py
 
+## Troubleshooting
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| `--early-stop-mode/--early-stop-parent-id/--early-stop-run-name/--no-early-stop-auto-parent require --early-stop` | An early-stop option was passed without a single `--early-stop` spec. | Add at least one `--early-stop <spec>`. |
+| `Early stopping has no parent id or run name filters; it will compare against every other run in the experiment. This can cause false stops.` | No reference predicate was given, so the search covers the whole MLflow experiment. | Pass `--early-stop-parent-id` or `--early-stop-run-name`. |
+| `Unknown early-stop metric <name>: no direction is known. Add it to the instance config's _TOP_DIRECTIONS or choose a metric with a default direction.` | The watched metric matches no `min` or `max` entry in the direction map. | Add the metric to `_TOP_DIRECTIONS`, or watch a metric with a default direction. |
+| Stop with `early_stop.reason` set to `reference_unavailable` | No reference cache was ever retrieved, so the stopper has no baseline. | Check the tracking URI and the reference predicates, then rerun. |
+
+A failed refresh after a successful one keeps the previous reference view and
+never ends the run that way. The log line for this stop reads
+`Early stopping: no reference cache available; ending run at epoch <n>`.
+
+Code: src/neurogen/training/callbacks/early_stop.py,
+src/neurogen/training/engine.py, src/neurogen/apps/train.py
