@@ -237,113 +237,123 @@ src/neurogen/data/datasets/types.py
 ## train
 
 Main training entry point. The app reads the experiment file's bytes into a
-`TrainJob`; `LocalRuntime.run_train` creates the MLflow run client-side, then
+`TrainJob`. `LocalRuntime.run_train` creates the MLflow run client-side, then
 `run_train_pipeline` loads the experiment from those bytes, compiles the model,
-restores state from `--load-id` + `--load-epoch` if resuming (`--model-only`
-skips optimizer/scheduler), restores the checkpointed RNG state so sampling
-continues the original stream, and runs `engine.fit()` inside the pre-created
-run.
+restores state when resuming, restores the checkpointed RNG state, and runs
+`engine.fit()` inside the pre-created run.
 
-`--compile` selects the `torch.compile` mode and defaults to `max-autotune`,
-so the model is compiled by default. Passing an empty value (`--compile ""`)
-disables compilation. `--diagnose-nan` turns compilation off for the run.
+### Naming
 
-Run naming: `--name` sets it explicitly, or `--suffix` produces
-`<ModelClass>-<suffix>`; exactly one of the two is required. The final name is
-applied once the model class is known inside the pipeline. Dataset subsample is
-a per-experiment config value (``SUBSAMPLE``), not a CLI flag. The experiment module file and model source file are
-logged as artifacts, along with dataset sizes and model class. Checkpoints go
-through the experiment's configured processor (local, MLflow store, or S3).
+`--name` sets the run name explicitly. `--suffix` produces
+`<ModelClass>-<suffix>`. Exactly one of the two is required. The final name is
+applied inside the pipeline, once the model class is known.
 
-`--runtime` to select the execution backend (overrides `[runtime].default`).
+Dataset subsample is a per-experiment config value (`SUBSAMPLE`), not a CLI
+flag. The experiment module file and model source file are logged as artifacts,
+along with dataset sizes and model class. Checkpoints go through the
+experiment's configured processor: local, MLflow store, or S3.
+
+### Experiment and config
+
+`--runtime` selects the execution backend and overrides `[runtime].default`.
+`--parent-id` nests the run under an MLflow parent run.
+`--progress/--no-progress` toggles the Rich bars. `--gpu/--no-gpu` selects the
+device.
 
 `--config-file <path>` runs the experiment against a caller-selected instance
 config instead of the base config module. The path is resolved relative to the
 current working directory. For a builtin experiment the base config lives in
 the packaged experiment configs. For a project experiment it lives at
-`<project_root>/<package>/config/<stem>.py`. The file's bytes are carried on
-the `TrainJob`, exec-and-pinned in place of the base config module for the run
-(so the experiment file's hardcoded config import resolves to them), and logged
-onto the run as the `config_override.py` artifact next to `experiment.py`. A
-path that is not a file raises a parameter error. This is how `tune` feeds each
-temp config to its train launches; it can also be used directly for a one-off
-run against a hand-written config variant.
+`<project_root>/<package>/config/<stem>.py`.
+
+The file's bytes are carried on the `TrainJob` and pinned in place of the base
+config module for the run, so the experiment file's hardcoded config import
+resolves to them. The file is logged onto the run as the `config_override.py`
+artifact next to `experiment.py`. A path that is not a file raises a parameter
+error.
+
+This is how `tune` feeds each temp config to its train launches. It also works
+for a one-off run against a hand-written config variant.
+
+### Numerics
+
+`--compile` selects the `torch.compile` mode and defaults to `max-autotune`, so
+the model is compiled by default. An empty value (`--compile ""`) disables
+compilation. `--diagnose-nan` turns compilation off for the run.
 
 Compute numerics are experiment-level. Declare a `NumericsConfig` in the
-experiment's instance config; `train` has no `--dtype` option. It carries the
-compute dtype, the optional fp32 precision and reduced-precision reduction
-flags, and the autocast policy. Precision and reduction fields default to
-`None`, which leaves torch's own default in place; set a concrete value only
-when the run needs a non-default numeric contract. Autocast is off by default;
-set `autocast=True` (and optionally `autocast_dtype`) to autocast the forward
-and loss. An experiment that declares `NumericsConfig` uses that dtype for
-model, tracker, and eval, so a resumed run keeps the original numerics. fp16
-ships with a warning, not an error: the training loop has no `GradScaler`.
-Unset precision fields are logged as the param value `TORCH DEFAULT`, with
-`torch_version` logged alongside so the marker resolves against a concrete
+experiment's instance config. `train` has no `--dtype` option. The config
+carries the compute dtype, the optional fp32 precision and reduced-precision
+reduction flags, and the autocast policy.
+
+Precision and reduction fields default to `None`, which leaves torch's own
+default in place. Set a concrete value only when the run needs a non-default
+numeric contract. Autocast is off by default. Set `autocast=True`, and
+optionally `autocast_dtype`, to autocast the forward and loss.
+
+An experiment that declares `NumericsConfig` uses that dtype for model,
+tracker, and eval, so a resumed run keeps the original numerics. fp16 ships
+with a warning, not an error, because the training loop has no `GradScaler`.
+Unset precision fields are logged as the param value `TORCH DEFAULT`.
+`torch_version` is logged alongside, so the marker resolves against a concrete
 build.
+
+### Resume
+
+`--load-id` names the run to load a checkpoint from, and `--load-epoch` names
+the epoch. `--model-only` loads only the model weights and skips the optimizer
+and scheduler. `--start-epoch` overrides the resume epoch.
+
+The checkpointed RNG state is restored, so sampling continues the original
+stream.
 
 ### Early stopping
 
-`--early-stop <spec>` (repeatable) turns early stopping on and watches the
-named metric; the spec grammar is
-`name[:t=THRESHOLD[,p=PATIENCE][,m=MODE[:SELECTOR]]]`, and specs that omit
-`t=`/`p=`/`m=` inherit `--early-stop-threshold` (default 0.05),
-`--early-stop-patience` (default 5), and `--early-stop-mode` with its
-selector. A spec's `m=` overrides the global mode and selector together, so
-each watched metric can use a different strategy. `--early-stop-mode` selects
-how the baseline is sampled: `all_any_epoch` (default, best value at any step
-across every reference run), `all_to_epoch` (best at or before the current
-epoch), `all_at_epoch` (best at the same step), or one of the single-run
-`align_to_best:<metric>` and `align_to_best_at_epoch:<metric>` modes, which
-pick the reference run whose best value of `<metric>` over any epoch is best
-and then compare against that one run at or before the epoch, or at the epoch.
-References come from `--early-stop-parent-id` and
-`--early-stop-run-name` (both repeatable, OR-combined);
-`--early-stop-auto-parent` (default on) adds the current run's MLflow parent
-id, and with no filters at all the stopper scans the whole experiment and warns
-at launch. See [Early stopping](early-stopping.md) for the full semantics.
+`--early-stop <spec>` is repeatable. It turns early stopping on and names the
+watched metric. A spec without `t=`, `p=`, or `m=` inherits
+`--early-stop-threshold`, `--early-stop-patience`, and `--early-stop-mode`.
 
-Code: src/neurogen/training/callbacks/early_stop.py
+Reference runs come from `--early-stop-parent-id` and `--early-stop-run-name`.
+`--early-stop-auto-parent` adds the current run's MLflow parent id. See
+[Early stopping](early-stopping.md) for the spec grammar, the modes, and the
+tags the run records.
+
+Code: src/neurogen/apps/train.py,
+src/neurogen/training/callbacks/early_stop.py
+
+### Modal
 
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side, maps the job onto the Modal volumes, and spawns a
 `ModalTrainingGPU` container running the identical pipeline headless. It
-returns immediately with the MLflow run id and the Modal FunctionCall id
-(fire-and-forget); poll with
-`modal.FunctionCall.from_id(<id>).get()` or open the run in the MLflow UI.
+returns immediately with the MLflow run id and the Modal FunctionCall id.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
-Modal-trained run resumes locally (and vice versa) with no extra steps.
-`compile_mode` is forwarded to the container unchanged; experiment files are
-untouched.
+Modal-trained run resumes locally. The compile mode is forwarded to the
+container unchanged, and experiment files are untouched.
 
 ### Modal config
 
-`[runtime.modal]` in the project `config.toml` holds every Modal setting. The data
-apps use `project`, `gpu`, `python_version`, and `embedder_batch_size`. Train
-and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
-`staged_volume`, `checkpoint_volume`, and the optional `tracking_uri` override
-(empty means inherit `[env].tracking_uri`).
-`config.env.modal_runtime_config(env)` is the typed accessor; pass
-`require_checkpoint_volume=True` on train/eval dispatch paths so a missing
-`checkpoint_volume` fails fast with the key to set. The staged/data volume is
-not auto-created: create it once with `modal volume create <label>` before
+`[runtime.modal]` in the project `config.toml` holds every Modal setting. The
+data apps use `project`, `gpu`, `python_version`, and `embedder_batch_size`.
+Train and eval additionally use `train_gpu`, `timeout`, `raw_volume`,
+`staged_volume`, `checkpoint_volume`, and the optional `tracking_uri` override.
+An empty `tracking_uri` inherits `[env].tracking_uri`.
+`config.env.modal_runtime_config(env)` is the typed accessor. Pass
+`require_checkpoint_volume=True` on train and eval dispatch paths, so a missing
+`checkpoint_volume` fails fast with the key to set. The staged volume is not
+auto-created. Create it once with `modal volume create <label>` before
 dispatch.
 
 `python_version` sets the image interpreter and may differ from the CLI's
-Python. Modal pickles the job payload, and `pathlib.Path` is version-specific
-(Python 3.13 pickles `pathlib._local.PosixPath`, which a 3.12 image cannot
-import), so the train/eval payload is kept free of `pathlib` objects:
-`runtime.modal_env.wire_env` stringifies `artifact_loc` on dispatch and
-`restore_env` rebuilds it in-container. `assert_no_paths` rejects any new
-`Path` field before spawn rather than failing inside the container.
-
-Useful flags: `--parent-id` to nest MLflow runs, `--start-epoch` to override the
-resume epoch, `--progress/--no-progress` for the Rich bars, `--gpu/--no-gpu`,
-`--runtime` to select the execution backend (overrides `[runtime].default`).
+Python. Modal pickles the job payload, and `pathlib.Path` is version-specific:
+Python 3.13 pickles `pathlib._local.PosixPath`, which a 3.12 image cannot
+import. The train and eval payload is therefore kept free of `pathlib`
+objects. `runtime.modal_env.wire_env` stringifies `artifact_loc` on dispatch,
+and `restore_env` rebuilds it in the container. `assert_no_paths` rejects any
+new `Path` field before spawn, rather than failing inside the container.
 
 Code: src/neurogen/apps/train.py, src/neurogen/training/pipeline/train.py,
-src/neurogen/config/experiment_configs/
+src/neurogen/config/experiment_configs/, src/neurogen/runtime/modal_runtime.py
 
 ## cache
 
