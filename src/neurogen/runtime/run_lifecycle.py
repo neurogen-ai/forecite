@@ -22,11 +22,14 @@ def create_run(
     experiment_name: str,
     run_name: str,
     parent_id: str | None = None,
+    tags: dict[str, str] | None = None,
 ) -> str:
     """Create an MLflow run client-side and return its id.
 
     Uses the low-level client so the fluent active-run stack stays free for
-    the pipeline to resume by ``run_id``.
+    the pipeline to resume by ``run_id``. ``tags`` carries the launching app's
+    provenance (run type plus ``config.source``/``config.sha256``); the parent
+    id is merged into it here so callers never spell the MLflow tag.
     """
     mlflow.set_tracking_uri(env.tracking_uri)
     # Loud early gate: a rejected/missing Cloudflare Access service token
@@ -39,9 +42,13 @@ def create_run(
     else:
         experiment_id = experiment.experiment_id
 
-    tags = {MLFLOW_PARENT_RUN_ID: parent_id} if parent_id else None
+    run_tags = dict(tags) if tags else {}
+    if parent_id:
+        run_tags[MLFLOW_PARENT_RUN_ID] = parent_id
     run = client.create_run(
-        experiment_id=experiment_id, run_name=run_name, tags=tags
+        experiment_id=experiment_id,
+        run_name=run_name,
+        tags=run_tags or None,
     )
     return run.info.run_id
 

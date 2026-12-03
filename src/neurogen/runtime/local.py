@@ -10,6 +10,7 @@ from neurogen.builders import build_eval_example_progress, build_progress_bars
 from neurogen.data.sources.base import DataSource
 from .base import RunResult, Runtime, TextEmbedder
 from neurogen.config.loader import read_experiment_name, read_experiment_name_from_source
+from neurogen.config.source import run_provenance_tags
 
 if TYPE_CHECKING:
     from neurogen.config.env import Env
@@ -81,6 +82,9 @@ class LocalRuntime:
             experiment_name=mlflow_experiment,
             run_name=provisional_name,
             parent_id=job.parent_id,
+            tags=run_provenance_tags(
+                "train", job.config_source, job.config_sha256
+            ),
         )
         job = replace(job, run_id=run_id)
 
@@ -119,6 +123,9 @@ class LocalRuntime:
             env=job.env,
             experiment_name=eval_experiment,
             run_name=f"{job.prefix}eval-{job.run_id}",
+            tags=run_provenance_tags(
+                "eval", job.config_source, job.config_sha256
+            ),
         )
         job = replace(job, eval_run_id=eval_run_id)
 

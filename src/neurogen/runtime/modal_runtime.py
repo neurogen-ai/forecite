@@ -27,6 +27,7 @@ from neurogen.config.env import (
     modal_runtime_config,
 )
 from neurogen.config.loader import read_experiment_name
+from neurogen.config.source import run_provenance_tags
 from neurogen.data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from neurogen.data.preprocess.model_ref import parse_model_ref
 from neurogen.data.sources.base import DataSource
@@ -574,6 +575,9 @@ class ModalRuntime:
             experiment_name=experiment_name,
             run_name=provisional_name,
             parent_id=job.parent_id,
+            tags=run_provenance_tags(
+                "train", job.config_source, job.config_sha256
+            ),
         )
 
         container_job = replace(
@@ -633,6 +637,9 @@ class ModalRuntime:
             env=replace(job.env, tracking_uri=tracking_uri),
             experiment_name=eval_experiment,
             run_name=f"{job.prefix}eval-{job.run_id}",
+            tags=run_provenance_tags(
+                "eval", job.config_source, job.config_sha256
+            ),
         )
 
         container_job = replace(

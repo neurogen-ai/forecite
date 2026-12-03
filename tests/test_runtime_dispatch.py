@@ -138,3 +138,21 @@ def test_local_run_eval_accepts_a_project_experiment(
         monkeypatch, _eval_job(module_name="example", builtin=False), tmp_path
     )
     assert created[0]["experiment_name"] == "eval-train-run-1"
+
+
+def test_local_run_eval_passes_config_provenance_tags(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    created = _run_eval_with_fake_pipeline(
+        monkeypatch,
+        _eval_job(
+            config_source="file:///tmp/config.py",
+            config_sha256="d" * 64,
+        ),
+        tmp_path,
+    )
+    assert created[0]["tags"] == {
+        "type": "eval",
+        "config.source": "file:///tmp/config.py",
+        "config.sha256": "d" * 64,
+    }
