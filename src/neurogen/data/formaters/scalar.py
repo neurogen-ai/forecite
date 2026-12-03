@@ -34,10 +34,11 @@ class ThresholdTargetFormater(Formater[Any, Tensor]):
     A value equal to a boundary stays in the lower class, matching the old
     ``value > theta`` rule.
 
-    The boundaries are normalised to a tuple so the frozen dataclass stays
-    picklable for DataLoader workers and Modal dispatch. They must be finite
-    and strictly increasing; an empty list is rejected because it has no
-    meaningful class split.
+    The boundaries are normalised to a tuple so the frozen field stays
+    immutable and hashable and a caller cannot mutate the configured classes
+    after construction. Lists were already picklable. The boundaries must be
+    finite and strictly increasing; an empty list is rejected because it has
+    no meaningful class split.
     """
 
     thresholds: Sequence[float]
