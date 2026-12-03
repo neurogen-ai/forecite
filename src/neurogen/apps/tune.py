@@ -124,6 +124,7 @@ def main(
     from neurogen.config.env import load_env
     from neurogen.config.loader import (
         experiment_ref,
+        read_config_bytes,
         read_experiment_name_from_source,
         resolve_experiment,
     )
@@ -174,15 +175,17 @@ def main(
             base = resolve_config_source(config, env=env)
         except (ValueError, OSError) as exc:
             raise typer.BadParameter(str(exc)) from exc
-    elif ref.config_path is not None:
-        base = base_config_source(
-            ref.config_path.read_bytes(), ref.config_module
-        )
     else:
-        raise ValueError(
-            f"Experiment {experiment!r} has inline config; tune needs a "
-            "module-level instance config to splice sweep values into"
-        )
+        try:
+            base_bytes = read_config_bytes(ref)
+        except (ValueError, OSError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        if base_bytes is None:
+            raise typer.BadParameter(
+                f"Experiment {experiment!r} has inline config; tune needs a "
+                "module-level instance config to splice sweep values into"
+            )
+        base = base_config_source(base_bytes, ref.config_module)
     base_bytes = base.data
 
     spec = load_sweep(experiment, project=project)
