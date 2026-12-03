@@ -155,6 +155,22 @@ class TestDeliberateSideEffectsPreserved:
         assert result.returncode == 0, result.stderr
 
 
+class TestConfigSourceIsImportLight:
+    def test_config_source_loads_no_provider_or_heavy_modules(self) -> None:
+        """The resolver module must stay stdlib-only; provider SDKs are
+        imported inside their branches so ``import neurogen.cli`` stays
+        light (docs/design/lazy-import-boundary.md)."""
+        probe = (
+            "import sys, neurogen.config.source\n"
+            "forbidden = {'mlflow', 'boto3', 'torch', 'transformers'} & set(sys.modules)\n"
+            "print(sorted(forbidden))\n"
+            "assert not forbidden, forbidden\n"
+        )
+        result = _run_probe(probe)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "[]"
+
+
 class TestGetTypeHintsGuard:
     def test_steps_coerce_resolves_stringified_annotations(self) -> None:
         """The one live get_type_hints call
