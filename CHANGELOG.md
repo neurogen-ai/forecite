@@ -5,7 +5,7 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
-## Unreleased
+## 0.9.0
 
 Absolute epoch scheduling.
 
@@ -60,6 +60,8 @@ Config override expansion and normalisation.
   `:latest` resolution are not supported.
 - R2 settings come from the standard object-store environment. The
   `[source.s3]` config table is deferred to 0.12.0.
+
+Record: [plans/releases/archive/0.9.0.md](plans/releases/archive/0.9.0.md)
 
 ## 0.8.0
 
