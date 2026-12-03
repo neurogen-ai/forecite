@@ -212,7 +212,10 @@ def test_epochs_is_the_absolute_final_epoch() -> None:
         start_epoch=3, run_id="resumed"
     )
 
-    assert [epoch for epoch, _x, _y in log] == [3, 4, 5]
+    # ``training_step`` logs every batch, so collapse the repeated epoch values
+    # while preserving their execution order.
+    epochs = [epoch for epoch, _x, _y in log]
+    assert list(dict.fromkeys(epochs)) == [3, 4, 5]
 
 
 def test_dedicated_generator_keeps_base_seed_off_global_rng() -> None:

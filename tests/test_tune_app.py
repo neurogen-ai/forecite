@@ -607,8 +607,8 @@ def test_unseeded_base_config_refuses_samples(unseeded_sweep_env: Path) -> None:
 
     result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])
     assert result.exit_code != 0
-    assert "seed = None" in str(result.exception)
-    assert "sweep needs a seeded config" in str(result.exception)
+    assert "seed = None" in result.output
+    assert "needs a seeded config" in result.output
 
 
 def test_samples_one_keeps_the_flat_run_tree(
