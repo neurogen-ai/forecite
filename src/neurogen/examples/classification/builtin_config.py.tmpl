@@ -1,0 +1,126 @@
+"""Instance config for the builtin-only ``builtin_example`` experiment.
+
+The experiment imports these names with ``import *`` and uses them as written.
+Edit this file to change the demo. The experiment module is only wiring; it
+should not need edits while you explore the model, optimizer, scheduler, and
+dataset settings.
+
+The dataset settings are the dict spread into ``TextScalarDatasetConfig``.
+The model, optimizer, scheduler, and numerics settings are constructed objects
+so an editor can autocomplete their fields and a type checker can catch a wrong
+argument before the run starts.
+"""
+
+from __future__ import annotations
+
+import polars as pl
+
+from neurogen.config.numerics import NumericsConfig
+from neurogen.models.transformer_class import ModelConfig
+from neurogen.training.optimizers.specs import AdamWSpec
+from neurogen.training.schedulers import WarmupCosineSpec
+
+# The source backend resolves this name under ``[source.local].base_dir``.
+# ``neurogen init`` writes ``data/example/data.parquet``.
+SOURCE_NAME = "example"
+
+# Reproducibility seed passed to the experiment.
+SEED = 0
+
+# Parquet input columns. ``tokens`` is already tokenised as ``list[int]`` and
+# ``targets`` is the continuous score the formatter turns into a class index.
+X_COLS = ["tokens"]
+Y_COL = "targets"
+ID_COL = "id"
+
+# Truncation and padding for the tiny demo sequences.
+MAX_LEN = 8
+PAD_TOKEN_ID = 258
+# Single-byte-level vocabulary: 256 byte ids plus BOS/EOS/PAD.
+VOCAB_SIZE = 259
+
+# Binary logits: one score per example. The generated targets are already
+# float 0.0/1.0, so the dataset keeps the default cast formatter.
+N_OUT = 1
+
+EPOCHS = 1
+BATCH_SIZE = 2
+EVAL_INTERVAL = 1
+CHECKPOINT_INTERVAL = 0
+ACCUMULATION_STEPS = 1
+
+# Model shape. ``D_HIDDEN`` is the feed-forward width inside a block.
+D_MODEL = 16
+D_HIDDEN = 32
+N_LAYERS = 1
+N_HEADS = 1
+DROPOUT = 0.0
+
+# Optimizer and scheduler. The warmup is skipped by ``milestones=(0,)``; the
+# cosine cycle spans ``EPOCHS``. ``ETA_MIN`` is the final learning rate.
+LR = 1e-3
+WEIGHT_DECAY = 0.0
+WARMUP_START_FACTOR = 1e-4
+ETA_MIN = 1e-5
+
+# Deterministic 80/20 split by row id. Change these expressions to use a date
+# window or another column when you point the example at your own data.
+TRAIN_FILTER = pl.col(ID_COL) % 5 != 0
+VAL_FILTER = pl.col(ID_COL) % 5 == 0
+
+# Distinct names give the two splits separate IPC caches. Sharing a name makes
+# validation evict the training cache.
+TRAIN_DATASET_NAME = f"{SOURCE_NAME}_train"
+VAL_DATASET_NAME = f"{SOURCE_NAME}_val"
+
+# Shared dataset fields. The experiment adds the split filter and dataset name
+# before constructing ``TextScalarDatasetConfig``.
+base_dataset_kwargs = {
+    "loc": SOURCE_NAME,
+    "x": X_COLS,
+    "y": Y_COL,
+    "id_col": ID_COL,
+    "meta_cols": [],
+    "max_len": MAX_LEN,
+    "pad_token_id": PAD_TOKEN_ID,
+    "pad": True,
+    "truncate": True,
+    # Random truncation changes the kept window each epoch. Use "truncate" to
+    # always keep the prefix.
+    "truncate_method": "random",
+    "min_len": 2,
+    "time_col": None,
+    "return_id": True,
+    "silent": True,
+}
+
+MODEL_CONFIG = ModelConfig(
+    n_heads=N_HEADS,
+    n_layers=N_LAYERS,
+    vocab_size=VOCAB_SIZE,
+    embed_dim=D_MODEL,
+    hidden_dim=D_HIDDEN,
+    n_out=N_OUT,
+    dropout=DROPOUT,
+)
+
+OPTIMIZER_SPEC = AdamWSpec(lr=LR, weight_decay=WEIGHT_DECAY)
+
+SCHEDULER_SPEC = WarmupCosineSpec(
+    milestones=(0,),
+    warmup_start_factor=WARMUP_START_FACTOR,
+    eta_min=ETA_MIN,
+    interval=EPOCHS,
+)
+
+# A CPU demo stays in float32 with autocast off. Every field is explicit so the
+# numeric contract is visible and logged with the run.
+NUMERICS = NumericsConfig(
+    dtype="fp32",
+    matmul_fp32_precision="ieee",
+    cudnn_fp32_precision=None,
+    cudnn_conv_fp32_precision=None,
+    allow_bf16_reduced_precision_reduction=None,
+    allow_fp16_reduced_precision_reduction=None,
+    autocast=False,
+)

@@ -7,7 +7,7 @@ where = ["src"]
 include = ["neurogen*"]
 
 [tool.setuptools.package-data]
-neurogen = ["py.typed"]
+neurogen = ["py.typed", "examples/classification/*.py.tmpl"]
 
 [project.scripts]
 neurogen = "neurogen.cli:app"

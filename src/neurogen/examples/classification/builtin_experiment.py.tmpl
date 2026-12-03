@@ -1,0 +1,119 @@
+"""Builtin-only classification example.
+
+Every component comes from the installed ``neurogen`` package. The only import
+from this project is the instance config, so this file demonstrates the
+shortest path from the generated parquet to a trained classifier. Change
+settings in ``__PACKAGE__/config/builtin_example.py`` instead of editing this
+module.
+
+Run it with::
+
+    neurogen train -e builtin_example --name demo --no-gpu
+"""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+
+from torch.utils.data import DataLoader
+
+from neurogen.config.env import Env
+from neurogen.config.experiment import Experiment
+from neurogen.config.runtime import RunContext
+from neurogen.data.datasets.text_scalar_dataset import (
+    TextScalarDataset,
+    TextScalarDatasetConfig,
+)
+from neurogen.data.datasets.types import TokenBatch, collate_token_batches
+from neurogen.data.sources import build_default_source_backend
+from neurogen.models.transformer_class import TransformerClass
+from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
+from neurogen.training.losses import BinaryCrossEntropyLoss
+from neurogen.training.strategies import ClassificationStrategy, StrategyConfig
+from neurogen.training.tracking import BinaryClassificationTracker
+
+from __PACKAGE__.config.builtin_example import *
+
+# The loader reads this literal from the experiment source before building.
+experiment_name: str = "__PACKAGE__-builtin-example"
+
+# Use the configured seed as the experiment seed. The name is lowercase because
+# the loader reads ``seed`` from the module.
+seed = SEED
+
+
+def _dataset_config(*, split: str) -> TextScalarDatasetConfig:
+    """Build the train or validation config from the shared dataset keys."""
+    is_train = split == "train"
+    return TextScalarDatasetConfig(
+        **base_dataset_kwargs,
+        filter=TRAIN_FILTER if is_train else VAL_FILTER,
+        name=TRAIN_DATASET_NAME if is_train else VAL_DATASET_NAME,
+    )
+
+
+def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
+    """Build the builtin-only classification experiment."""
+    device = runtime.device
+    dtype = NUMERICS.torch_dtype
+    source = build_default_source_backend(env).get_source(SOURCE_NAME)
+
+    train_dataset = TextScalarDataset(
+        config=_dataset_config(split="train"),
+        source=source,
+    )
+    val_dataset = TextScalarDataset(
+        config=_dataset_config(split="val"),
+        source=source,
+    )
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        collate_fn=collate_token_batches,
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        collate_fn=collate_token_batches,
+    )
+
+    model = TransformerClass(MODEL_CONFIG, device=device, dtype=dtype)
+    loss_fn = BinaryCrossEntropyLoss(config=None)
+    tracker = BinaryClassificationTracker(device=device, dtype=dtype)
+
+    strategy = ClassificationStrategy(
+        config=StrategyConfig(
+            model=model,
+            loss_fn=loss_fn,
+            tracker=tracker,
+            optimizer_spec=OPTIMIZER_SPEC,
+            scheduler_spec=SCHEDULER_SPEC,
+            stream=nullcontext(),
+            device=device,
+            accumulation_steps=ACCUMULATION_STEPS,
+            examples_per_epoch=len(train_dataset),
+            numerics=NUMERICS,
+        )
+    )
+
+    checkpoints = MlflowLocalCheckpointProcessor(
+        artifact_loc=env.artifact_loc,
+        tracking_uri=env.tracking_uri,
+        experiment_name=experiment_name,
+    )
+
+    return Experiment(
+        seed=seed,
+        experiment_name=experiment_name,
+        model=model,
+        strategy=strategy,
+        tracker=tracker,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        checkpoints=checkpoints,
+        epochs=EPOCHS,
+        eval_interval=EVAL_INTERVAL,
+        checkpoint_interval=CHECKPOINT_INTERVAL,
+    )
