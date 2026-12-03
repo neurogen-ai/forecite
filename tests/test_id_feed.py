@@ -1,9 +1,10 @@
-"""Id-feed tests for ClassificationStrategy (plan v2.3.1-id-feed).
+"""Store-feed tests for ClassificationStrategy (plan v2.3.1-id-feed).
 
 Drives a minimal strategy with a recording tracker stub: real ids land in
 ``train_ids``, an all-NaN fallback batch skips the feed, and the val feed
 behaves the same. Both feeds share ``_feed_ids``, so the guard
-(``torch.isnan(batch.id).all()``) is exercised on both paths.
+(``torch.isnan(batch.id).all()``) is exercised on both paths. The strategy is
+task-agnostic: it feeds raw logits only and never writes a probability store.
 """
 
 from contextlib import nullcontext
@@ -102,6 +103,7 @@ def test_training_step_feeds_real_train_ids() -> None:
     assert "train_ids" in tracker.feed_names()
     feed = next(f for f in tracker.feeds if f[1] == ("train_ids",))
     assert torch.equal(feed[0][0], torch.tensor([1.0, 2.0]))
+    assert "train_probs" not in tracker.feed_names()
 
 
 def test_training_step_skips_all_nan_fallback_batch() -> None:
@@ -111,6 +113,7 @@ def test_training_step_skips_all_nan_fallback_batch() -> None:
     # The non-id feeds still happen: the batch is processed, only ids skip.
     assert "train_y" in tracker.feed_names()
     assert "train_logits" in tracker.feed_names()
+    assert "train_probs" not in tracker.feed_names()
 
 
 def test_validation_step_feeds_real_val_ids() -> None:
@@ -118,6 +121,7 @@ def test_validation_step_feeds_real_val_ids() -> None:
     strategy.validation_step(_make_batch([7.0, 8.0]))
     feed = next(f for f in tracker.feeds if f[1] == ("val_ids",))
     assert torch.equal(feed[0][0], torch.tensor([7.0, 8.0]))
+    assert "val_probs" not in tracker.feed_names()
 
 
 def test_validation_step_skips_all_nan_fallback_batch() -> None:
@@ -125,6 +129,8 @@ def test_validation_step_skips_all_nan_fallback_batch() -> None:
     strategy.validation_step(_make_batch([float("nan"), float("nan")]))
     assert "val_ids" not in tracker.feed_names()
     assert "val_y" in tracker.feed_names()
+    assert "val_logits" in tracker.feed_names()
+    assert "val_probs" not in tracker.feed_names()
 
 
 def test_partially_nan_batch_still_feeds() -> None:
@@ -139,3 +145,4 @@ def test_partially_nan_batch_still_feeds() -> None:
     strategy, tracker = _make_strategy()
     strategy.training_step(_make_batch([1.0, float("nan")]))
     assert "train_ids" in tracker.feed_names()
+    assert "train_probs" not in tracker.feed_names()

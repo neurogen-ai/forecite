@@ -1,15 +1,117 @@
-"""Losses validate logits, targets, and class-index dtypes."""
+"""ClassificationStrategy contract: raw logits only, selected loss called.
 
+The strategy is task-agnostic. It must not apply sigmoid or softmax, must not
+inspect the output width, and must never write a ``{prefix}_probs`` store. The
+trackers own probability derivation from the stored logits.
+"""
+
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 import torch
 
+from neurogen.config.numerics import NumericsConfig
 from neurogen.data.datasets.types import TokenBatch
 from neurogen.training.losses import (
     BinaryCrossEntropyLoss,
     CrossEntropyLoss,
 )
+from neurogen.training.strategies.classification import ClassificationStrategy
+
+
+class RecordingTracker:
+    def __init__(self) -> None:
+        self.feeds: list[tuple[tuple[torch.Tensor, ...], tuple[str, ...]]] = []
+
+    def process_values(
+        self, values: tuple[torch.Tensor, ...], store_names: tuple[str, ...]
+    ) -> None:
+        self.feeds.append((values, store_names))
+
+    def feed_names(self) -> list[str]:
+        return [names[0] for _, names in self.feeds]
+
+    def log_metric(self, name: str, value: float, weight: int) -> None:  # noqa: ARG002
+        return None
+
+    def log_batch_metric(self, name: str, value: float, step: int) -> None:  # noqa: ARG002
+        return None
+
+
+class StubModel:
+    def __init__(self, logits: torch.Tensor) -> None:
+        self.logits = logits
+
+    def train(self) -> "StubModel":
+        return self
+
+    def eval(self) -> "StubModel":
+        return self
+
+    def forward(self, batch: TokenBatch) -> object:  # noqa: ARG002
+        return SimpleNamespace(logits=self.logits)
+
+
+class RecordingLoss:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, out: object, batch: TokenBatch) -> torch.Tensor:  # noqa: ARG002
+        self.calls += 1
+        assert out.logits.shape[0] == batch.y.shape[0]
+        return torch.tensor(0.5, requires_grad=True)
+
+
+def _make_strategy() -> tuple[ClassificationStrategy, RecordingTracker, RecordingLoss]:
+    tracker = RecordingTracker()
+    loss = RecordingLoss()
+    strategy = object.__new__(ClassificationStrategy)
+    strategy.numerics = NumericsConfig()
+    strategy.model = StubModel(torch.zeros(2, 1))
+    strategy.loss_fn = loss
+    strategy.tracker = tracker
+    strategy.device = torch.device("cpu")
+    strategy.stream = nullcontext()
+    strategy.stream_sync = lambda: None
+    strategy.accumulation_steps = 2
+    strategy.examples_per_epoch = 4
+    strategy.epoch_i = 1
+    strategy._batch_i = 0
+    strategy._batch_steps_i = 0
+    strategy._total_steps_i = 0
+    return strategy, tracker, loss
+
+
+def _make_batch() -> TokenBatch:
+    return TokenBatch(
+        id=torch.tensor([1.0, 2.0]),
+        x=torch.zeros(2, 3, dtype=torch.long),
+        y=torch.tensor([[0.0], [1.0]]),
+        mask=torch.ones(2, 3, dtype=torch.bool),
+        weight=None,
+        date=None,
+    )
+
+
+def test_training_step_feeds_logits_only_and_calls_selected_loss() -> None:
+    strategy, tracker, loss = _make_strategy()
+
+    strategy.training_step(_make_batch())
+
+    assert loss.calls == 1
+    assert tracker.feed_names() == ["train_y", "train_ids", "train_logits"]
+    assert "train_probs" not in tracker.feed_names()
+
+
+def test_validation_step_feeds_logits_only_and_calls_selected_loss() -> None:
+    strategy, tracker, loss = _make_strategy()
+
+    strategy.validation_step(_make_batch())
+
+    assert loss.calls == 1
+    assert tracker.feed_names() == ["val_y", "val_ids", "val_logits"]
+    assert "val_probs" not in tracker.feed_names()
 
 
 def _loss_batch(

@@ -11,8 +11,9 @@ from .base import BaseStrategy, StrategyConfig
 class _ForwardOutput(Protocol):
     """Minimal protocol for the model outputs this strategy consumes.
 
-    Logits only (sub-plan 1.4.3): probabilities are derived here via a
-    detached sigmoid when the tracker needs them.
+    Logits only: the strategy neither applies a probability transform nor
+    inspects the output width. Trackers derive probabilities from the stored
+    logits when they need them.
     """
 
     logits: Tensor
@@ -35,11 +36,13 @@ def _batch_size(batch: TokenBatch) -> int:
 
 
 class ClassificationStrategy(BaseStrategy[TokenBatch]):
-    """Binary classification strategy over :class:`TokenBatch`.
+    """Task-agnostic classification strategy over :class:`TokenBatch`.
 
     Migrates the historical ``ClassificationTrainer._step`` and
     ``ClassificationEvaluator._step`` logic verbatim (F1/F3), with batch-level
-    metric logging owned by the tracker.
+    metric logging owned by the tracker. The model's selected loss owns the
+    binary/multiclass distinction; the strategy only runs the shared loop and
+    stores raw logits.
     """
 
     def move_to_device(self, batch: TokenBatch) -> TokenBatch:
@@ -93,8 +96,8 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
 
         self.tracker.log_metric("train_loss", loss_cpu_item, _batch_size(batch))
         self.tracker.process_values(
-            (out.logits.detach().clone(), torch.sigmoid(out.logits.detach().clone())),
-            ("train_logits", "train_probs"),
+            (out.logits.detach().clone(),),
+            ("train_logits",),
         )
 
         assert self.epoch_i is not None
@@ -128,8 +131,8 @@ class ClassificationStrategy(BaseStrategy[TokenBatch]):
         loss_cpu_item = loss_cpu.item()
         self.tracker.log_metric("val_loss", loss_cpu_item, _batch_size(batch))
         self.tracker.process_values(
-            (torch.sigmoid(out.logits.detach().clone()), out.logits.detach().clone()),
-            ("val_probs", "val_logits"),
+            (out.logits.detach().clone(),),
+            ("val_logits",),
         )
 
         return loss_cpu_item
