@@ -157,21 +157,23 @@ Each builtin experiment pairs with a shipped default config in the packaged
 experiment configs. A project experiment's instance
 config lives at `<project_root>/<package>/config/<stem>.py` and is imported as
 `<package>.config.<stem>`. `neurogen init` scaffolds two classification
-examples: `classification_example` uses builtin components only, and
-`custom_import_example` imports its strategy, model, and dataset from the
-local `strategies/tiny.py`, `models/tiny.py`, and `datasets/tiny.py` modules.
-Both read the generated `data/example/data.parquet` (`tokens` plus a float
-`targets` column) through `TextScalarDataset` and train with
-`ClassificationStrategy`. Copy that layout for a custom experiment.
-`--config-file` overrides the base config for one run and accepts a path
-relative to the current working directory.
+examples. `builtin_example` imports every component from `neurogen`; its only
+project import is `config/builtin_example.py`. `local_example` uses project
+copies in `datasets/my_text_scalar_dataset.py`,
+`models/my_transformer_class.py`, and
+`strategies/my_classification_strategy.py`. Those copies are real
+implementations with the `My` prefix, not subclasses of the builtins. Both
+read the generated `data/example/data.parquet` (`tokens` plus a float `targets`
+column) and train with a classification strategy. Copy that layout for a
+custom experiment. `--config-file` overrides the base config for one run and
+accepts a path relative to the current working directory.
 
 Code: src/neurogen/experiments/, src/neurogen/config/experiment_configs/,
 src/neurogen/apps/init.py
 
 Sweep plans are project-owned too. `<project_root>/<package>/config/tune.py`
 declares `SWEEPS` keyed by experiment stem, and `neurogen init` scaffolds
-one with an example `classification_example` sweep over `BATCH_SIZE` and
+one with an example `builtin_example` sweep over `BATCH_SIZE` and
 `LR`. See [apps.md](apps.md#tune) for the grid forms.
 
 `rhae` and `rhlm` both declare `experiment_name = "rhlm-embedding"`, so their

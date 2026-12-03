@@ -38,13 +38,16 @@ For CUDA 12.6, use `whl/cu126` and the `cuda126` extra. For CUDA 13.0, use
 ```console
 neurogen init demo
 cd demo
-neurogen train -e classification_example --name demo --no-gpu
+neurogen train -e builtin_example --name demo --no-gpu
 ```
 
 `init` writes a project named `demo` with a sample dataset and two
-classification examples. It refuses to overwrite files unless you pass
-`--force`. It runs no `git init` and no `pip install`. Pass `--no-examples` for
-a bare package, or `--no-gitignore` to leave `.gitignore` alone.
+classification examples: `builtin_example` imports only builtin components plus
+its config, and `local_example` uses the copied `My*` model, dataset, and
+strategy modules. It refuses to overwrite files unless you pass `--force`. It
+runs no `git init` and no `pip install`. Pass `--no-examples` for a bare
+package, or `--no-gitignore` to leave `.gitignore` alone. The scaffold does not
+create a `tokenisers/` directory; add one when you write a custom tokeniser.
 
 ## Projects
 
@@ -103,9 +106,11 @@ package. An experiment imports them directly:
 | Strategies | `<package>/strategies/` | `neurogen.training.strategies` |
 | Tokenisers | `<package>/tokenisers/` | `neurogen.data.tokenisers` |
 
-There is no plugin registry and no editable install. The generated `tiny.py`
-files in the examples carry docstrings that give the input and output shapes
-and dtypes. Read them before writing your own.
+There is no plugin registry and no editable install. The generated
+`my_text_scalar_dataset.py`, `my_transformer_class.py`, and
+`my_classification_strategy.py` files in the local example carry docstrings
+that give the input and output shapes and dtypes. Read them before writing your
+own.
 
 Builtin components include `TextSequenceDataset`, `TextScalarDataset`,
 `TextSequenceStrategy`, `ClassificationStrategy`, and
@@ -144,7 +149,7 @@ For a hosted MLflow server, follow
 Root options such as `--experiment` and `--project` go before the subcommand:
 
 ```console
-neurogen -e classification_example train --name run-1 --no-gpu
+neurogen -e builtin_example train --name run-1 --no-gpu
 ```
 
 | App | Purpose |
@@ -166,11 +171,11 @@ Run `neurogen <app> --help` for the flags in your installed version.
 
 `neurogen tune` runs one train job for each combination in a grid. The grid is
 a `SWEEPS` mapping in `<package>/config/tune.py`, keyed by experiment name. The
-generated file sweeps `classification_example` over `BATCH_SIZE` and `LR`:
+generated file sweeps `builtin_example` over `BATCH_SIZE` and `LR`:
 
 ```python
 SWEEPS = {
-    "classification_example": {
+    "builtin_example": {
         "BATCH_SIZE": [2, 4],
         "LR": [1e-3, 1e-4],
     },
@@ -183,7 +188,7 @@ list of such dicts, whose products are concatenated.
 Check the grid before launching anything:
 
 ```console
-neurogen -e classification_example tune --dry-run
+neurogen -e builtin_example tune --dry-run
 ```
 
 The dry run prints four runs for this example. Drop `--dry-run` to launch them

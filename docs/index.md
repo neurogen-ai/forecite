@@ -43,7 +43,7 @@ files, is internal and may move in a minor release.
 2. Scaffold a project with `neurogen init demo`.
 3. Enter it with `cd demo`.
 4. Train the generated example with
-   `neurogen train -e classification_example --name demo --no-gpu`.
+   `neurogen train -e builtin_example --name demo --no-gpu`.
 
 The generated `config.toml` holds the MLflow settings under `[env]`. It sets
 `tracking_uri` to `sqlite:///mlflow.db` and `artifact_loc` to `./artifacts`.

@@ -47,11 +47,14 @@ Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
 `neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
 directory when `NAME` is omitted. It writes the `neurogen.toml` marker, the
 manifests, a `config.toml`, a `.gitignore`, and two classification examples,
-and it runs no `git init` and no `pip install`. `--force` overwrites existing
-files, `--examples/--no-examples` (default on) gates the example code and data,
-and `--gitignore/--no-gitignore` skips the ignore file. The generated
-`<package>/config/tune.py` carries an example `classification_example` sweep
-over `BATCH_SIZE` and `LR`. See [README.md#quick-start](../README.md#quick-start)
+and it runs no `git init` and no `pip install`. The two examples are
+`builtin_example` (builtin components plus its config) and `local_example`
+(copied `My*` dataset, model, and strategy modules). `--force` overwrites
+existing files, `--examples/--no-examples` (default on) gates the example code
+and data, and `--gitignore/--no-gitignore` skips the ignore file. The scaffold
+does not create a `tokenisers/` directory. The generated
+`<package>/config/tune.py` carries an example `builtin_example` sweep over
+`BATCH_SIZE` and `LR`. See [README.md#quick-start](../README.md#quick-start)
 for the generated layout.
 
 Code: src/neurogen/apps/init.py
@@ -195,7 +198,7 @@ goes from a config variable name to the values to sweep, in declaration order.
 The app validates the spec strictly, then renders one temp instance config per
 cartesian-grid combination.
 
-`neurogen init` scaffolds a spec with an example `classification_example`
+`neurogen init` scaffolds a spec with an example `builtin_example`
 sweep over `BATCH_SIZE` and `LR`. The spec and the base configs it targets
 resolve from the project, so the same project experiment can be swept without
 editing the installed package. A sweep needs a project, because builtin-only
