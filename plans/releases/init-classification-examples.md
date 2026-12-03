@@ -1,7 +1,9 @@
 # Init classification examples
 
-Status: implemented. Scoped to the `neurogen init` scaffold and the small
-data-layer fixes needed to make the generated classification examples run.
+Status: superseded by `plans/releases/0.8.0.md`. The `Tiny*` local
+subclasses described here were removed; the canonical examples now copy real
+implementations with the `My` prefix and use the `builtin_example` and
+`local_example` stems. This record stays as the v0.5 implementation history.
 
 ## Goal
 
