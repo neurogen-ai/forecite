@@ -151,9 +151,12 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
   per-epoch counters in `start_epoch` and moves nested batch objects to device
   non-blocking. On resume it restores optimizer and scheduler state, accepting
   live objects or raw state dicts.
-- **`ClassificationStrategy`** - the concrete binary-classification strategy.
-  Batch layout protocol: `(id, x, y, mask, weight)` tensors; model output must
-  expose `.logits` and `.probs`.
+- **`ClassificationStrategy`** - the task-agnostic classification strategy.
+  Batch layout protocol: `(id, x, y, mask, weight)` tensors. The model output
+  must expose `.logits`, and the strategy stores them as `{prefix}_logits`. It
+  never reads or stores probabilities: the selected loss owns the
+  binary/multiclass distinction, and the tracker derives probabilities and
+  predictions from the gathered logits and its configured `n_out`.
 - **`TextSequenceStrategy`** - the autoencoder strategy for `TextSequenceBatch`.
   The model output must expose `.logits`. It logs per-batch perplexity, token
   accuracy, bits-per-byte, and tail accuracies, and owns the validation
@@ -164,8 +167,8 @@ under the CUDA stream. It then runs the forward, computes the loss, and divides
 by `accumulation_steps`. The optimizer steps every `accumulation_steps` batches,
 or at the last partial step of the epoch. The forward and loss run inside
 `numerics_context()`, so autocast is explicitly disabled unless the run enables
-it. Loss and detached logits/probs go into the tracker; per-batch loss is also
-logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
+it. The loss and the detached logits go into the tracker; per-batch loss is
+also logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
 the same numerics context, with `val_*` prefixes.
 
 ### Text metrics and bits-per-byte
@@ -269,11 +272,19 @@ All loss modules are `nn.Module`s taking `(model_output, batch)`:
 
 | Class | Task |
 |---|---|
-| `CrossEntropyLoss` | multiclass |
+| `CrossEntropyLoss` | classification logits `(B, n_classes)` |
+| `SequenceCrossEntropyLoss` | text token logits `(B, T, n_classes)` |
 | `BinaryCrossEntropyLoss` | binary classification |
 | `MAE`, `MAE_Var` | regression / heteroscedastic regression |
 | `WassersteinLoss`, `WassersteinSigmaLoss` | distribution-aware ordinal targets |
 | `WassersteinCrossEntropyLoss`, `WassersteinEntropyLoss` | Wasserstein-distance CE variants |
+
+`CrossEntropyLoss` is classification-only. `SequenceCrossEntropyLoss`
+subclasses it for text token logits, flattens `B` and `T` for the shared CE
+kernel, and expects `(B, T)` class-index targets. The builtin `rhae`,
+`rhae_gen_base`, and `rhlm` experiments use it. Both validate the logits width
+against `n_classes`, the target shape against the logits, and that targets are
+integer class indices.
 
 `norm_entropy_loss` is used internally by trackers to convert probability
 distributions into scalar entropy scores. The package export block is generated
@@ -295,7 +306,7 @@ Subclasses declare which stores they consume via `store_names` and override
 | Tracker | For |
 |---|---|
 | `BinaryClassificationTracker` | binary tasks: ROC/PR curves, thresholded metrics |
-| `ClassificationTracker` | multiclass |
+| `ClassificationTracker` | multiclass, or binary at `n_out=1` |
 | `OrdinalRegressionTracker` | ordinal citation bands |
 | `HSRegregressionTracker` | heteroscedastic regression |
 | `RegregressionTracker` | plain regression |
@@ -312,7 +323,6 @@ logging helpers.
 Code: src/neurogen/training/tracking/metric_tracker.py,
 src/neurogen/training/tracking/best_metrics.py,
 src/neurogen/training/tracking/plot_funcs.py,
-src/neurogen/training/tracking/calc_metrics.py,
 src/neurogen/training/tracking/log_lrs.py, src/neurogen/training/tracking/params.py,
 src/neurogen/training/tracking/param_keys.py
 
