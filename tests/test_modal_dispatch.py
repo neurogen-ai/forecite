@@ -10,6 +10,7 @@ stamping without a Modal account.
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -240,6 +241,7 @@ def test_run_train_spawns_a_builtin_job_with_the_client_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     spawned: list[object] = []
+    created: list[dict[str, object]] = []
 
     class _Call:
         object_id = "fc-1"
@@ -262,15 +264,30 @@ def test_run_train_spawns_a_builtin_job_with_the_client_version(
 
     monkeypatch.setattr(mr.modal, "Cls", _Cls)
     monkeypatch.setattr(mr.modal, "enable_output", contextlib.nullcontext)
+    def fake_create_run(**kwargs: object) -> str:
+        created.append(kwargs)
+        return "run-123"
+
     monkeypatch.setattr(
-        "neurogen.runtime.run_lifecycle.create_run", lambda **kwargs: "run-123"
+        "neurogen.runtime.run_lifecycle.create_run", fake_create_run
     )
 
-    result = mr.ModalRuntime(env=_env(tmp_path), project="p").run_train(
-        _train_job(tmp_path, builtin=True)
+    job = replace(
+        _train_job(tmp_path, builtin=True),
+        config_source="module:rhlm",
+        config_sha256="e" * 64,
     )
+    result = mr.ModalRuntime(env=_env(tmp_path), project="p").run_train(job)
 
     assert result.run_id == "run-123"
     assert result.modal_function_call_id == "fc-1"
+    assert created[0]["tags"] == {
+        "type": "train",
+        "config.source": "module:rhlm",
+        "config.sha256": "e" * 64,
+    }
     assert spawned[0].neurogen_version == neurogen.__version__
     assert spawned[0].run_id == "run-123"
+    assert spawned[0].config_source == "module:rhlm"
+    assert isinstance(spawned[0].config_source, str)
+    assert isinstance(spawned[0].config_sha256, str)

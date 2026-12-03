@@ -66,6 +66,20 @@ class TestTrainJob:
         carried = replace(_train_job(), config_override=b"experiment_name = 'x'\n")
         assert carried.config_override == b"experiment_name = 'x'\n"
 
+    def test_config_provenance_defaults_to_empty_strings(self) -> None:
+        job = _train_job()
+        assert job.config_source == ""
+        assert job.config_sha256 == ""
+
+    def test_config_provenance_survives_replace(self) -> None:
+        job = replace(
+            _train_job(),
+            config_source="file:///tmp/config.py",
+            config_sha256="a" * 64,
+        )
+        assert job.config_source == "file:///tmp/config.py"
+        assert job.config_sha256 == "a" * 64
+
     def test_diagnose_nan_defaults_false(self) -> None:
         assert _train_job().diagnose_nan is False
 
@@ -83,6 +97,8 @@ class TestEvalJob:
         assert job.eval_run_id == ""
         assert job.clean_up is False
         assert job.config_override is None
+        assert job.config_source == ""
+        assert job.config_sha256 == ""
 
 
 class TestRunResult:
