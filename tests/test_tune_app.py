@@ -259,6 +259,48 @@ def test_tune_resolves_a_file_uri_base_config(
         )
 
 
+def test_tune_fetches_a_remote_base_once_and_renders_children_locally(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tune process fetches the base; children get rendered temp bytes."""
+    from neurogen.config.source import ConfigSource
+
+    base = sweep_env / "tune_app_demo" / "config" / "rhae.py"
+    base_bytes = base.read_bytes()
+    calls: list[str] = []
+
+    def fake_resolve(spec: str, *, env: object) -> ConfigSource:
+        calls.append(spec)
+        return ConfigSource(
+            data=base_bytes,
+            sha256=hashlib.sha256(base_bytes).hexdigest(),
+            scheme="https",
+            location="https://configs.example.test/rhae.py",
+        )
+
+    monkeypatch.setattr(
+        "neurogen.config.source.resolve_config_source", fake_resolve
+    )
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch,
+        fake,
+        launches,
+        extra_args=["--config", "https://configs.example.test/rhae.py"],
+    )
+
+    assert calls == ["https://configs.example.test/rhae.py"]
+    assert fake.calls[0]["tags"]["config.source"] == (
+        "https://configs.example.test/rhae.py"
+    )
+    assert len(launches) == 4
+    assert any(launch["config"] != base_bytes for launch in launches)
+    for launch in launches:
+        assert b"_N_QUERIES = 32" in launch["config"] or (
+            b"_N_QUERIES = 64" in launch["config"]
+        )
+
+
 def test_launch_inside_a_project_passes_the_project_root_path(
     sweep_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
