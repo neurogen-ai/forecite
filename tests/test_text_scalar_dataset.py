@@ -9,6 +9,7 @@ window, and the cache allowlist (``max_len``/``offset`` no longer invalidate).
 from __future__ import annotations
 
 import multiprocessing
+import pickle
 
 import polars as pl
 import pytest
@@ -149,10 +150,77 @@ def test_default_formatter_returns_one_float() -> None:
 
 
 def test_threshold_formatter_binarises_the_target() -> None:
-    formatter = ThresholdTargetFormater(theta=0.5)
+    formatter = ThresholdTargetFormater(thresholds=[0.5])
 
-    assert _dataset_for_row([1, 2, 3], 0.7, formatter=formatter)[0].y.tolist() == [1.0]
-    assert _dataset_for_row([1, 2, 3], 0.5, formatter=formatter)[0].y.tolist() == [0.0]
+    upper = _dataset_for_row([1, 2, 3], 0.7, formatter=formatter)[0].y
+    boundary = _dataset_for_row([1, 2, 3], 0.5, formatter=formatter)[0].y
+
+    assert upper.tolist() == [1]
+    assert upper.shape == (1,)
+    assert upper.dtype == torch.long
+    # ``right=False`` keeps an exact boundary value in the lower class.
+    assert boundary.tolist() == [0]
+
+
+def test_threshold_formatter_three_class_boundaries() -> None:
+    formatter = ThresholdTargetFormater(thresholds=[0.25, 0.50, 0.75])
+
+    cases = {
+        -1.0: 0,
+        0.0: 0,
+        0.25: 0,
+        0.2501: 1,
+        0.50: 1,
+        0.5001: 2,
+        0.75: 2,
+        0.7501: 3,
+        99.0: 3,
+    }
+    for value, expected in cases.items():
+        y = _dataset_for_row([1, 2, 3], value, formatter=formatter)[0].y
+        assert y.tolist() == [expected], value
+        assert y.shape == (1,)
+        assert y.dtype == torch.long
+
+
+def test_threshold_formatter_single_boundary() -> None:
+    formatter = ThresholdTargetFormater(thresholds=[0.0])
+
+    assert _dataset_for_row([1, 2, 3], 0.0, formatter=formatter)[0].y.tolist() == [0]
+    assert _dataset_for_row([1, 2, 3], 1e-9, formatter=formatter)[0].y.tolist() == [1]
+
+
+def test_threshold_formatter_normalises_to_picklable_tuple() -> None:
+    formatter = ThresholdTargetFormater(thresholds=[0.25, 0.5])
+
+    assert formatter.thresholds == (0.25, 0.5)
+    assert pickle.loads(pickle.dumps(formatter)) == formatter
+
+
+def test_threshold_formatter_rejects_empty_boundaries() -> None:
+    with pytest.raises(ValueError, match="at least one boundary"):
+        ThresholdTargetFormater(thresholds=[])
+
+
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        [0.5, 0.5],
+        [0.5, 0.25],
+        [0.25, 0.5, 0.5],
+    ],
+)
+def test_threshold_formatter_rejects_non_increasing_boundaries(
+    thresholds: list[float],
+) -> None:
+    with pytest.raises(ValueError, match="strictly increasing"):
+        ThresholdTargetFormater(thresholds=thresholds)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_threshold_formatter_rejects_non_finite_boundaries(bad: float) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        ThresholdTargetFormater(thresholds=[bad])
 
 
 def test_target_is_independent_of_truncation() -> None:
@@ -200,13 +268,53 @@ def test_formatter_is_forwarded_through_config_copies(
             "y": pl.DataFrame({"y": [0.5]}),
         },
     )
-    formatter = ThresholdTargetFormater(theta=0.3)
+    formatter = ThresholdTargetFormater(thresholds=[0.3])
     ds = TextScalarDataset(
         config=_config(), source=object(), formatter=formatter  # type: ignore[arg-type]
     )
 
     assert ds.with_config(pad=False).formatter is formatter
     assert ds.with_window(t_start=None, t_end=None).formatter is formatter
+
+
+def test_dataset_thresholds_convenience_builds_the_formatter(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_scalar_dataset.assert_dataset_present",
+        lambda source, name: tmp_path,
+    )
+    monkeypatch.setattr(
+        "neurogen.data.datasets.text_scalar_dataset.load_or_build",
+        lambda **kwargs: {
+            "x": pl.DataFrame({"x": [[1, 2, 3]]}),
+            "y": pl.DataFrame({"y": [0.5]}),
+        },
+    )
+
+    ds = TextScalarDataset(
+        config=_config(return_id=False),
+        source=object(),  # type: ignore[arg-type]
+        thresholds=[0.5],
+    )
+
+    assert isinstance(ds.formatter, ThresholdTargetFormater)
+    assert ds.formatter.thresholds == (0.5,)
+    assert ds[0].y.tolist() == [0]
+    assert ds.with_config(pad=False).formatter is ds.formatter
+    assert ds.with_window(t_start=None, t_end=None).formatter is ds.formatter
+
+
+def test_dataset_rejects_formatter_and_thresholds_together() -> None:
+    formatter = ThresholdTargetFormater(thresholds=[0.5])
+
+    with pytest.raises(ValueError, match="either formatter or thresholds"):
+        TextScalarDataset(
+            config=_config(),
+            source=object(),  # type: ignore[arg-type]
+            formatter=formatter,
+            thresholds=[0.25],
+        )
 
 
 # --- real build path ------------------------------------------------------

@@ -8,6 +8,8 @@ picklable (module-level functions or frozen dataclasses), since the dataset is
 served through persistent DataLoader workers and Modal dispatch.
 """
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,14 +26,41 @@ def cast_scalar_target(value: Any) -> Tensor:
 
 @dataclass(frozen=True, kw_only=True)
 class ThresholdTargetFormater(Formater[Any, Tensor]):
-    """Binary target formatter: ``1.0`` when the raw label exceeds ``theta``.
+    """Map a continuous target to a ``(1,)`` ``torch.long`` class index.
 
-    Replaces the old ``theta`` config field, which thresholded the target
-    inside the dataset. It is a frozen dataclass so it stays picklable for
-    DataLoader workers.
+    ``thresholds`` are the inner boundaries between adjacent classes, so the
+    class count is ``len(thresholds) + 1``. Binary classification is a single
+    boundary, for example ``ThresholdTargetFormater(thresholds=[0.5])``.
+    A value equal to a boundary stays in the lower class, matching the old
+    ``value > theta`` rule.
+
+    The boundaries are normalised to a tuple so the frozen dataclass stays
+    picklable for DataLoader workers and Modal dispatch. They must be finite
+    and strictly increasing; an empty list is rejected because it has no
+    meaningful class split.
     """
 
-    theta: float = 0.0
+    thresholds: Sequence[float]
+
+    def __post_init__(self) -> None:
+        thresholds = tuple(float(value) for value in self.thresholds)
+        if not thresholds:
+            raise ValueError("thresholds must contain at least one boundary")
+        for value in thresholds:
+            if not math.isfinite(value):
+                raise ValueError(f"thresholds must be finite, got {value!r}")
+        for previous, value in zip(thresholds, thresholds[1:]):
+            if value <= previous:
+                raise ValueError(
+                    "thresholds must be strictly increasing, got "
+                    f"{thresholds!r}"
+                )
+        object.__setattr__(self, "thresholds", thresholds)
 
     def __call__(self, value: Any) -> Tensor:
-        return torch.tensor([float(value) > self.theta], dtype=torch.float32)
+        boundaries = torch.tensor(self.thresholds, dtype=torch.float32)
+        return torch.bucketize(
+            torch.tensor([float(value)], dtype=torch.float32),
+            boundaries,
+            right=False,
+        ).long()
