@@ -1,5 +1,4 @@
 from .binary_classification_tracker import BinaryClassificationTracker
-from .calc_metrics import calc_metrics
 from .classification_tracker import ClassificationTracker
 from .heteroscadastic_regression_tracker import HSRegregressionTracker
 from .log_lrs import log_lrs
@@ -35,7 +34,6 @@ __all__ = [
     "sample_indices",
     "sanitize_text",
     "log_lrs",
-    "calc_metrics",
     "collect_scalars",
     "log_params_guarded",
     "resolve_keys",
