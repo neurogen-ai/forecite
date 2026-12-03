@@ -114,11 +114,10 @@ experiment with inline config has no module to pin, so it rejects `--config`.
 
 `neurogen.config.source.resolve_config_source` owns resolution and returns a
 `ConfigSource(data, sha256, scheme, location)`. The module is import-light:
-paths, `file://`, and stdin use the standard library, HTTP uses the standard
-library behind a deferred import, and the S3 and MLflow clients are imported
-inside their resolver branches. `import neurogen.cli` stays free of every
-optional client. The base-config path still goes through
-`config.loader.read_config_bytes`.
+paths, `file://`, stdin, and HTTP use the standard library, and the S3 and
+MLflow clients are imported inside their resolver branches. `import
+neurogen.cli` stays free of every optional client. The base-config path still
+goes through `config.loader.read_config_bytes`.
 
 The fetched bytes are the `config_override` the container execs and pins under
 `config_module`. They are logged as the `config_override.py` artifact next to

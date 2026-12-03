@@ -355,6 +355,10 @@ protocol already uses.
 | `mlflow://` | existing `MLFLOW_TRACKING_TOKEN` or `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` |
 | `http(s)://` | one optional generic header pair |
 
+`mlflow` is a core dependency. `s3://` needs the optional `boto3` package
+installed in the environment that fetches the config; the resolver reports a
+clear error when it is missing.
+
 For `http(s)://`, set both `NEUROGEN_CONFIG_AUTH_HEADER` (the header name,
 default `Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value, such as
 `Bearer <token>` or an API key). Both variables must be set together. If only

@@ -478,7 +478,7 @@ def read_experiment_name_from_source(
     Works for builtin and project experiments alike, since the train job
     always carries the resolved experiment file's bytes. The name may be
     imported from the config, so pass the same config bytes the build will
-    pin: an explicit ``--config-file`` or the base config. When only the
+    pin: an explicit ``--config`` source or the base config. When only the
     config module name is known, ``config_module`` resolves its file.
     """
     if config_source is None and config_module is not None:
