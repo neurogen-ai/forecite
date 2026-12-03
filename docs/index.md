@@ -121,4 +121,4 @@ experiment module at that dataset name. See
 - [`README.md`](../README.md) - install and quick start
 - [`ROADMAP.md`](../ROADMAP.md) - the post-0.1 line
 - [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 0.1.0
-- [`plans/releases/archive/0.1.0.md`](../plans/releases/archive/0.1.0.md) - the 0.1.0 release plan
+- [`plans/releases/archive/0.1.0.md`](../plans/releases/archive/0.1.0.md) - the 0.1.0 release record

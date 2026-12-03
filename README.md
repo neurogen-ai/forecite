@@ -253,7 +253,7 @@ reach the image.
 - [CHANGELOG.md][changelog]:
   every release, newest first.
 - [plans/releases/0.8.0.md][release-0.8.0]:
-  the 0.8.0 release plan.
+  the 0.8.0 release record.
 - [plans/releases/archive/][release-archive]:
   release records for 0.1.0 through 0.7.0.
 - [plans/legacy/legacy-changelog.md][legacy-changelog]:
