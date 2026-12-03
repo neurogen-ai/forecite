@@ -46,7 +46,8 @@ Every field is declared on the dataclass:
 | `tracker` | computes/logs epoch metrics |
 | `train_loader`, `val_loader` | plain torch DataLoaders over your datasets |
 | `checkpoints` | `CheckpointProcessor` (MLflow store, local, or S3) |
-| `epochs`, `eval_interval`, `checkpoint_interval` | loop cadence |
+| `epochs` | absolute final epoch; the loop runs from `start_epoch` through `epochs` inclusive |
+| `eval_interval`, `checkpoint_interval` | cadence against the absolute epoch number |
 
 Runtime concerns stay out of the module where possible. `build()` receives:
 

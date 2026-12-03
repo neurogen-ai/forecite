@@ -348,6 +348,10 @@ build.
 the epoch. `--model-only` loads only the model weights and skips the optimizer
 and scheduler. `--start-epoch` overrides the resume epoch.
 
+`epochs` is the absolute final epoch, not the number of epochs this invocation
+runs. When resuming, keep the original final epoch in the config; the loop runs
+from the resolved `start_epoch` through `epochs` inclusive.
+
 The checkpointed RNG state is restored, so sampling continues the original
 stream.
 

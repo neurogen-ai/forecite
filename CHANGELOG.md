@@ -36,6 +36,11 @@ names.
 
 ### Breaking changes
 
+- `Experiment.epochs` is now the absolute final epoch, inclusive. The loop runs
+  `range(start_epoch, epochs + 1)`, so a resume keeps the original final epoch
+  in config instead of setting `epochs` to the remaining count. The epoch
+  progress bar starts with `start_epoch - 1` epochs completed and totals
+  `epochs`.
 - `ThresholdTargetFormater(theta=...)` is replaced by
   `ThresholdTargetFormater(thresholds=[...])`. A binary target is
   `thresholds=[theta]`.

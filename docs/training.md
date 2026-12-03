@@ -16,7 +16,9 @@ examples, eval examples) passed as `progress`. The bars are optional: pass
 Every `add_task`, `reset`, and `advance` call is guarded behind that `None`
 check, so the loop behaves identically either way.
 
-`fit(start_epoch, run_id)` runs this per epoch, in order:
+`fit(start_epoch, run_id)` seeds the epoch progress bar at `start_epoch - 1`
+(its total is `experiment.epochs`, so it reports absolute epochs completed),
+then runs this per epoch, in order:
 
 1. Log current LRs to MLflow
 2. `train_epoch()` - tell an epoch-aware dataset which virtual epoch it is
@@ -32,6 +34,13 @@ check, so the loop behaves identically either way.
    `val_*` metrics, log them, then `tracker.clear()`
 7. Update the `top.*` best tags from the union of the epoch's train and val
    metrics, then run the early-stop check on the same dict
+
+The loop is `range(start_epoch, experiment.epochs + 1)`: `experiment.epochs`
+is the absolute final epoch, and `start_epoch` is inclusive. A fresh run starts
+at 1, so `epochs` is also the total. A resume must set `epochs` to the final
+target, not the number of epochs left to run. Checkpoint and eval intervals are
+checked against the absolute epoch (`epoch % interval == 0`), so they keep the
+original schedule's phase rather than restarting the interval at resume.
 
 It returns the final epoch's reported metrics, or `None` when no epochs ran.
 That dict is the union of the epoch's train and val reports, and the train
