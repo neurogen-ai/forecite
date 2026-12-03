@@ -16,7 +16,7 @@ A valid experiment module must provide two module-level names (enforced by
 - `experiment_name: str` - the MLflow experiment name. The experiment may assign
   it directly or import it from its instance config, usually with
   `from <package>.config.<stem> import *`. Keeping it in the config lets
-  `--config-file` redirect the MLflow experiment without editing code.
+  `--config` redirect the MLflow experiment without editing code.
 - `build(runtime, env) -> Experiment` - constructs and returns
   the object graph
 
@@ -173,8 +173,10 @@ copies in `datasets/my_text_scalar_dataset.py`,
 implementations with the `My` prefix, not subclasses of the builtins. Both
 read the generated `data/example/data.parquet` (`tokens` plus a float `targets`
 column) and train with a classification strategy. Copy that layout for a
-custom experiment. `--config-file` overrides the base config for one run and
-accepts a path relative to the current working directory.
+custom experiment. `--config` overrides the base config for one run. It accepts
+a local path, `file://`, `http(s)://`, `s3://`, `mlflow://<run_id>/<artifact_path>`,
+or `-` for standard input; `--config-file` is removed with no alias. See
+[apps.md](apps.md#experiment-and-config).
 
 Code: src/neurogen/experiments/, src/neurogen/config/experiment_configs/,
 src/neurogen/apps/init.py

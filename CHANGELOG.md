@@ -5,6 +5,47 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## Unreleased
+
+Config override expansion and normalisation.
+
+- **One config flag**: `train`, `eval`, and `tune` take `--config`, which
+  accepts a local path, `file://`, `http(s)://`, `s3://`,
+  `mlflow://<run_id>/<artifact_path>`, or `-` for standard input. `--config-file`
+  is removed with no alias.
+- **Remote sources**: HTTP GETs follow at most three redirects, drop the auth
+  header on an origin change, verify TLS, cap the response at 1 MiB, and retry
+  once on a connection error. `s3://` uses the standard object-store client and
+  environment; `mlflow://` uses an explicit run id and artifact path.
+- **Credentials**: HTTP sources use `NEUROGEN_CONFIG_AUTH_HEADER` and
+  `NEUROGEN_CONFIG_AUTH_VALUE` together. S3 and MLflow use their existing
+  credential chains. Header values and URL query strings are never logged.
+- **Provenance**: `TrainJob` and `EvalJob` carry `config_source` and
+  `config_sha256`, and runs are tagged with `config.source`, `config.sha256`,
+  and `type=train`, `type=eval`, or `type=tune`. A sweep parent carries the base
+  config provenance; each child carries its rendered temporary config.
+- **Fetch venue**: the process that builds the job fetches the config. Modal
+  clients fetch before `spawn`, so config credentials stay out of the image and
+  payload; a generic-image container fetches inside the container.
+- **Documentation**: the apps, experiments, and training pages and the README
+  describe the source forms, credential variables, redaction, provenance tags,
+  and the client-versus-container fetch rule.
+
+### Breaking changes
+
+- `--config-file` is removed. Use `--config` for local paths, URIs, and stdin.
+  There is no deprecated alias.
+
+### Known limits
+
+- Config bytes are not pinned. The run records `config.sha256`, but no pre-run
+  digest check or signature verification runs.
+- Layered or repeatable config sources are out of scope.
+- `mlflow://` requires an explicit run id and artifact path; aliases and
+  `:latest` resolution are not supported.
+- R2 settings come from the standard object-store environment. The
+  `[source.s3]` config table is deferred to 0.12.0.
+
 ## 0.8.0
 
 Multi-class classification, canonical init examples, and config-owned experiment
