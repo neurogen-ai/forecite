@@ -10,10 +10,13 @@ Code: src/neurogen/experiments/
 
 ## Contract
 
-A valid experiment module must define two module-level names (enforced by
+A valid experiment module must provide two module-level names (enforced by
 `neurogen.config.loader.load_experiment`):
 
-- `experiment_name: str` - the MLflow experiment name
+- `experiment_name: str` - the MLflow experiment name. The experiment may assign
+  it directly or import it from its instance config, usually with
+  `from <package>.config.<stem> import *`. Keeping it in the config lets
+  `--config-file` redirect the MLflow experiment without editing code.
 - `build(runtime, env) -> Experiment` - constructs and returns
   the object graph
 
@@ -95,7 +98,11 @@ non-default numeric contract. Autocast is off by default and, when enabled,
 targets `autocast_dtype` independently of the compute `dtype`.
 
 ```python
-experiment_name: str = "My-experiment-v1"
+# Instance config: <package>/config/my_experiment.py
+experiment_name = "My-experiment-v1"
+
+# Experiment module: <package>/experiments/my_experiment.py
+from <package>.config.my_experiment import *
 
 NUMERICS = NumericsConfig(
     dtype="bf16",
@@ -176,10 +183,10 @@ declares `SWEEPS` keyed by experiment stem, and `neurogen init` scaffolds
 one with an example `builtin_example` sweep over `BATCH_SIZE` and
 `LR`. See [apps.md](apps.md#tune) for the grid forms.
 
-`rhae` and `rhlm` both declare `experiment_name = "rhlm-embedding"`, so their
-runs land in one MLflow experiment namespace. Renaming it would move
-existing runs. Pick a distinct `experiment_name` in your own experiment
-modules.
+`rhae` and `rhlm` both declare `experiment_name = "rhlm-embedding"` in their
+config files, so their runs land in one MLflow experiment namespace. Renaming
+it would move existing runs. Pick a distinct `experiment_name` in your own
+config module; the experiment imports it from there.
 
 ## Eval and experiment files
 
@@ -195,7 +202,7 @@ Code: src/neurogen/config/loader.py, src/neurogen/training/pipeline/eval.py
 
 ## Checklist for a new experiment
 
-- [ ] File in the experiments package, unique stem, defines `experiment_name` and `build()`
+- [ ] File in the experiments package, unique stem, provides `experiment_name` and `build()`
 - [ ] Train/val windows don't overlap; val window matches how you plan to use eval
 - [ ] `SUBSAMPLE` passed into dataset configs
 - [ ] Pad token id / embedding dims match the preprocessed source

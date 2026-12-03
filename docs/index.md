@@ -62,8 +62,8 @@ experiment module at that dataset name. See
 | Term | Meaning |
 | --- | --- |
 | experiment | The named object graph one run builds, either a builtin `neurogen:<name>` or a project module. |
-| experiment module | A module that defines `build(runtime, env)` and returns an `Experiment`. |
-| instance config | The config module an experiment imports for machine-local values such as batch size and learning rate. |
+| experiment module | A module that provides `build(runtime, env)`, returns an `Experiment`, and may import its `experiment_name` from the instance config. |
+| instance config | The config module an experiment imports for machine-local values such as batch size, learning rate, and the MLflow experiment name. |
 | strategy | The object that runs the training and validation steps for one model, loss, and optimizer. |
 | tracker | The object that buffers step outputs and computes an epoch's metrics. |
 | Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and checkpointing. |

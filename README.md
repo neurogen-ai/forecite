@@ -79,14 +79,17 @@ environment are importable, because the CLI runs in that environment.
 | `neurogen:name` | a builtin experiment, such as `neurogen:rhlm` |
 | `path/to/file.py` | the file, loaded by path |
 
-A project experiment lives in `<package>/experiments/<name>.py`. It defines
-`experiment_name` and `build(runtime, env)`. `build` returns the run's full
-object graph: model, datasets, loaders, strategy, tracker, and checkpoint
-processor. The contract is in [docs/experiments.md][experiments-doc].
+A project experiment lives in `<package>/experiments/<name>.py`. It provides
+`experiment_name` and `build(runtime, env)`. The name may be assigned in the
+experiment or imported from its config; the generated examples keep it in the
+config so runs can be redirected without editing code. `build` returns the
+run's full object graph: model, datasets, loaders, strategy, tracker, and
+checkpoint processor. The contract is in [docs/experiments.md][experiments-doc].
 
-Instance settings, such as batch size and learning rate, live in
-`<package>/config/<name>.py`. The generated examples import them as
-`<package>.config.<name>`. `--config-file PATH` overrides that module for one run.
+Instance settings, such as batch size, learning rate, and the MLflow experiment
+name, live in `<package>/config/<name>.py`. The generated examples import them
+as `<package>.config.<name>`. `--config-file PATH` overrides that module for one
+run, including the MLflow experiment namespace.
 
 Builtins run with no project:
 

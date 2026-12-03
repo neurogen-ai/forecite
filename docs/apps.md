@@ -311,9 +311,10 @@ the packaged experiment configs. For a project experiment it lives at
 
 The file's bytes are carried on the `TrainJob` and pinned in place of the base
 config module for the run. The experiment file's hardcoded config import
-therefore resolves to them. The file is logged onto the run as the `config_override.py`
-artifact next to `experiment.py`. A path that is not a file raises a parameter
-error.
+therefore resolves to them, including the MLflow `experiment_name` when the
+experiment imports it from the config. The file is logged onto the run as the
+`config_override.py` artifact next to `experiment.py`. A path that is not a
+file raises a parameter error.
 
 This is how `tune` feeds each temp config to its train launches. It also works
 for a one-off run against a hand-written config variant.
