@@ -68,7 +68,11 @@ class LocalRuntime:
         from neurogen.runtime.run_lifecycle import create_run
         from neurogen.training.pipeline.train import run_train_pipeline
 
-        mlflow_experiment = read_experiment_name_from_source(job.experiment_source)
+        mlflow_experiment = read_experiment_name_from_source(
+            job.experiment_source,
+            job.config_override,
+            config_module=job.config_module,
+        )
         provisional_name = (
             job.run_name or job.run_suffix or "train"
         )
@@ -100,7 +104,9 @@ class LocalRuntime:
         # a project experiment's stem is not a builtin (D10), so fall back to
         # the run-derived eval name there.
         training_experiment = (
-            read_experiment_name(job.module_name)
+            read_experiment_name(
+                job.module_name, config_source=job.config_override
+            )
             if job.module_name and job.builtin
             else None
         )

@@ -152,7 +152,9 @@ def main(
     combos = grid(spec)
     names = [combination_name(combo) for combo in combos]
 
-    mlflow_experiment = read_experiment_name_from_source(ref.source.read_bytes())
+    mlflow_experiment = read_experiment_name_from_source(
+        ref.source.read_bytes(), base.read_bytes()
+    )
     parent_name = name or f"tune-{experiment}"
 
     base_seed = _base_seed(base)

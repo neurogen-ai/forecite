@@ -565,7 +565,9 @@ class ModalRuntime:
         cfg = modal_runtime_config(self._env, require_checkpoint_volume=True)
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
-        experiment_name = read_experiment_name(job.experiment_name)
+        experiment_name = read_experiment_name(
+            job.experiment_name, config_source=job.config_override
+        )
         provisional_name = job.run_name or job.run_suffix or "train"
         run_id = create_run(
             env=replace(job.env, tracking_uri=tracking_uri),
@@ -616,7 +618,11 @@ class ModalRuntime:
         tracking_uri = remote_tracking_uri(job.env, cfg)
 
         training_experiment = (
-            read_experiment_name(job.module_name) if job.module_name else None
+            read_experiment_name(
+                job.module_name, config_source=job.config_override
+            )
+            if job.module_name
+            else None
         )
         eval_experiment = job.experiment_name or (
             f"{training_experiment}-EVAL"

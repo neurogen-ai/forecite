@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from neurogen.config.loader import read_experiment_name
+from neurogen.config.loader import (
+    read_experiment_name,
+    read_experiment_name_from_source,
+)
 from neurogen.runtime.local import LocalRuntime
 from neurogen.training.pipeline.eval import EvalJob
 from neurogen.training.pipeline.train import TrainJob
@@ -26,6 +29,30 @@ def test_retrieval_forecast_builtins_share_the_experiment_namespace():
 def test_read_experiment_name_unknown_module():
     with pytest.raises(ValueError, match="Unknown experiment"):
         read_experiment_name("does-not-exist")
+
+
+def test_read_experiment_name_from_experiment_import():
+    """The experiment may import the name from its config instead of assigning
+    it; callers resolve the effective name from the config bytes."""
+    source = b"from demo.config.rhae import *\n\ndef build(runtime, env):\n    ...\n"
+    config = b"experiment_name = 'config-owned'\n"
+    assert read_experiment_name_from_source(source, config) == "config-owned"
+
+
+def test_read_experiment_name_from_config_alias():
+    """An aliased import or a local alias can point at a differently named
+    config constant, including the uppercase config convention."""
+    imported = b"from demo.config.rhae import EXPERIMENT_NAME as experiment_name\n"
+    aliased = b"from demo.config.rhae import *\nexperiment_name = EXPERIMENT_NAME\n"
+    config = b"EXPERIMENT_NAME = 'uppercase-config-owned'\n"
+    assert read_experiment_name_from_source(imported, config) == "uppercase-config-owned"
+    assert read_experiment_name_from_source(aliased, config) == "uppercase-config-owned"
+
+
+def test_experiment_assignment_wins_over_config_source():
+    source = b"experiment_name = 'local'\n"
+    config = b"experiment_name = 'config'\n"
+    assert read_experiment_name_from_source(source, config) == "local"
 
 
 def test_read_experiment_name_missing_declaration(tmp_path, monkeypatch):

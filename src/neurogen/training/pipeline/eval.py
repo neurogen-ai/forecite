@@ -258,7 +258,9 @@ def run_eval_pipeline(
     # reads the builtin experiments directory, so a project experiment's stem
     # (``job.builtin`` False) must not be looked up there.
     training_experiment = (
-        read_experiment_name(job.module_name)
+        read_experiment_name(
+            job.module_name, config_source=job.config_override
+        )
         if job.module_name and job.builtin
         else None
     )

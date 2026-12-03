@@ -274,12 +274,14 @@ def _experiment_module_constants(exp: Any) -> dict[str, object] | None:
     # Config modules carry the same experiment_name as the experiment module
     # they feed; under a config override their values are stale, so prefer
     # the actual experiment module (neurogen.experiments.*) when present.
+    # Take the most recently loaded match: the run's path-loaded module is
+    # registered after any earlier import of the same-named builtin.
     experiment_modules = [
         module
         for module in matches
         if getattr(module, "__name__", "").startswith("neurogen.experiments.")
     ]
-    module = (experiment_modules or matches)[0]
+    module = (experiment_modules or matches)[-1]
     return {
         key: value
         for key, value in vars(module).items()
