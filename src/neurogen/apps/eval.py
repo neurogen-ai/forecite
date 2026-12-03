@@ -72,6 +72,13 @@ def main(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Dry run with subset of dataset"
     ),
+    config: str | None = typer.Option(
+        None,
+        "--config",
+        help="Instance config source for the training experiment: a path, "
+        "file://, http(s)://, s3://, mlflow://<run_id>/<artifact_path>, "
+        "or - for stdin; omit to use the base config",
+    ),
     gpu: bool = typer.Option(True, "--gpu/--no-gpu", help="Use GPU as device"),
 ) -> None:
     """Evaluate a run over time windows, or once when no dates are given."""
@@ -109,15 +116,39 @@ def main(
         )
     module_name: str = ref.name
 
+    if config is not None and ref.config_module is None:
+        raise typer.BadParameter(
+            f"--config needs an experiment that imports a config module; "
+            f"{ref.module!r} has inline config"
+        )
+
+    from neurogen.config.source import resolve_config_source, base_config_source
+
     # The Modal image no longer bakes instance configs, so the trigger carries
     # the training experiment's base config in the job payload. Eval resolves
     # the downloaded experiment artifact's config-module import against it in
     # the container. An inline-config experiment carries none.
     config_override: bytes | None = None
-    try:
-        config_override = read_config_bytes(ref)
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+    config_source = ""
+    config_sha256 = ""
+    if config is not None:
+        try:
+            resolved = resolve_config_source(config, env=env)
+        except (ValueError, OSError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        config_override = resolved.data
+        config_source = resolved.location
+        config_sha256 = resolved.sha256
+    else:
+        try:
+            base_bytes = read_config_bytes(ref)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        if base_bytes is not None:
+            base = base_config_source(base_bytes, ref.config_module)
+            config_override = base.data
+            config_source = base.location
+            config_sha256 = base.sha256
 
     job = EvalJob(
         run_id=run_id,
@@ -137,6 +168,8 @@ def main(
         clean_up=clean_up,
         env=env,
         config_override=config_override,
+        config_source=config_source,
+        config_sha256=config_sha256,
     )
 
     result = runtime.run_eval(job)
