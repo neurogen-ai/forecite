@@ -271,8 +271,12 @@ through the `@component` factory pattern. Two text datasets ship:
 - **TextScalarDataset** - the classification sibling. It takes the same token
   columns, but the target comes from a dedicated `y` column. A per-row
   `formatter` supplied to the constructor formats it. The default is a `(1,)`
-  float tensor, and `ThresholdTargetFormater` maps binary labels. Each example
-  returns a `TokenBatch` for `ClassificationStrategy`.
+  float tensor. `ThresholdTargetFormater(thresholds=[...])` takes the inner
+  boundaries between adjacent classes, so the class count is
+  `len(thresholds) + 1`, and emits a `(1,)` `torch.long` class index. Binary
+  classification is one boundary, for example `thresholds=[0.5]`. The dataset
+  also takes a `thresholds=` convenience that builds the formatter. Each
+  example returns a `TokenBatch` for `ClassificationStrategy`.
 
 Neither builds a citation-graph neighbourhood, so they suit Transformer-style
 sequence and classification models.
@@ -287,8 +291,8 @@ Their configs carry the knobs a run needs:
 - sampling: `subsample`
 - outputs: `return_id`; `TextSequenceDataset` adds `offset` and does not take
   `y` (its target is the offset view of the input). `TextScalarDataset` adds
-  `y`, uses the constructor `formatter` instead of a `theta` config field, and
-  does not take `offset`.
+  `y`, takes the label transform from the constructor as a `formatter` or a
+  `thresholds=` list, and does not take `offset`.
 
 `byte_align` (`off`, `left`, `right`, `both`; default `off`) aligns the
 per-item truncation window to UTF-8 character boundaries, so a multi-byte
