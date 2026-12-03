@@ -60,6 +60,15 @@ def test_every_experiment_module_imports_and_exposes_name(stem: str) -> None:
     assert isinstance(module.experiment_name, str) and module.experiment_name
 
 
+@pytest.mark.parametrize("stem", EXPERIMENT_STEMS)
+def test_builtin_config_owns_the_experiment_name(stem: str) -> None:
+    """The experiment imports its MLflow name from the config, so an override
+    can redirect runs without editing the experiment module."""
+    module = importlib.import_module(f"neurogen.experiments.{stem}")
+    cfg = importlib.import_module(f"neurogen.config.experiment_configs.{stem}")
+    assert cfg.experiment_name == module.experiment_name
+
+
 @pytest.mark.parametrize(
     ("stem", "constant"),
     [

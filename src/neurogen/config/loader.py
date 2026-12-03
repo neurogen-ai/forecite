@@ -330,56 +330,163 @@ def experiment_ref(obj: object) -> ExperimentRef | None:
     return None
 
 
-def _declared_experiment_name(source: str, subject: str) -> str:
-    """Parse the module-level string ``experiment_name`` from source text."""
+_NOT_FOUND = object()
+
+
+def _module_name_request(source: str) -> tuple[object, str | None]:
+    """Read the experiment's static ``experiment_name`` binding.
+
+    Returns ``(value, requested_name)``. A literal assignment yields its value
+    directly. An alias assignment or an ``experiment_name`` import yields
+    ``_NOT_FOUND`` plus the config symbol to consult; a star import requests
+    the conventional lowercase name. This mirrors the common config patterns
+    without executing either module.
+    """
     import ast
 
     tree = ast.parse(source)
+    requested: str | None = None
+    direct: ast.expr | None = None
     for node in tree.body:
-        target = None
-        value = None
         if isinstance(node, ast.Assign):
             if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                target, value = node.targets[0], node.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            target, value = node.target, node.value
-        if (
-            target is not None
-            and target.id == "experiment_name"
-            and isinstance(value, ast.Constant)
-            and isinstance(value.value, str)
-        ):
+                if node.targets[0].id == "experiment_name":
+                    direct = node.value
+                    requested = None
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "experiment_name":
+                direct = node.value
+                requested = None
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if alias.name == "*":
+                    if direct is None:
+                        requested = requested or "experiment_name"
+                elif bound == "experiment_name":
+                    direct = None
+                    requested = alias.name
+    if direct is not None:
+        if isinstance(direct, ast.Constant):
+            return direct.value, None
+        if isinstance(direct, ast.Name):
+            return _NOT_FOUND, direct.id
+        return _NOT_FOUND, None
+    return _NOT_FOUND, requested
+
+
+def _source_value(source: str, name: str) -> object:
+    """Resolve a module-level assignment to a literal, following name aliases."""
+    import ast
+
+    assignments: dict[str, ast.expr] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign):
+            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                assignments[node.targets[0].id] = node.value
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.value is not None:
+                assignments[node.target.id] = node.value
+    seen: set[str] = set()
+    while name in assignments and name not in seen:
+        seen.add(name)
+        value = assignments[name]
+        if isinstance(value, ast.Constant):
             return value.value
+        if isinstance(value, ast.Name):
+            name = value.id
+            continue
+        return _NOT_FOUND
+    return _NOT_FOUND
+
+
+def _declared_experiment_name(
+    source: str,
+    subject: str,
+    *,
+    config_source: bytes | str | None = None,
+) -> str:
+    """Resolve ``experiment_name`` from an experiment and its config source.
+
+    The experiment file may assign the name itself or import it from its
+    config module (``from ...config... import *`` or
+    ``from ...config... import EXPERIMENT_NAME as experiment_name``). Search
+    the experiment first so a local assignment still wins, then the config
+    bytes. Either source must expose a module-level string; otherwise the
+    loader cannot create the MLflow run before ``build()``.
+    """
+    value, requested = _module_name_request(source)
+    if value is _NOT_FOUND and requested is not None:
+        value = _source_value(source, requested)
+    if value is _NOT_FOUND and config_source is not None:
+        text = (
+            config_source.decode("utf-8")
+            if isinstance(config_source, bytes)
+            else config_source
+        )
+        value = _source_value(text, requested or "experiment_name")
+    if isinstance(value, str):
+        return value
     raise ValueError(
         f"{subject} must declare a module-level string 'experiment_name'"
     )
 
 
-def read_experiment_name(name: str) -> str:
+def _config_source(config_module: str | None) -> bytes | None:
+    """Read a config module's source file without importing it."""
+    path = _config_path(config_module)
+    if path is None or not path.is_file():
+        return None
+    return path.read_bytes()
+
+
+def read_experiment_name(
+    name: str,
+    *,
+    config_source: bytes | None = None,
+) -> str:
     """Return a builtin experiment's ``experiment_name`` without building.
 
-    Parses the module AST so runtime wrappers can create the MLflow run
-    client-side (plan 2.0 P6) before the experiment object graph exists. Only
-    a plain string assignment at module level counts; anything else raises.
+    Parses the experiment and its config module AST so runtime wrappers can
+    create the MLflow run client-side (plan 2.0 P6) before the experiment
+    object graph exists. The name may live directly in the experiment file or
+    be imported from the config; ``config_source`` lets a caller resolve an
+    overridden config instead of the shipped default.
     """
     module_path = _EXPERIMENTS_DIR / f"{name}.py"
     if not module_path.exists():
         raise ValueError(
             f"Unknown experiment {name!r}. Available: {available_experiments()}"
         )
+    if config_source is None:
+        config_source = _config_source(f"{_BUILTIN_CONFIGS_MODULE}.{name}")
     return _declared_experiment_name(
-        module_path.read_text(), f"Experiment {name!r}"
+        module_path.read_text(),
+        f"Experiment {name!r}",
+        config_source=config_source,
     )
 
 
-def read_experiment_name_from_source(source: bytes) -> str:
-    """Return the declared ``experiment_name`` from experiment source bytes.
+def read_experiment_name_from_source(
+    source: bytes,
+    config_source: bytes | None = None,
+    *,
+    config_module: str | None = None,
+) -> str:
+    """Return the effective ``experiment_name`` from experiment source bytes.
 
     Works for builtin and project experiments alike, since the train job
-    always carries the resolved experiment file's bytes.
+    always carries the resolved experiment file's bytes. The name may be
+    imported from the config, so pass the same config bytes the build will
+    pin: an explicit ``--config-file`` or the base config. When only the
+    config module name is known, ``config_module`` resolves its file.
     """
+    if config_source is None and config_module is not None:
+        config_source = _config_source(config_module)
     return _declared_experiment_name(
-        source.decode("utf-8"), "Experiment file"
+        source.decode("utf-8"),
+        "Experiment file",
+        config_source=config_source,
     )
 
 

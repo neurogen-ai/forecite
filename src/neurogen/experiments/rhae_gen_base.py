@@ -24,8 +24,6 @@ from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import GenMode, ShowcaseConfig, TextAutoencoderTracker
 from neurogen.utils import print_param_counts
 
-experiment_name: str = "rhae-gen"
-
 
 def build(
     runtime: RunContext,

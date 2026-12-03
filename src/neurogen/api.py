@@ -16,10 +16,11 @@ exposes ``init``, ``train``, ``eval``, ``tune``, ``preprocess``, ``describe``,
 ``--project``; a subcommand's experiment resolves to the same
 ``ExperimentRef`` regardless of the accepted form.
 
-*Experiment-module contract*: a module selected with ``-e`` declares a
+*Experiment-module contract*: a module selected with ``-e`` provides a
 module-level ``experiment_name: str`` and a callable
-``build(runtime, env) -> Experiment`` (:data:`ExperimentBuilder`). The loader
-validates both members before calling ``build``
+``build(runtime, env) -> Experiment`` (:data:`ExperimentBuilder`). The name may
+be assigned in the experiment file or imported from its instance config. The
+loader validates both members before calling ``build``
 (:func:`neurogen.config.loader.load_experiment`).
 """
 

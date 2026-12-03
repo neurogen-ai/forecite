@@ -5,8 +5,8 @@ with no project and no ignored instance file. The values are deliberately
 small and CPU/float32-friendly: a short bounded run over a tiny model that
 demonstrates the wiring rather than reproducing a research result. The
 experiment module imports these constants with ``import *``; every name it
-consumes is defined here. ``experiment_name`` and ``build`` are owned by
-the experiment module, which assigns them after this star import.
+consumes is defined here, including the MLflow ``experiment_name``. The
+experiment module owns only ``build``.
 
 Override per project instead of editing this file: a user project's config
 resolves from the project root (``plans/releases/archive/0.1.md`` section 7).
@@ -20,6 +20,10 @@ from neurogen.config.numerics import NumericsConfig
 from neurogen.models.rhlm import RHLMConfig
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
+
+# MLflow experiment namespace. The experiment module imports this name
+# from the config, so an override can redirect the run without editing code.
+experiment_name = 'rhlm-embedding'
 
 seed = 0
 

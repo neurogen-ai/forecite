@@ -24,11 +24,6 @@ from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import TextAutoencoderTracker
 from neurogen.utils import print_param_counts
 
-# Deliberately shared with ``rhlm.py``: both retrieval-forecast builtins log to
-# one MLflow experiment namespace (inherited from the pre-0.1 tree). Renaming
-# moves every existing run, so it stays a deliberate change, not a drive-by.
-experiment_name: str = "rhlm-embedding"
-
 
 def build(
     runtime: RunContext,
