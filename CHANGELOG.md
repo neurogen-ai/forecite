@@ -27,12 +27,12 @@ names.
   from its config, so `--config-file` can redirect the MLflow namespace without
   editing the experiment module.
 - **Documentation**: the experiments, apps, and index pages and the READMEs
-  use the `builtin_example` and `local_example` stems and the copied `My*`
-  modules. The training page covers `SequenceCrossEntropyLoss` and logits-owned
-  tracker probabilities, and the data-pipeline page covers `thresholds`
-  producing class indices. The 0.1.0 through 0.7.0 changelog entries are now
-  user-facing summaries, with the full rationale in the linked release
-  records.
+  use the `builtin_example` and `local_example` stems, and the experiments and
+  apps pages and the READMEs describe the copied `My*` modules. The training
+  page covers `SequenceCrossEntropyLoss` and logits-owned tracker
+  probabilities, and the data-pipeline page covers `thresholds` producing class
+  indices. The 0.1.0 through 0.7.0 changelog entries are now user-facing
+  summaries, with the full rationale in the linked release records.
 
 ### Breaking changes
 
