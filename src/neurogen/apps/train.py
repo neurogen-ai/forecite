@@ -218,7 +218,7 @@ def main(
         # checkout. An experiment with inline config carries none.
         try:
             base_bytes = read_config_bytes(ref)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise typer.BadParameter(str(exc)) from exc
         if base_bytes is not None:
             base = base_config_source(base_bytes, ref.config_module)

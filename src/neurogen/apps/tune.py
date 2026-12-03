@@ -200,10 +200,10 @@ def main(
 
     base_seed = _base_seed(base_bytes)
     if base_seed is None:
-        raise ValueError(
+        raise typer.BadParameter(
             f"{experiment}'s base config declares seed = None (unseeded); "
-            "--samples > 1 needs a seeded config because replicates that "
-            "differ only by runtime nondeterminism are statistically useless"
+            "a sweep needs a seeded config because replicates that differ "
+            "only by runtime nondeterminism are statistically useless"
         )
 
     # Validate the early-stop metric names against the base config's
