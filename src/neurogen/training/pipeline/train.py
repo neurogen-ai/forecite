@@ -77,6 +77,11 @@ class TrainJob:
     # config from; the ``config_override`` seam pins it in ``sys.modules``.
     # ``None`` for an experiment with inline config (nothing to override).
     config_module: str | None = None
+    # Normalised, redacted config source location and the SHA-256 of the
+    # bytes in ``config_override``. Strings only: the Modal wire guard rejects
+    # pathlib objects in the payload. Empty when the run carries no config.
+    config_source: str = ""
+    config_sha256: str = ""
     run_id: str = ""
     early_stop: EarlyStopConfig | None = None  # reference-run early stopping
     # ``neurogen.__version__`` of the dispatching client; the container refuses

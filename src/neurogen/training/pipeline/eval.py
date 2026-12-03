@@ -96,6 +96,11 @@ class EvalJob:
     # Fully-qualified name of the experiment's instance-config module; the
     # ``config_override`` seam pins it. ``None`` for an inline-config experiment.
     config_module: str | None = None
+    # Normalised, redacted config source location and the SHA-256 of the
+    # bytes in ``config_override``. Strings only: the Modal wire guard rejects
+    # pathlib objects in the payload. Empty when the run carries no config.
+    config_source: str = ""
+    config_sha256: str = ""
     env: Env
     # ``neurogen.__version__`` of the dispatching client; the container refuses
     # a mismatch (runtime.modal_env.assert_container_version).
