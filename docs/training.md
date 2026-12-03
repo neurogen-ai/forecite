@@ -167,9 +167,9 @@ under the CUDA stream. It then runs the forward, computes the loss, and divides
 by `accumulation_steps`. The optimizer steps every `accumulation_steps` batches,
 or at the last partial step of the epoch. The forward and loss run inside
 `numerics_context()`, so autocast is explicitly disabled unless the run enables
-it. The loss and the detached logits go into the tracker; per-batch loss is
-also logged as `train_loss-batch`. Validation steps run under `torch.no_grad()` and
-the same numerics context, with `val_*` prefixes.
+it. The detached logits go into the tracker; the per-batch loss is also logged
+as `train_loss-batch`. Validation steps run under `torch.no_grad()` and the
+same numerics context, with `val_*` prefixes.
 
 ### Text metrics and bits-per-byte
 
