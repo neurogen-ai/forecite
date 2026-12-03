@@ -19,7 +19,7 @@ from neurogen.models.rhae import (
     RHAE,
 )
 from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
-from neurogen.training.losses import CrossEntropyLoss
+from neurogen.training.losses import SequenceCrossEntropyLoss
 from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import TextAutoencoderTracker
 from neurogen.utils import print_param_counts
@@ -72,7 +72,7 @@ def build(
     )
     params = print_param_counts(model, embedder_attr="embed", label="RHAE")
 
-    loss_fn = CrossEntropyLoss(n_classes=VOCAB_SIZE, ignore_index=PAD_TOKEN_ID)
+    loss_fn = SequenceCrossEntropyLoss(n_classes=VOCAB_SIZE, ignore_index=PAD_TOKEN_ID)
     tracker = TextAutoencoderTracker(
         device=device, dtype=dtype, corpus_metrics=CORPUS_METRICS
     )
