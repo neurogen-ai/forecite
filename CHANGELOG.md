@@ -124,7 +124,7 @@ checkpoint order.
   optimisation loss, so it costs one extra CE pass per batch. It covers the
   target mask, including BOS/EOS; bits-per-byte excludes specials.
 
-Record: [plans/releases/0.7.0.md](plans/releases/0.7.0.md)
+Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 
 ## 0.6.0
 
