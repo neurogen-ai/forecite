@@ -151,19 +151,27 @@ def test_binary_cross_entropy_preserves_optional_weights() -> None:
     assert torch.isfinite(loss)
 
 
-def test_binary_cross_entropy_rejects_multi_logit_outputs() -> None:
+@pytest.mark.parametrize("dtype", [torch.long, torch.float32])
+def test_binary_cross_entropy_accepts_multilabel_shapes(dtype: torch.dtype) -> None:
+    """The separate multi-label path keeps its (B, K) logits and targets."""
     loss_fn = BinaryCrossEntropyLoss(config=None)
-    batch = _loss_batch(torch.tensor([[1], [0], [1]], dtype=torch.long))
+    logits = torch.randn(4, 3, requires_grad=True)
+    targets = torch.tensor(
+        [[0, 1, 1], [1, 0, 0], [1, 1, 0], [0, 0, 1]], dtype=dtype
+    )
+    batch = _loss_batch(targets)
 
-    with pytest.raises(ValueError, match="single logit"):
-        loss_fn(SimpleNamespace(logits=torch.zeros(3, 2)), batch)
+    loss = loss_fn(SimpleNamespace(logits=logits), batch)
+
+    assert loss.ndim == 0
+    assert torch.isfinite(loss)
 
 
 def test_binary_cross_entropy_rejects_target_shape_mismatch() -> None:
     loss_fn = BinaryCrossEntropyLoss(config=None)
     batch = _loss_batch(torch.tensor([[1], [0]], dtype=torch.long))
 
-    with pytest.raises(ValueError, match="target shape"):
+    with pytest.raises(ValueError, match="target element count"):
         loss_fn(SimpleNamespace(logits=torch.zeros(3, 1)), batch)
 
 
@@ -171,6 +179,19 @@ def test_cross_entropy_accepts_class_indices() -> None:
     loss_fn = CrossEntropyLoss(n_classes=3)
     logits = torch.randn(3, 3, requires_grad=True)
     batch = _loss_batch(torch.tensor([[0], [1], [2]], dtype=torch.long))
+
+    loss = loss_fn(SimpleNamespace(logits=logits), batch)
+
+    assert loss.ndim == 0
+    assert torch.isfinite(loss)
+
+
+def test_cross_entropy_accepts_token_level_logits() -> None:
+    """Regression: (B, T, V) text logits flatten to (B*T, V) class predictions."""
+    loss_fn = CrossEntropyLoss(n_classes=4, ignore_index=0)
+    logits = torch.randn(2, 3, 4, requires_grad=True)
+    targets = torch.tensor([[0, 1, 2], [3, 0, 1]], dtype=torch.long)
+    batch = _loss_batch(targets)
 
     loss = loss_fn(SimpleNamespace(logits=logits), batch)
 

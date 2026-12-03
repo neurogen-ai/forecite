@@ -27,26 +27,25 @@ class BinaryCrossEntropyLoss(Module, LossFn[TokenBatch, BCEOutput]):
 
     @staticmethod
     def _validate_shapes(logits: Tensor, targets: Tensor, weight: Tensor | None) -> None:
-        """Reject non-binary logits and mismatched target or weight shapes."""
-        if logits.ndim == 0 or logits.ndim > 2:
+        """Reject scalar logits and mismatched target or weight counts.
+
+        Binary logits are ``(B,)`` or ``(B, 1)`` and multi-label logits are
+        ``(B, K)``; both flatten to one target per logit element.
+        """
+        if logits.ndim < 1:
             raise ValueError(
-                "BinaryCrossEntropyLoss expects logits shaped (B,) or (B, 1); "
-                f"got {tuple(logits.shape)}"
-            )
-        if logits.ndim == 2 and logits.size(-1) != 1:
-            raise ValueError(
-                "BinaryCrossEntropyLoss expects a single logit per example; "
-                f"got {tuple(logits.shape)}"
+                "BinaryCrossEntropyLoss expects logits with at least one "
+                f"dimension; got {tuple(logits.shape)}"
             )
         if targets.numel() != logits.numel():
             raise ValueError(
-                "BinaryCrossEntropyLoss target shape must match logits: "
+                "BinaryCrossEntropyLoss target element count must match logits: "
                 f"logits {tuple(logits.shape)}, targets {tuple(targets.shape)}"
             )
-        if weight is not None and weight.numel() != targets.numel():
+        if weight is not None and weight.numel() != logits.numel():
             raise ValueError(
-                "BinaryCrossEntropyLoss weight shape must match targets: "
-                f"targets {tuple(targets.shape)}, weight {tuple(weight.shape)}"
+                "BinaryCrossEntropyLoss weight element count must match logits: "
+                f"logits {tuple(logits.shape)}, weight {tuple(weight.shape)}"
             )
 
     @override
