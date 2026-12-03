@@ -367,7 +367,13 @@ def _from_mlflow(spec: str, env: Env) -> ConfigSource:
             raise ValueError(
                 f"Could not fetch config from {_redact(spec)}: {exc}"
             ) from exc
-        data = Path(local_path).read_bytes()
+        try:
+            data = Path(local_path).read_bytes()
+        except OSError as exc:
+            raise ValueError(
+                f"MLflow config source {_redact(spec)} must name an artifact "
+                "file, not a directory or missing path"
+            ) from exc
     location = _redact(spec)
     logger.debug("Resolved config source scheme=mlflow location=%s", location)
     return ConfigSource(
@@ -379,10 +385,19 @@ def _from_mlflow(spec: str, env: Env) -> ConfigSource:
 
 
 def _mlflow_client(env: Env) -> object:
-    """Create the MLflow client; imported lazily for the CLI path."""
+    """Create an authenticated MLflow client; imported lazily for the CLI path.
+
+    The config resolver can be the first MLflow caller in a fresh process, so
+    it must install the Cloudflare Access request-header provider before the
+    artifact download. Otherwise a CF-Access-fronted tracking server rejects
+    the request even though the service-token variables are set.
+    """
     import mlflow
     from mlflow.tracking import MlflowClient
 
+    from neurogen.runtime.mlflow_auth import configure_mlflow_auth
+
+    configure_mlflow_auth()
     mlflow.set_tracking_uri(env.tracking_uri)
     return MlflowClient()
 

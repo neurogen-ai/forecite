@@ -434,3 +434,60 @@ def test_run_provenance_tags_are_dotted_and_optional() -> None:
         "config.sha256": "abc",
     }
     assert run_provenance_tags("eval", "", "") == {"type": "eval"}
+
+
+def test_mlflow_source_configures_auth_before_the_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mlflow
+    import mlflow.tracking
+
+    from neurogen.runtime import mlflow_auth
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        mlflow_auth,
+        "configure_mlflow_auth",
+        lambda: calls.append("auth"),
+    )
+    monkeypatch.setattr(
+        mlflow, "set_tracking_uri", lambda uri: calls.append(uri)
+    )
+
+    class _Client:
+        pass
+
+    monkeypatch.setattr(mlflow.tracking, "MlflowClient", lambda: _Client())
+
+    client = source_module._mlflow_client(_env())
+
+    assert isinstance(client, _Client)
+    assert calls == ["auth", "http://mlflow:5000"]
+
+
+def test_mlflow_source_rejects_a_directory_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _DirectoryClient:
+        def download_artifacts(
+            self, run_id: str, artifact_path: str, dst_path: str
+        ) -> str:
+            target = Path(dst_path) / "configs"
+            target.mkdir()
+            return str(target)
+
+    monkeypatch.setattr(
+        source_module, "_mlflow_client", lambda env: _DirectoryClient()
+    )
+
+    with pytest.raises(ValueError, match="artifact file"):
+        resolve_config_source("mlflow://run-1/configs", env=_env())
+
+
+def test_s3_missing_client_reports_the_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "boto3", None)
+
+    with pytest.raises(ValueError, match="install boto3"):
+        source_module._s3_client()
