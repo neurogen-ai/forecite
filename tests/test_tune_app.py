@@ -33,7 +33,10 @@ UNSEEDED_BASE = BASE.replace("seed = 7", "seed: int | None = None")
 
 def _clean_tune_app_modules() -> None:
     for name in list(sys.modules):
-        if name == "tune_app_demo" or name.startswith("tune_app_demo."):
+        if any(
+            name == prefix or name.startswith(f"{prefix}.")
+            for prefix in ("tune_app_demo", "inline_tune_demo")
+        ):
             sys.modules.pop(name, None)
 
 
@@ -219,6 +222,33 @@ def test_tune_rejects_the_removed_config_file_flag(sweep_env: Path) -> None:
     )
     assert result.exit_code != 0
     assert "--config-file" in result.output
+
+
+def test_tune_reports_inline_config_as_a_parameter_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clean_tune_app_modules()
+    (tmp_path / "neurogen.toml").write_text(
+        '[project]\npackage = "inline_tune_demo"\n', encoding="utf-8"
+    )
+    package = tmp_path / "inline_tune_demo"
+    for subdir in ("config", "experiments"):
+        directory = package / subdir
+        directory.mkdir(parents=True)
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+    (package / "experiments" / "inline.py").write_text(
+        'experiment_name = "inline"\n\n\ndef build(runtime, env):\n'
+        "    raise NotImplementedError\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    import neurogen.cli as main
+
+    result = runner.invoke(main.app, ["-e", "inline", "tune", "--dry-run"])
+
+    assert result.exit_code != 0
+    assert "inline config" in result.output
+    _clean_tune_app_modules()
 
 
 def test_parent_run_tags_carry_base_config_provenance(
@@ -578,7 +608,7 @@ def test_unseeded_base_config_refuses_samples(unseeded_sweep_env: Path) -> None:
     result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])
     assert result.exit_code != 0
     assert "seed = None" in str(result.exception)
-    assert "--samples > 1" in str(result.exception)
+    assert "sweep needs a seeded config" in str(result.exception)
 
 
 def test_samples_one_keeps_the_flat_run_tree(
