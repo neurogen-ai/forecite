@@ -39,6 +39,9 @@ TRACKER_EMITTED_NAMES: dict[str, list[tuple[str, str | None]]] = {
         ("val_balanced_accuracy", "max"),
         ("val_recall", "max"),
         ("val_precision", "max"),
+        ("val_precision:class-0", "max"),
+        ("val_recall:class-0", "max"),
+        ("val_F1:class-0", "max"),
     ],
     "RegressionTracker": [
         ("train_MAE", "min"),

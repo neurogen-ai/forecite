@@ -28,12 +28,10 @@ def _make_tracker(monkeypatch: pytest.MonkeyPatch) -> BinaryClassificationTracke
 def _feed_binary(tracker: BinaryClassificationTracker, seed: int = 42, B: int = 32):
     torch.manual_seed(seed)
     logits = torch.randn(B, 1)
-    probs = torch.sigmoid(logits)
     y = (torch.rand(B, 1) > 0.5).float()
     ids = torch.arange(B).float().unsqueeze(-1)
     tracker.process_values((ids,), ("train_ids",))
     tracker.process_values((logits,), ("train_logits",))
-    tracker.process_values((probs,), ("train_probs",))
     tracker.process_values((y,), ("train_y",))
 
 
