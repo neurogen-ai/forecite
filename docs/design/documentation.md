@@ -29,9 +29,13 @@ Each fact has one owner. Other pages link to it and do not restate it.
 | Training, numerics, NaN diagnostics, and resume | `docs/training.md` |
 | Early stopping | `docs/early-stopping.md` |
 | Modal execution | `docs/modal-runtime.md` |
-| What a release changed and why | `plans/releases/<version>.md` |
-| Release summaries | `CHANGELOG.md` |
+| What a release changed, why, internals, tests, and migration detail | `plans/releases/<version>.md` |
+| User-visible release summary and breaking-change and limit headlines | `CHANGELOG.md` |
 | Naming, layout, and other settled decisions | `docs/design/` |
+
+The release record is authoritative for every fact it contains. If the record
+and the CHANGELOG disagree, fix the record first, then bring the CHANGELOG in
+line. A CHANGELOG that is more current than the record is a bug in the record.
 
 The README is an entry point. It gives the shortest path to a first run and
 links to the owner of each detail.
@@ -52,7 +56,8 @@ links to the owner of each detail.
    sections. A page that needs two audiences is two pages.
 6. **Use the name a user types.** User docs use flags, config keys, and the
    classes a user imports. Internal labels such as private helpers or
-   refactoring names stay in code comments and release records.
+   refactoring names stay in code comments and release records, not in the
+   CHANGELOG.
 7. **Put source paths on code lines.** Name the module under the heading in a
    `Code:` line. Do not weave paths into prose.
 8. **Link once, then link.** Use relative links inside `docs/`. Use absolute
@@ -103,7 +108,7 @@ to install it, a first run, and where to look next. Its sections, in order:
 10. **Deploy to Modal.** The install and deploy commands, what a train job
     prints, how to wait for it, and the current limits.
 11. **Documentation.** Links to the reference pages, the roadmap, the changelog,
-    and the current release record.
+    and the current release record, pending or archived.
 
 Rules for the README:
 
@@ -116,15 +121,18 @@ Rules for the README:
 
 ## CHANGELOG
 
-The CHANGELOG is the release summary. The release record in
-`plans/releases/` holds the full rationale.
+The CHANGELOG is the user-facing release summary. The record in
+`plans/releases/` holds the rationale, internals, tests, and full migration
+detail. The CHANGELOG names the user-visible surface and links to the record.
 
 ### Layout
 
 ```markdown
 # Changelog
 
-Releases, newest first. Pre-0.1 history is in
+Releases, newest first. Each entry summarises the user-visible changes. The
+linked record is authoritative for the rationale, internals, tests, and full
+migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
 ## 0.7.0
@@ -133,17 +141,17 @@ One line on what the release is about.
 
 - **Bits-per-byte metric**: text runs log `{prefix}_bits_per_byte` for train and
   val.
-  <details>
-  <summary>Details</summary>
+- **UTF-8-aligned truncation**: `TextSequenceDatasetConfig.byte_align` accepts
+  `off`, `left`, `right`, and `both`.
 
-  The rationale, the flags or config keys with examples, and the internal names
-  a contributor needs.
+### Breaking changes
 
-  ```python
-  TextSequenceDatasetConfig(byte_align="both")
-  ```
+- A `TextSequenceDatasetConfig` with `byte_align` other than `off` and more than
+  one `x` column raises.
 
-  </details>
+### Known limits
+
+- `byte_align` applies only to byte-encoded (`pl.Binary`) columns.
 
 Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 ```
@@ -155,32 +163,55 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 - **One lead line.** One sentence after the version heading. It names the
   release's theme.
 - **Bullets with bold titles.** The title is short, in sentence case, and ends
-  with a colon. The summary is one sentence and ends with a period.
-- **Collapsed details.** Each bullet's detail sits in a `<details>` block. The
-  summary text is `Details`. The block holds the rationale, the flags and keys
-  with examples, and internal names.
+  with a colon. The summary is one or two sentences and ends with a period. It
+  names the command, flag, config key, or class a user sees. Rationale, internal
+  names, source paths, algorithm detail, and test inventory stay in the record.
+- **Length budget.** One lead line and 3 to 7 bullets, at most 200 words before
+  the breaking-change and known-limit subsections. A release that needs more is
+  describing the record, not the summary.
+- **One example per release.** A single paste-ready command or config snippet is
+  optional, and only for the release's primary new surface. No `<details>`
+  blocks. Everything else links to its reference page.
 - **Examples are real.** Flags come from `neurogen <app> --help` and
   `docs/apps.md`. A config key appears as the TOML or Python the user writes. Do
   not show a config field as a flag.
 - **Docs bullet.** Documentation changes go in a **Documentation** bullet, with
-  the new pages listed and every correction named. A reader on an older release
-  has no other way to learn that a page now says something different.
+  the new pages listed and every correction named in one or two sentences. A
+  reader on an older release has no other way to learn that a page now says
+  something different. Fuller detail stays in the record.
 - **Breaking changes and known limits.** Each release that has them gets a
-  `### Breaking changes` and a `### Known limits` subsection after its bullets,
-  as plain bullets with no details block. Take them from the release record. A
-  release with none of either omits both headings.
-- **Record link.** Each release ends with a link to its record in
-  `plans/releases/` or `plans/releases/archive/`.
-- **Markdown spacing.** Leave a blank line after `<details>` and after
-  `</summary>`, so the block renders inside the list item.
+  `### Breaking changes` and a `### Known limits` subsection after its bullets.
+  Each item is one line naming the user-visible consequence; migration detail
+  stays in the record. Every breaking change and known limit in the record must
+  have a corresponding line here. A release with none of either omits both
+  headings.
+- **Record link.** Each released entry ends with a link to
+  `plans/releases/archive/<version>.md`. An `## Unreleased` entry links
+  `plans/releases/<version>.md`.
+- **The record wins.** If the CHANGELOG and the record disagree, fix the record
+  first, then update the summary.
 
 ### Release records
 
-- Every release has a record in `plans/releases/`. When a release ships without
-  a versioned plan, write a "what shipped" record. It states the window, from the
-  previous tag to the release commit.
-- When the next release is cut, move the previous pending record to
-  `plans/releases/archive/` and update the README link.
+- Every release has a record. A pending versioned record lives at
+  `plans/releases/<version>.md`. A released record lives at
+  `plans/releases/archive/<version>.md`. The archive path is the only
+  release-state marker: do not add a status line or rename a heading at the cut.
+- An unversioned file in `plans/releases/` is a feature plan, not a release
+  record. Feature plans do not move to `archive/` when a release ships.
+- A record uses neutral headings from the start: `Release record for vX.Y.Z`,
+  `## Changes`, `## Tests`, `## Breaking changes`, `## Known limits`, and
+  `## Release mechanics`. Do not use `Planned` or `Shipped` in a heading, and do
+  not carry a `Status:` line.
+- A record states the window, from the previous tag to the release commit. Each
+  change gives what changed, why, the user impact, and the internals. Full
+  command and config examples, rationale, private helper names, test inventory,
+  and migration detail belong here.
+- Before archiving, reconcile the record with the shipped code. The archive move
+  is not a substitute for correcting facts that changed during implementation.
+- At the cut, move the record to `archive/`, update the CHANGELOG link, update
+  the README current-release link, and check that every breaking change and
+  known limit in the record has a CHANGELOG line.
 - The CHANGELOG summarises the record. The record keeps the rationale. Do not
   copy the record into the CHANGELOG.
 
