@@ -232,3 +232,19 @@ def test_load_sweep_reports_a_missing_project_spec(tmp_path: Path) -> None:
     project = _project(tmp_path)
     with pytest.raises(ValueError, match="No tune sweep spec"):
         load_sweep("rhae", project=project)
+
+
+def test_validate_accepts_source_bytes(base_config: Path) -> None:
+    source = base_config.read_bytes()
+    validate_sweep(_spec(_N_QUERIES=[32], seed=[None, 0]), base_config=source)
+    with pytest.raises(ValueError, match="<config source>"):
+        validate_sweep(_spec(_NOPE=[1]), base_config=source)
+
+
+def test_render_accepts_source_bytes(base_config: Path) -> None:
+    source = base_config.read_bytes()
+    temp = render_config(
+        "retrieval_forecast", {"_N_QUERIES": 32}, base_config=source
+    )
+    assert b"_N_QUERIES = 32" in temp
+    assert b'experiment_name: str = "X"' in temp
