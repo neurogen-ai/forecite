@@ -20,6 +20,7 @@ inside the data writer.
 from __future__ import annotations
 
 import re
+from importlib import resources
 from pathlib import Path
 
 import typer
@@ -111,32 +112,43 @@ A [neurogen](https://pypi.org/project/neurogen/) project.
 
 ```console
 pip install "neurogen[cpu]"
-neurogen train -e classification_example --name demo --no-gpu
-neurogen train -e custom_import_example --name demo --no-gpu
+neurogen train -e builtin_example --name demo --no-gpu
+neurogen train -e local_example --name demo --no-gpu
 ```
 
 Both examples classify the generated `data/example` parquet (a pre-tokenised
 `tokens` column plus a float `targets` column):
 
-- `classification_example` wires the task entirely from builtin `neurogen`
-  components (`TextScalarDataset`, `TransformerClass`, `ClassificationStrategy`,
-  `BinaryCrossEntropyLoss`, `BinaryClassificationTracker`).
-- `custom_import_example` imports its strategy, model, and dataset from the
-  local `__PACKAGE__/strategies/tiny.py`, `__PACKAGE__/models/tiny.py`, and
-  `__PACKAGE__/datasets/tiny.py` modules.
+- `builtin_example` imports every component from the installed `neurogen`
+  package (`TextScalarDataset`, `TransformerClass`, `ClassificationStrategy`,
+  `BinaryCrossEntropyLoss`, `BinaryClassificationTracker`). The only project
+  import is its config module.
+- `local_example` uses the project copies in
+  `__PACKAGE__/datasets/my_text_scalar_dataset.py`,
+  `__PACKAGE__/models/my_transformer_class.py`, and
+  `__PACKAGE__/strategies/my_classification_strategy.py`. Those are real
+  implementations with the `My` prefix, not subclasses of the builtins.
+
+The experiment modules are wiring only. Change settings in
+`__PACKAGE__/config/builtin_example.py` or
+`__PACKAGE__/config/local_example.py` instead of editing them. Each config
+declares the dataset kwargs, constructs the model config, optimizer,
+scheduler, and numerics objects, and keeps every scalar setting in an
+uppercase constant.
 
 No editable install of this project is needed: `neurogen` discovers it from the
 `neurogen.toml` marker (or the `[tool.neurogen]` table) in this directory or any
 parent, adds the project root to `sys.path`, and imports
-`__PACKAGE__.experiments.classification_example` directly. No plugin registry
-is involved either: add a module under `__PACKAGE__/models/` and import it.
+`__PACKAGE__.experiments.builtin_example` or
+`__PACKAGE__.experiments.local_example` directly. No plugin registry is
+involved either: add a module under `__PACKAGE__/models/` and import it.
 
 Experiment settings live in `__PACKAGE__/config/<stem>.py`; each experiment
 imports its own. Override that module for one run with
 `neurogen train ... --config-file path/to/config.py`.
 
 Sweep plans live in `__PACKAGE__/config/tune.py`. It ships an example
-`classification_example` sweep over `BATCH_SIZE` and `LR`; declare `SWEEPS`
+`builtin_example` sweep over `BATCH_SIZE` and `LR`; declare `SWEEPS`
 keyed by experiment, then run `neurogen -e <experiment> tune --dry-run` to
 check the grid before launching it.
 
@@ -192,11 +204,11 @@ Declare per experiment either a dict of lists (one cartesian product) or a
 list of dicts of lists (each dict's cartesian product, concatenated in list
 order; stages never cross-multiply).
 
-The example below sweeps ``classification_example`` over ``BATCH_SIZE`` and
+The example below sweeps ``builtin_example`` over ``BATCH_SIZE`` and
 ``LR``. Replace it with your own values, or add entries for other
 experiments, then check the grid with::
 
-    neurogen -e classification_example tune --dry-run
+    neurogen -e builtin_example tune --dry-run
 
 This file is machine-local under the generated ``.gitignore``. Re-run
 ``neurogen init`` to recreate it in a fresh clone.
@@ -205,541 +217,11 @@ This file is machine-local under the generated ``.gitignore``. Re-run
 from __future__ import annotations
 
 SWEEPS: dict[str, dict[str, list[object]] | list[dict[str, list[object]]]] = {
-    "classification_example": {
+    "builtin_example": {
         "BATCH_SIZE": [2, 4],
         "LR": [1e-3, 1e-4],
     },
 }
-'''
-
-_EXAMPLE_CONFIG_CLASSIFICATION = '''\
-"""Instance config for the builtin-only ``classification_example``.
-
-The experiment imports these values from
-``__PACKAGE__.config.classification_example``. Edit them here, or override
-this module for one run with ``--config-file``.
-"""
-
-from __future__ import annotations
-
-seed = 0
-
-PAD_TOKEN_ID = 258
-VOCAB_SIZE = 259
-MAX_LEN = 8
-N_OUT = 1
-BATCH_SIZE = 2
-EPOCHS = 1
-
-D_MODEL = 16
-D_HIDDEN = 32
-N_LAYERS = 1
-N_HEADS = 1
-DROPOUT = 0.0
-
-LR = 1e-3
-WEIGHT_DECAY = 0.0
-'''
-
-_EXAMPLE_CONFIG_CUSTOM = '''\
-"""Instance config for the local-import ``custom_import_example``.
-
-The experiment imports these values from
-``__PACKAGE__.config.custom_import_example``. Edit them here, or override
-this module for one run with ``--config-file``.
-"""
-
-from __future__ import annotations
-
-seed = 0
-
-PAD_TOKEN_ID = 258
-VOCAB_SIZE = 259
-MAX_LEN = 8
-N_OUT = 1
-BATCH_SIZE = 2
-EPOCHS = 1
-
-D_MODEL = 16
-D_HIDDEN = 32
-N_LAYERS = 1
-N_HEADS = 1
-DROPOUT = 0.0
-'''
-
-_CLASSIFICATION_EXAMPLE = '''\
-"""A builtin-only classification example.
-
-Every component (dataset, model, loss, strategy, tracker) is imported from the
-installed ``neurogen`` package; only the instance config lives in the project.
-It reads the generated ``data/example`` parquet through the builtin
-``TextScalarDataset`` and trains with ``ClassificationStrategy``.
-
-Run it:
-
-    neurogen train -e classification_example --name demo --no-gpu
-"""
-
-from __future__ import annotations
-
-from contextlib import nullcontext
-
-import polars as pl
-from torch.utils.data import DataLoader
-
-from neurogen.config.env import Env
-from neurogen.config.experiment import Experiment
-from neurogen.config.numerics import NumericsConfig
-from neurogen.config.runtime import RunContext
-from neurogen.data.datasets.text_scalar_dataset import (
-    TextScalarDataset,
-    TextScalarDatasetConfig,
-)
-from neurogen.data.datasets.types import TokenBatch, collate_token_batches
-from neurogen.data.sources import build_default_source_backend
-from neurogen.models.transformer_class import ModelConfig, TransformerClass
-from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
-from neurogen.training.losses import BinaryCrossEntropyLoss
-from neurogen.training.optimizers.specs import AdamWSpec
-from neurogen.training.schedulers import WarmupCosineSpec
-from neurogen.training.strategies import ClassificationStrategy, StrategyConfig
-from neurogen.training.tracking import BinaryClassificationTracker
-
-from __PACKAGE__.config.classification_example import *
-
-experiment_name: str = "__PACKAGE__-classification-example"
-SOURCE_NAME = "example"
-
-
-def _dataset_config(*, split: str) -> TextScalarDatasetConfig:
-    """Train/val configs sharing one parquet, split deterministically by id.
-
-    ``split`` names the dataset ``<source>_<split>`` so the two splits keep
-    separate IPC caches instead of evicting each other.
-    """
-    expr = pl.col("id") % 5 != 0 if split == "train" else pl.col("id") % 5 == 0
-    return TextScalarDatasetConfig(
-        loc=SOURCE_NAME,
-        x=["tokens"],
-        y="targets",
-        id_col="id",
-        filter=expr,
-        max_len=MAX_LEN,
-        pad_token_id=PAD_TOKEN_ID,
-        name=f"{SOURCE_NAME}_{split}",
-        time_col=None,
-        silent=True,
-    )
-
-
-def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
-    """Build the builtin-only classification experiment."""
-    device = runtime.device
-    dtype = runtime.dtype
-    source = build_default_source_backend(env).get_source(SOURCE_NAME)
-
-    train_dataset = TextScalarDataset(
-        config=_dataset_config(split="train"), source=source
-    )
-    val_dataset = TextScalarDataset(
-        config=_dataset_config(split="val"), source=source
-    )
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
-
-    model = TransformerClass(
-        ModelConfig(
-            n_heads=N_HEADS,
-            n_layers=N_LAYERS,
-            vocab_size=VOCAB_SIZE,
-            embed_dim=D_MODEL,
-            hidden_dim=D_HIDDEN,
-            n_out=N_OUT,
-            dropout=DROPOUT,
-        ),
-        device=device,
-        dtype=dtype,
-    )
-    loss_fn = BinaryCrossEntropyLoss(config=None)
-    tracker = BinaryClassificationTracker(device=device, dtype=dtype)
-
-    strategy = ClassificationStrategy(
-        config=StrategyConfig(
-            model=model,
-            loss_fn=loss_fn,
-            tracker=tracker,
-            optimizer_spec=AdamWSpec(lr=LR, weight_decay=WEIGHT_DECAY),
-            scheduler_spec=WarmupCosineSpec(
-                milestones=(0,),
-                warmup_start_factor=1e-4,
-                eta_min=1e-5,
-                interval=EPOCHS,
-            ),
-            stream=nullcontext(),
-            device=device,
-            accumulation_steps=1,
-            examples_per_epoch=len(train_dataset),
-            numerics=NumericsConfig(dtype="fp32", autocast=False),
-        )
-    )
-
-    checkpoints = MlflowLocalCheckpointProcessor(
-        artifact_loc=env.artifact_loc,
-        tracking_uri=env.tracking_uri,
-        experiment_name=experiment_name,
-    )
-
-    return Experiment(
-        seed=seed,
-        experiment_name=experiment_name,
-        model=model,
-        strategy=strategy,
-        tracker=tracker,
-        train_loader=train_loader,
-        val_loader=val_loader,
-        checkpoints=checkpoints,
-        epochs=EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=0,
-    )
-'''
-
-_CUSTOM_IMPORT_EXAMPLE = '''\
-"""A classification example that imports its strategy, model, and dataset.
-
-The builtin equivalents are shown by ``classification_example``; this module
-wires the same task from project code, using the local
-``TinyClassificationStrategy``, ``TinyModel``, and ``TinyScalarDataset`` next
-to this file.
-
-Run it:
-
-    neurogen train -e custom_import_example --name demo --no-gpu
-"""
-
-from __future__ import annotations
-
-from torch.utils.data import DataLoader
-
-from neurogen.config.env import Env
-from neurogen.config.experiment import Experiment
-from neurogen.config.runtime import RunContext
-from neurogen.data.datasets.types import TokenBatch, collate_token_batches
-from neurogen.data.sources import build_default_source_backend
-from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
-from neurogen.training.losses import BinaryCrossEntropyLoss
-from neurogen.training.tracking import BinaryClassificationTracker
-
-from __PACKAGE__.config.custom_import_example import *
-from __PACKAGE__.datasets.tiny import TinyScalarDataset
-from __PACKAGE__.models.tiny import TinyConfig, TinyModel
-from __PACKAGE__.strategies.tiny import TinyClassificationStrategy
-
-experiment_name: str = "__PACKAGE__-custom-import-example"
-SOURCE_NAME = "example"
-
-
-def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
-    """Build the local-import classification experiment."""
-    device = runtime.device
-    dtype = runtime.dtype
-    source = build_default_source_backend(env).get_source(SOURCE_NAME)
-
-    train_dataset = TinyScalarDataset.for_split(
-        loc=SOURCE_NAME,
-        split="train",
-        source=source,
-        max_len=MAX_LEN,
-        pad_token_id=PAD_TOKEN_ID,
-    )
-    val_dataset = TinyScalarDataset.for_split(
-        loc=SOURCE_NAME,
-        split="val",
-        source=source,
-        max_len=MAX_LEN,
-        pad_token_id=PAD_TOKEN_ID,
-    )
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
-
-    model = TinyModel(
-        config=TinyConfig(
-            n_heads=N_HEADS,
-            n_layers=N_LAYERS,
-            vocab_size=VOCAB_SIZE,
-            embed_dim=D_MODEL,
-            hidden_dim=D_HIDDEN,
-            n_out=N_OUT,
-            dropout=DROPOUT,
-        ),
-        device=device,
-        dtype=dtype,
-    )
-    loss_fn = BinaryCrossEntropyLoss(config=None)
-    tracker = BinaryClassificationTracker(device=device, dtype=dtype)
-
-    strategy = TinyClassificationStrategy(
-        model=model,
-        loss_fn=loss_fn,
-        tracker=tracker,
-        device=device,
-        examples_per_epoch=len(train_dataset),
-        epochs=EPOCHS,
-    )
-
-    checkpoints = MlflowLocalCheckpointProcessor(
-        artifact_loc=env.artifact_loc,
-        tracking_uri=env.tracking_uri,
-        experiment_name=experiment_name,
-    )
-
-    return Experiment(
-        seed=seed,
-        experiment_name=experiment_name,
-        model=model,
-        strategy=strategy,
-        tracker=tracker,
-        train_loader=train_loader,
-        val_loader=val_loader,
-        checkpoints=checkpoints,
-        epochs=EPOCHS,
-        eval_interval=1,
-        checkpoint_interval=0,
-    )
-'''
-
-_MODEL = '''\
-"""A tiny local classifier used by ``custom_import_example``.
-
-It is a thin subclass of the builtin ``TransformerClass`` with example-sized
-defaults, so the local module stays small while the training math remains the
-builtin implementation.
-"""
-
-from __future__ import annotations
-
-import torch
-
-from neurogen.models.transformer_class import ModelConfig, TransformerClass
-
-
-class TinyConfig(ModelConfig):
-    """Shape defaults for :class:`TinyModel`.
-
-    The values match the generated ``data/example`` parquet: ``vocab_size``
-    covers the builtin single-byte-level token ids, ``n_out=1`` is a single
-    binary logit, and the small ``embed_dim``/``n_layers`` keep a CPU run
-    fast.
-    """
-
-    n_heads: int = 1
-    n_layers: int = 1
-    vocab_size: int = 259
-    embed_dim: int = 16
-    hidden_dim: int = 32
-    n_out: int = 1
-    dropout: float = 0.0
-
-
-class TinyModel(TransformerClass):
-    """The builtin ``TransformerClass`` with example-sized defaults.
-
-    ``forward(batch)`` takes a
-    :class:`~neurogen.data.datasets.types.TokenBatch` whose ``x`` is a
-    ``long`` tensor of token indices ``(B, T)`` and whose ``mask`` is a
-    ``bool`` tensor ``(B, T)`` (``True`` for real tokens). It returns the
-    builtin ``Output`` named tuple, whose ``logits`` is a ``float`` tensor
-    ``(B, n_out)``. With the example ``n_out=1`` that is one binary logit per
-    example, consumed by ``BinaryCrossEntropyLoss`` and
-    ``BinaryClassificationTracker``.
-
-    Args:
-        config: model shape; falls back to :class:`TinyConfig` defaults.
-        device: device every parameter is created on.
-        dtype: parameter dtype (``fp32`` for the CPU example).
-    """
-
-    config = TinyConfig
-
-    def __init__(
-        self,
-        *,
-        config: TinyConfig | None = None,
-        device: torch.device,
-        dtype: torch.dtype,
-    ) -> None:
-        super().__init__(config or TinyConfig(), device, dtype)
-'''
-
-_DATASET = '''\
-"""A tiny local scalar-target dataset used by ``custom_import_example``.
-
-Subclasses the builtin ``TextScalarDataset`` and fills in the generated
-``data/example`` schema. It deliberately does not override ``__init__``: the
-base class's ``with_config``/``with_window`` copies rebuild the dataset with
-``type(self)(config=..., source=..., trunc_seed=..., formatter=...)``, so a
-subclass that keeps the inherited constructor stays copyable. ``for_split`` is
-the extra convenience the experiment uses.
-"""
-
-from __future__ import annotations
-
-import polars as pl
-
-from neurogen.data.datasets.text_scalar_dataset import (
-    TextScalarDataset,
-    TextScalarDatasetConfig,
-)
-
-X_COLS = ["tokens"]
-Y_COL = "targets"
-
-_SPLIT_FILTERS: dict[str, pl.Expr] = {
-    "train": pl.col("id") % 5 != 0,
-    "val": pl.col("id") % 5 == 0,
-}
-
-
-class TinyScalarDataset(TextScalarDataset):
-    """``TextScalarDataset`` preconfigured for the generated example parquet.
-
-    The source is ``data/example/data.parquet`` with two columns: ``tokens``
-    (a list of integer token indices from the builtin single-byte-level
-    vocabulary) and ``targets`` (a float label, ``0.0`` or ``1.0``). Each
-    item is a :class:`~neurogen.data.datasets.types.TokenBatch`: ``x`` is a
-    ``long`` tensor of token indices padded to ``max_len``, ``y`` a
-    ``float32`` tensor of shape ``(1,)``, ``mask`` a ``bool`` tensor that is
-    ``True`` for real tokens, and ``weight``/``date`` are ``None``.
-
-    The inherited constructor takes ``config``, ``source``, ``trunc_seed``,
-    and ``formatter``; :meth:`for_split` is the convenience the experiment
-    uses to build the train or val config.
-    """
-
-    @classmethod
-    def for_split(
-        cls,
-        *,
-        loc: str,
-        split: str,
-        source,
-        max_len: int,
-        pad_token_id: int,
-    ) -> "TinyScalarDataset":
-        """Build the train or val dataset over the ``loc`` parquet.
-
-        ``split`` selects the row-id filter and names the dataset
-        ``<loc>_<split>`` so the two splits get separate IPC caches.
-        ``max_len`` and ``pad_token_id`` come from the experiment config.
-        """
-        if split not in _SPLIT_FILTERS:
-            raise ValueError(
-                f"unknown split {split!r}; expected one of "
-                f"{sorted(_SPLIT_FILTERS)}"
-            )
-        return cls(
-            config=TextScalarDatasetConfig(
-                loc=loc,
-                x=X_COLS,
-                y=Y_COL,
-                id_col="id",
-                filter=_SPLIT_FILTERS[split],
-                max_len=max_len,
-                pad_token_id=pad_token_id,
-                name=f"{loc}_{split}",
-                time_col=None,
-                silent=True,
-            ),
-            source=source,
-        )
-'''
-
-_STRATEGY = '''\
-"""A tiny local strategy used by ``custom_import_example``.
-
-Subclasses the builtin ``ClassificationStrategy`` and bakes in the example's
-optimizer and scheduler, so the experiment passes only the model, loss,
-tracker, and run shape.
-"""
-
-from __future__ import annotations
-
-from contextlib import nullcontext
-
-from neurogen.config.numerics import NumericsConfig
-from neurogen.training.optimizers.specs import AdamWSpec
-from neurogen.training.schedulers import WarmupCosineSpec
-from neurogen.training.strategies import ClassificationStrategy, StrategyConfig
-
-
-class TinyClassificationStrategy(ClassificationStrategy):
-    """``ClassificationStrategy`` with the example optimizer and scheduler.
-
-    It bakes ``AdamWSpec`` and ``WarmupCosineSpec`` into a
-    :class:`~neurogen.training.strategies.StrategyConfig`, so the experiment
-    passes only the pieces that vary run to run.
-
-    Args:
-        model: classifier consumed by the strategy; its output must expose a
-            ``logits`` attribute.
-        loss_fn: loss called as ``loss_fn(output, batch)``.
-        tracker: metric tracker fed by the strategy.
-        device: device the model and batches live on.
-        examples_per_epoch: length of the train loader; drives the scheduler.
-        epochs: total epochs; the cosine schedule runs over this interval.
-        accumulation_steps: gradient accumulation factor.
-    """
-
-    def __init__(
-        self,
-        *,
-        model,
-        loss_fn,
-        tracker,
-        device,
-        examples_per_epoch: int,
-        epochs: int,
-        accumulation_steps: int = 1,
-    ) -> None:
-        super().__init__(
-            StrategyConfig(
-                model=model,
-                loss_fn=loss_fn,
-                tracker=tracker,
-                optimizer_spec=AdamWSpec(lr=1e-3, weight_decay=0.0),
-                scheduler_spec=WarmupCosineSpec(
-                    milestones=(0,),
-                    warmup_start_factor=1e-4,
-                    eta_min=1e-5,
-                    interval=epochs,
-                ),
-                stream=nullcontext(),
-                device=device,
-                accumulation_steps=accumulation_steps,
-                examples_per_epoch=examples_per_epoch,
-                numerics=NumericsConfig(dtype="fp32", autocast=False),
-            )
-        )
 '''
 
 _SUBDIRS = (
@@ -748,7 +230,6 @@ _SUBDIRS = (
     "models",
     "datasets",
     "strategies",
-    "tokenisers",
 )
 
 _EXAMPLE_COUNT = 16
@@ -756,6 +237,57 @@ _TINY_VOCAB = 258
 _TINY_SEED = 0
 _TINY_MAX_LEN = 12
 _TINY_MIN_LEN = 4
+
+# Canonical source file -> project-relative destination. The ``My`` prefix on
+# the local classes keeps the copies distinct from the builtin names a user
+# may still import elsewhere.
+_EXAMPLE_TEMPLATES: tuple[tuple[str, str], ...] = (
+    (
+        "builtin_experiment.py.tmpl",
+        "{package}/experiments/builtin_example.py",
+    ),
+    (
+        "builtin_config.py.tmpl",
+        "{package}/config/builtin_example.py",
+    ),
+    (
+        "local_experiment.py.tmpl",
+        "{package}/experiments/local_example.py",
+    ),
+    (
+        "local_config.py.tmpl",
+        "{package}/config/local_example.py",
+    ),
+    (
+        "my_text_scalar_dataset.py.tmpl",
+        "{package}/datasets/my_text_scalar_dataset.py",
+    ),
+    (
+        "my_transformer_class.py.tmpl",
+        "{package}/models/my_transformer_class.py",
+    ),
+    (
+        "my_classification_strategy.py.tmpl",
+        "{package}/strategies/my_classification_strategy.py",
+    ),
+)
+
+
+def _read_example_template(filename: str) -> str:
+    """Read one canonical example source shipped as package data."""
+    return (
+        resources.files("neurogen")
+        .joinpath("examples", "classification", filename)
+        .read_text(encoding="utf-8")
+    )
+
+
+def _example_files(package: str) -> dict[str, str]:
+    """Canonical example sources, keyed by project-relative destination."""
+    return {
+        destination.format(package=package): _read_example_template(filename)
+        for filename, destination in _EXAMPLE_TEMPLATES
+    }
 
 
 def _package_name(raw: str) -> str:
@@ -792,25 +324,7 @@ def _files(package: str, *, examples: bool) -> dict[str, str]:
     for subdir in _SUBDIRS:
         files[f"{package}/{subdir}/__init__.py"] = _EMPTY_INIT
     if examples:
-        files.update(
-            {
-                f"{package}/config/classification_example.py": (
-                    _EXAMPLE_CONFIG_CLASSIFICATION
-                ),
-                f"{package}/config/custom_import_example.py": (
-                    _EXAMPLE_CONFIG_CUSTOM
-                ),
-                f"{package}/experiments/classification_example.py": (
-                    _CLASSIFICATION_EXAMPLE
-                ),
-                f"{package}/experiments/custom_import_example.py": (
-                    _CUSTOM_IMPORT_EXAMPLE
-                ),
-                f"{package}/models/tiny.py": _MODEL,
-                f"{package}/datasets/tiny.py": _DATASET,
-                f"{package}/strategies/tiny.py": _STRATEGY,
-            }
-        )
+        files.update(_example_files(package))
     return {rel: _render(rel, content, package) for rel, content in files.items()}
 
 
@@ -944,7 +458,7 @@ def main(
     if examples:
         typer.echo(
             f"Next: cd {root} && "
-            "neurogen train -e classification_example --name demo --no-gpu"
+            "neurogen train -e builtin_example --name demo --no-gpu"
         )
     else:
         typer.echo(

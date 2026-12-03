@@ -34,18 +34,17 @@ ALWAYS_FILES = {
     "demo/models/__init__.py",
     "demo/datasets/__init__.py",
     "demo/strategies/__init__.py",
-    "demo/tokenisers/__init__.py",
 }
 
 #: Added on top of ``ALWAYS_FILES`` unless ``--no-examples`` is passed.
 EXAMPLE_FILES = {
-    "demo/config/classification_example.py",
-    "demo/config/custom_import_example.py",
-    "demo/experiments/classification_example.py",
-    "demo/experiments/custom_import_example.py",
-    "demo/models/tiny.py",
-    "demo/datasets/tiny.py",
-    "demo/strategies/tiny.py",
+    "demo/config/builtin_example.py",
+    "demo/config/local_example.py",
+    "demo/experiments/builtin_example.py",
+    "demo/experiments/local_example.py",
+    "demo/datasets/my_text_scalar_dataset.py",
+    "demo/models/my_transformer_class.py",
+    "demo/strategies/my_classification_strategy.py",
     "data/example/data.parquet",
 }
 
@@ -106,7 +105,7 @@ def test_init_without_name_initialises_the_current_directory(
     assert result.exit_code == 0, result.output
     assert (tmp_path / "neurogen.toml").is_file()
     package = tmp_path / tmp_path.name
-    assert (package / "experiments" / "classification_example.py").is_file()
+    assert (package / "experiments" / "builtin_example.py").is_file()
 
 
 def test_generated_project_is_discoverable(
@@ -216,6 +215,46 @@ def test_generated_examples_compile(
         compile(path.read_text(encoding="utf-8"), str(path), "exec")
 
 
+def test_generated_examples_match_canonical_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every generated example is the shipped template after substitution."""
+    from importlib import resources
+
+    from neurogen.apps import init as init_app
+
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    for filename, destination in init_app._EXAMPLE_TEMPLATES:
+        source = (
+            resources.files("neurogen")
+            .joinpath("examples", "classification", filename)
+            .read_text(encoding="utf-8")
+        )
+        expected = source.replace("__PACKAGE__", "demo")
+        target = root / destination.format(package="demo")
+        assert target.read_text(encoding="utf-8") == expected
+
+
+def test_builtin_example_imports_only_its_config_from_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The builtin-only experiment has one project import: its config."""
+    import ast
+
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    path = tmp_path / "demo" / "demo" / "experiments" / "builtin_example.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    project_imports = sorted(
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and node.module.startswith("demo")
+    )
+    assert project_imports == ["demo.config.builtin_example"]
+
+
 def _clean_demo_modules() -> None:
     for name in list(sys.modules):
         if name == "demo" or name.startswith("demo."):
@@ -232,18 +271,24 @@ def test_generated_package_imports_without_install(
     try:
         package = importlib.import_module("demo")
         assert package.__file__.startswith(str(root))
-        # The examples import their config plus local model, dataset, strategy.
-        model = importlib.import_module("demo.models.tiny")
-        dataset = importlib.import_module("demo.datasets.tiny")
-        strategy = importlib.import_module("demo.strategies.tiny")
-        config = importlib.import_module("demo.config.classification_example")
+        # The local example imports its copied model, dataset, and strategy.
+        model = importlib.import_module("demo.models.my_transformer_class")
+        dataset = importlib.import_module("demo.datasets.my_text_scalar_dataset")
+        strategy = importlib.import_module(
+            "demo.strategies.my_classification_strategy"
+        )
+        builtin_config = importlib.import_module("demo.config.builtin_example")
+        local_config = importlib.import_module("demo.config.local_example")
         tune = importlib.import_module("demo.config.tune")
-        assert model.TinyConfig().n_out == 1
-        assert hasattr(dataset, "TinyScalarDataset")
-        assert hasattr(strategy, "TinyClassificationStrategy")
-        assert config.EPOCHS == 1
+        assert isinstance(local_config.MODEL_CONFIG, model.MyModelConfig)
+        assert hasattr(dataset, "MyTextScalarDataset")
+        assert hasattr(strategy, "MyClassificationStrategy")
+        assert builtin_config.EPOCHS == 1
+        assert local_config.EPOCHS == 1
+        assert builtin_config.MODEL_CONFIG.n_out == 1
+        assert local_config.MODEL_CONFIG.n_out == 1
         assert tune.SWEEPS == {
-            "classification_example": {
+            "builtin_example": {
                 "BATCH_SIZE": [2, 4],
                 "LR": [1e-3, 1e-4],
             }
@@ -260,15 +305,15 @@ def test_generated_tune_spec_validates(
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     root = tmp_path / "demo"
     spec = load_sweep(
-        "classification_example", spec_path=root / "demo" / "config" / "tune.py"
+        "builtin_example", spec_path=root / "demo" / "config" / "tune.py"
     )
     validate_sweep(
-        spec, base_config=root / "demo" / "config" / "classification_example.py"
+        spec, base_config=root / "demo" / "config" / "builtin_example.py"
     )
     assert spec.variables == {"BATCH_SIZE": [2, 4], "LR": [1e-3, 1e-4]}
 
 
-def test_generated_tiny_dataset_supports_inherited_copies(
+def test_generated_local_dataset_supports_inherited_copies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The local dataset keeps the base copy contract and distinct names."""
@@ -280,30 +325,32 @@ def test_generated_tiny_dataset_supports_inherited_copies(
         from neurogen.data.sources import LocalDataSource
 
         importlib.import_module("demo")
-        tiny = importlib.import_module("demo.datasets.tiny")
+        local_dataset = importlib.import_module(
+            "demo.datasets.my_text_scalar_dataset"
+        )
         source = LocalDataSource(base_dir=root / "data", name="example")
 
-        train = tiny.TinyScalarDataset.for_split(
+        train = local_dataset.MyTextScalarDataset.for_split(
             loc="example", split="train", source=source, max_len=8, pad_token_id=258
         )
-        val = tiny.TinyScalarDataset.for_split(
+        val = local_dataset.MyTextScalarDataset.for_split(
             loc="example", split="val", source=source, max_len=8, pad_token_id=258
         )
 
         assert train.config.name == "example_train"
         assert val.config.name == "example_val"
-        # The inherited ``with_config``/``with_window`` copies must rebuild a
-        # ``TinyScalarDataset``, which needs the base constructor intact.
-        assert type(train.with_config(pad=False)) is tiny.TinyScalarDataset
+        # The inherited ``with_config``/``with_window`` copies must rebuild the
+        # local class, which needs the copied constructor intact.
+        assert type(train.with_config(pad=False)) is local_dataset.MyTextScalarDataset
         assert (
             type(train.with_window(t_start=None, t_end=None))
-            is tiny.TinyScalarDataset
+            is local_dataset.MyTextScalarDataset
         )
     finally:
         _clean_demo_modules()
 
 
-def test_generated_tiny_dataset_threads_config_values(
+def test_generated_local_dataset_threads_config_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The local dataset takes max_len/pad_token_id from the experiment config."""
@@ -315,18 +362,20 @@ def test_generated_tiny_dataset_threads_config_values(
         from neurogen.data.sources import LocalDataSource
 
         importlib.import_module("demo")
-        tiny = importlib.import_module("demo.datasets.tiny")
+        local_dataset = importlib.import_module(
+            "demo.datasets.my_text_scalar_dataset"
+        )
         source = LocalDataSource(base_dir=root / "data", name="example")
 
-        dataset = tiny.TinyScalarDataset.for_split(
+        dataset = local_dataset.MyTextScalarDataset.for_split(
             loc="example", split="train", source=source, max_len=4, pad_token_id=7
         )
 
         assert dataset.config.max_len == 4
         assert dataset.config.pad_token_id == 7
         # No module-level copy of the values: the config is the one source.
-        assert not hasattr(tiny, "MAX_LEN")
-        assert not hasattr(tiny, "PAD_TOKEN_ID")
+        assert not hasattr(local_dataset, "MAX_LEN")
+        assert not hasattr(local_dataset, "PAD_TOKEN_ID")
     finally:
         _clean_demo_modules()
 
@@ -340,11 +389,13 @@ def test_generated_classification_example_names_datasets_by_split(
     monkeypatch.syspath_prepend(str(root))
     try:
         importlib.import_module("demo")
-        experiment = importlib.import_module(
-            "demo.experiments.classification_example"
-        )
-        assert experiment._dataset_config(split="train").name == "example_train"
-        assert experiment._dataset_config(split="val").name == "example_val"
+        builtin = importlib.import_module("demo.experiments.builtin_example")
+        local = importlib.import_module("demo.experiments.local_example")
+        for experiment in (builtin, local):
+            assert (
+                experiment._dataset_config(split="train").name == "example_train"
+            )
+            assert experiment._dataset_config(split="val").name == "example_val"
     finally:
         _clean_demo_modules()
 
@@ -361,10 +412,10 @@ def test_generated_example_resolves_its_config_module(
 
         project = find_project(root)
         assert project is not None
-        ref = resolve_experiment("classification_example", project=project)
-        assert ref.config_module == "demo.config.classification_example"
+        ref = resolve_experiment("builtin_example", project=project)
+        assert ref.config_module == "demo.config.builtin_example"
         assert ref.config_path == (
-            root / "demo" / "config" / "classification_example.py"
+            root / "demo" / "config" / "builtin_example.py"
         )
     finally:
         _clean_demo_modules()
