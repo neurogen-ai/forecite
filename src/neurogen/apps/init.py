@@ -146,7 +146,8 @@ involved either: add a module under `__PACKAGE__/models/` and import it.
 
 Experiment settings live in `__PACKAGE__/config/<stem>.py`; each experiment
 imports its own. Override that module for one run with
-`neurogen train ... --config-file path/to/config.py`.
+`neurogen train ... --config path/to/config.py`; `--config` also accepts
+`file://`, `http(s)://`, `s3://`, `mlflow://`, and `-` for standard input.
 
 Sweep plans live in `__PACKAGE__/config/tune.py`. It ships an example
 `builtin_example` sweep over `BATCH_SIZE` and `LR`; declare `SWEEPS`

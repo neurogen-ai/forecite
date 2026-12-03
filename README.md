@@ -88,8 +88,12 @@ checkpoint processor. The contract is in [docs/experiments.md][experiments-doc].
 
 Instance settings, such as batch size, learning rate, and the MLflow experiment
 name, live in `<package>/config/<name>.py`. The generated examples import them
-as `<package>.config.<name>`. `--config-file PATH` overrides that module for one
-run, including the MLflow experiment namespace.
+as `<package>.config.<name>`. `--config` overrides that module for one run,
+including the MLflow experiment namespace. It accepts a local path, `file://`,
+`http(s)://`, `s3://`, `mlflow://<run_id>/<artifact_path>`, or `-` for standard
+input. `--config-file` is removed in 0.9.0 with no alias. HTTP sources can use
+`NEUROGEN_CONFIG_AUTH_HEADER` and `NEUROGEN_CONFIG_AUTH_VALUE`; S3 and MLflow
+use their native credential chains. See [docs/apps.md][apps-doc].
 
 Builtins run with no project:
 

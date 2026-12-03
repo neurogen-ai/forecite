@@ -94,6 +94,99 @@ Shared helpers live in the pipeline common module.
 Code: src/neurogen/training/pipeline/train.py,
 src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.py
 
+## Config sources
+
+`--config` is the one override surface for `train`, `eval`, and `tune`. It
+accepts a local path, a `file://` URI, an HTTP(S) URL, an `s3://` object, an
+`mlflow://<run_id>/<artifact_path>` run artifact, or `-` for standard input.
+`--config-file` is removed in 0.9.0 with no alias. A run without `--config`
+uses the experiment's base config module, read from its installed path. An
+experiment with inline config has no module to pin, so it rejects `--config`.
+
+| Form | Meaning |
+| --- | --- |
+| `path/to/config.py` | local file, resolved relative to the current working directory |
+| `file:///path/to/config.py` | local file URI |
+| `https://host/path` or `http://host/path` | HTTP GET |
+| `s3://bucket/key` | S3-compatible object |
+| `mlflow://<run_id>/<artifact_path>` | MLflow run artifact |
+| `-` | read bytes from standard input |
+
+`neurogen.config.source.resolve_config_source` owns resolution and returns a
+`ConfigSource(data, sha256, scheme, location)`. The module is import-light:
+paths, `file://`, and stdin use the standard library, HTTP uses the standard
+library behind a deferred import, and the S3 and MLflow clients are imported
+inside their resolver branches. `import neurogen.cli` stays free of every
+optional client. The base-config path still goes through
+`config.loader.read_config_bytes`.
+
+The fetched bytes are the `config_override` the container execs and pins under
+`config_module`. They are logged as the `config_override.py` artifact next to
+`experiment.py`. `TrainJob` and `EvalJob` carry `config_source` (the normalised,
+redacted location) and `config_sha256` (the digest of the bytes) as strings, so
+the Modal wire guard keeps rejecting `pathlib` objects.
+
+### Credentials
+
+The resolver does not add a second secret manager. It uses the credentials each
+provider or protocol already uses.
+
+| Source | Credential source |
+| --- | --- |
+| local path, `file://`, `-` | filesystem permissions and standard input |
+| `s3://` | the standard object-store credential chain and endpoint environment |
+| `mlflow://` | existing `MLFLOW_TRACKING_TOKEN` or `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` |
+| `http(s)://` | one optional generic header pair |
+
+For HTTP, set `NEUROGEN_CONFIG_AUTH_HEADER` (header name, default
+`Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value) together. If only
+one is set, resolution fails before any request with an error naming both. The
+header name is not secret; the header value is secret and is never logged. R2
+uses the standard object-store environment, with
+`AWS_ENDPOINT_URL=https://<account>.r2.cloudflarestorage.com` and
+`AWS_REGION=auto`; there is no `r2://` scheme and no `[source.s3]` table in
+0.9.0.
+
+### Fetch venue and provenance
+
+The process that constructs the job fetches the config. Locally that is the CLI
+process. On Modal it is the dispatching client, before `spawn`, so config
+credentials stay out of the image and job payload. In a generic image or on
+Vast the CLI process inside the container fetches, because it is the process
+that builds the job. `tune` running in a container fetches its base config
+once, renders child configs locally, and passes each child a local temporary
+`--config` path.
+
+HTTP follows at most three redirects, never forwards the auth header across an
+origin change, verifies TLS, caps the response at 1 MiB, and retries a GET once
+on a connection error. There is no TLS opt-out flag in 0.9.0. Log lines carry
+the scheme and redacted host/path, never the query string.
+
+`ConfigSource.location` is normalised before it enters a job field, tag, or log
+line:
+
+| Input | `location` |
+| --- | --- |
+| local path or `file://` | absolute `file://` URI |
+| `-` | `stdin` |
+| `http(s)://`, `s3://`, `mlflow://` | normalised URI with query and userinfo removed |
+| base config module | `module:<ref.config_module>` |
+
+Runs are tagged with `config.source` and `config.sha256`, plus `type=train`,
+`type=eval`, or `type=tune`. A sweep's parent carries the base config source and
+digest; each child carries the source and digest of its rendered temporary
+config. An inline-config experiment with no explicit source omits both config
+tags. The digest makes drift visible after a run; there is no `--config-sha256`
+flag and no pre-run pin or signature check in 0.9.0.
+
+The main risk is treating a config artifact as trusted code. It is. A person
+who can write a config artifact can run code in the training container. The
+digest tag identifies accidental drift, not a compromised config store.
+
+Code: src/neurogen/config/source.py, src/neurogen/config/loader.py,
+src/neurogen/config/override.py, src/neurogen/apps/train.py,
+src/neurogen/apps/eval.py, src/neurogen/apps/tune.py
+
 ## Cross-runtime resume and staged data
 
 MLflow artifacts are the canonical checkpoint store. A checkpoint saved on

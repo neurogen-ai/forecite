@@ -210,6 +210,14 @@ or an existing run attached with `--parent-id`. Launches are sequential.
 `--runtime`, `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are
 forwarded to train, and `--compile` is not.
 
+`--config` names the base instance config the sweep reads and splices, using
+the same forms as `train`. Without it, the experiment's imported base config
+is used. A remote base config is fetched once by the tune process; each child
+train process receives a local temporary `--config` path, so it does not refetch
+the base over the network. The parent and sub-parent runs carry the base
+config's `config.source` and `config.sha256` tags, and each child carries the
+source and digest of its rendered temporary config.
+
 The early-stopping flags are validated against the base config and forwarded to
 every launch. They are `--early-stop`, `--early-stop-threshold`,
 `--early-stop-patience`, `--early-stop-mode`, `--early-stop-auto-parent`,
@@ -252,9 +260,12 @@ pass reuses the experiment's own `val_loader` and logs one window as
 `exports/full`.
 
 The experiment file is downloaded from the checkpoint store, so the exact
-training config is reproduced without CLI re-specification. The dataset must
-satisfy the `WindowedDataset` protocol, which the shipped `TextSequenceDataset`
-does. `--no-gpu` forces CPU, and `--clean-up` deletes temp files afterwards.
+training config is reproduced without CLI re-specification. `--config`
+overrides the downloaded experiment's config module for one eval, using the
+same source forms as `train`; without it the base config is used. The dataset
+must satisfy the `WindowedDataset` protocol, which the shipped
+`TextSequenceDataset` does. `--no-gpu` forces CPU, and `--clean-up` deletes temp
+files afterwards.
 
 `--interval-unit` (default `y`) sets the unit of the interval quantity, and
 years are the only unit the pipeline accepts. `--prefix` (default empty)
@@ -303,21 +314,84 @@ experiment's configured processor: local, MLflow store, or S3.
 `--progress/--no-progress` toggles the Rich bars. `--gpu/--no-gpu` selects the
 device.
 
-`--config-file <path>` runs the experiment against a caller-selected instance
-config instead of the base config module. The path is resolved relative to the
-current working directory. For a builtin experiment the base config lives in
-the packaged experiment configs. For a project experiment it lives at
-`<project_root>/<package>/config/<stem>.py`.
+`--config <spec>` runs the experiment against a caller-selected instance config
+instead of the base config module. `--config-file` is removed in 0.9.0; it is
+not kept as a hidden alias. Without `--config`, the base config is used: the
+module the experiment imports, read from its installed path. For a builtin
+experiment that lives in the packaged experiment configs. For a project
+experiment it lives at `<project_root>/<package>/config/<stem>.py`. An
+experiment with inline config has no module to pin, so it rejects `--config`.
 
-The file's bytes are carried on the `TrainJob` and pinned in place of the base
-config module for the run. The experiment file's hardcoded config import
-therefore resolves to them, including the MLflow `experiment_name` when the
-experiment imports it from the config. The file is logged onto the run as the
-`config_override.py` artifact next to `experiment.py`. A path that is not a
-file raises a parameter error.
+| Form | Meaning |
+| --- | --- |
+| `path/to/config.py` | local file, resolved relative to the current working directory |
+| `file:///path/to/config.py` | local file URI |
+| `https://host/path` | HTTP GET |
+| `http://host/path` | HTTP GET |
+| `s3://bucket/key` | S3-compatible object |
+| `mlflow://<run_id>/<artifact_path>` | MLflow run artifact |
+| `-` | read bytes from standard input |
+
+The fetched bytes are carried on the `TrainJob`/`EvalJob` and pinned in place
+of the base config module for the run. The experiment file's hardcoded config
+import therefore resolves to them, including the MLflow `experiment_name` when
+the experiment imports it from the config. The bytes are logged onto the run as
+the `config_override.py` artifact next to `experiment.py`. A local path that is
+not a file raises a parameter error.
 
 This is how `tune` feeds each temp config to its train launches. It also works
-for a one-off run against a hand-written config variant.
+for a one-off run against a hand-written or remote config variant.
+
+#### Config credentials
+
+The resolver stays provider-agnostic at the HTTP layer and does not add a
+second secret manager. Credentials come from the mechanism each provider or
+protocol already uses.
+
+| Source | Credential source |
+| --- | --- |
+| local path, `file://`, `-` | filesystem permissions and standard input |
+| `s3://` | the standard object-store credential chain and endpoint environment |
+| `mlflow://` | existing `MLFLOW_TRACKING_TOKEN` or `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` |
+| `http(s)://` | one optional generic header pair |
+
+For `http(s)://`, set both `NEUROGEN_CONFIG_AUTH_HEADER` (the header name,
+default `Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value, such as
+`Bearer <token>` or an API key). Both variables must be set together. If only
+one is set, resolution fails before any request with an error naming both. The
+header name is not secret; the header value is secret and is never logged.
+
+For Cloudflare R2, use the standard object-store environment:
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`,
+`AWS_REGION` or `AWS_DEFAULT_REGION`, and `AWS_ENDPOINT_URL` or
+`AWS_ENDPOINT_URL_S3`. Set the endpoint to
+`https://<account>.r2.cloudflarestorage.com` and `AWS_REGION=auto`. R2 is not a
+separate `r2://` scheme. A presigned URL needs no header; its query string is
+redacted everywhere and the URL is never echoed on failure.
+
+#### Fetch venue
+
+The process that constructs the job fetches the config, so config credentials
+never enter the image or payload.
+
+| Venue | Fetch location | Reason |
+| --- | --- | --- |
+| local | the CLI process | no extra transport |
+| Modal | the dispatching client, before `spawn` | config credentials stay out of the image and payload |
+| generic image or Vast | the CLI process inside the container | the container is the process that builds the job |
+
+An HTTP GET follows at most three redirects and never forwards the auth header
+across an origin change. The response is capped at 1 MiB, with a 10 second
+connect and 30 second read timeout, and TLS certificates are verified. There is
+no opt-out flag in 0.9.0.
+
+A source location is normalised and redacted before it enters a job, tag, or
+log line. Local paths and `file://` become an absolute `file://` URI, stdin
+becomes `stdin`, and remote URIs drop their query string and userinfo, so a
+presigned URL keeps its path but never its signature. Runs are tagged with the
+dotted provenance tags `config.source` and `config.sha256`, plus `type=train`,
+`type=eval`, or `type=tune`. The digest records drift after a run; no pre-run
+digest check or signature verification runs in 0.9.0.
 
 ### Numerics
 
@@ -420,7 +494,7 @@ message is quoted from the code that writes it.
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |
 | `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |
 | `No experiment file found for run <run_id>` | The run carries no `experiment.py` artifact, so eval cannot rebuild it. | Check the run id, or retrain so the run logs the artifact. |
-| `--config-file needs an experiment that imports a config module; <module> has inline config` | `--config-file` was passed for an experiment that has no config module. | Drop `--config-file`, or use an experiment with a config module. |
+| `--config needs an experiment that imports a config module; <module> has inline config` | `--config` was passed for an experiment that has no config module. | Drop `--config`, or use an experiment with a config module. |
 | `One of 'run-name' or 'run-suffix' must be specified` | `train` got neither `--name` nor `--suffix`. | Pass exactly one of `--name` or `--suffix`. |
 | `Provide a run id` | `eval` ran without `--run-id`. | Pass `--run-id`. |
 | `Provide an epoch to load checkpoint from` | `eval` ran without `--epoch`. | Pass `--epoch`. |
