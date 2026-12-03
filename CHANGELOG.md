@@ -5,7 +5,7 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
-## Unreleased
+## 0.8.0
 
 Multi-class classification, canonical init examples, and config-owned experiment
 names.
@@ -36,11 +36,6 @@ names.
 
 ### Breaking changes
 
-- `Experiment.epochs` is now the absolute final epoch, inclusive. The loop runs
-  `range(start_epoch, epochs + 1)`, so a resume keeps the original final epoch
-  in config instead of setting `epochs` to the remaining count. The epoch
-  progress bar starts with `start_epoch - 1` epochs completed and totals
-  `epochs`.
 - `ThresholdTargetFormater(theta=...)` is replaced by
   `ThresholdTargetFormater(thresholds=[...])`. A binary target is
   `thresholds=[theta]`.
@@ -70,7 +65,7 @@ names.
 - Multi-label targets are not handled by the threshold formatter.
 - The generated example stays binary. The multi-class path is covered by tests.
 
-Record: [plans/releases/0.8.0.md](plans/releases/0.8.0.md)
+Record: [plans/releases/archive/0.8.0.md](plans/releases/archive/0.8.0.md)
 
 ## 0.7.0
 
