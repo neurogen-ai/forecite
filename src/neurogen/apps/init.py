@@ -134,7 +134,8 @@ The experiment modules are wiring only. Change settings in
 `__PACKAGE__/config/local_example.py` instead of editing them. Each config
 declares the dataset kwargs, constructs the model config, optimizer,
 scheduler, and numerics objects, and keeps every scalar setting in an
-uppercase constant.
+uppercase constant. The exception is ``experiment_name``: it stays lowercase
+because the experiment imports it under that name to set the MLflow experiment.
 
 No editable install of this project is needed: `neurogen` discovers it from the
 `neurogen.toml` marker (or the `[tool.neurogen]` table) in this directory or any

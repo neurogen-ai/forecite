@@ -34,9 +34,6 @@ from neurogen.training.tracking import BinaryClassificationTracker
 
 from __PACKAGE__.config.builtin_example import *
 
-# The loader reads this literal from the experiment source before building.
-experiment_name: str = "__PACKAGE__-builtin-example"
-
 # Use the configured seed as the experiment seed. The name is lowercase because
 # the loader reads ``seed`` from the module.
 seed = SEED

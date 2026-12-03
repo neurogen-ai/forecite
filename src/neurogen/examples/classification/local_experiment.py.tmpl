@@ -34,9 +34,6 @@ from __PACKAGE__.datasets.my_text_scalar_dataset import (
 from __PACKAGE__.models.my_transformer_class import MyTransformerClass
 from __PACKAGE__.strategies.my_classification_strategy import MyClassificationStrategy
 
-# The loader reads this literal from the experiment source before building.
-experiment_name: str = "__PACKAGE__-local-example"
-
 # Use the configured seed as the experiment seed. The name is lowercase because
 # the loader reads ``seed`` from the module.
 seed = SEED

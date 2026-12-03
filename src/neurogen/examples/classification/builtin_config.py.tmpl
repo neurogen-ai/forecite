@@ -24,6 +24,10 @@ from neurogen.training.schedulers import WarmupCosineSpec
 # ``neurogen init`` writes ``data/example/data.parquet``.
 SOURCE_NAME = "example"
 
+# MLflow experiment namespace. The experiment imports this name from the
+# config, so changing it redirects every run without editing the experiment.
+experiment_name = "__PACKAGE__-builtin-example"
+
 # Reproducibility seed passed to the experiment.
 SEED = 0
 
