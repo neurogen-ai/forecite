@@ -31,6 +31,28 @@ def _reset_project_override() -> None:
     set_project_override(None)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_mlflow() -> None:
+    """End leaked active runs and restore the tracking URI after each test.
+
+    MLflow's atexit handler terminates any run left active at interpreter
+    shutdown. If a later test has pointed the global tracking URI at an
+    unreachable server, that termination blocks in HTTP retries and makes the
+    whole suite appear to hang after all tests have passed.
+    """
+    import mlflow
+
+    original_uri = mlflow.get_tracking_uri()
+    yield
+    try:
+        if mlflow.active_run() is not None:
+            mlflow.end_run()
+    except Exception:
+        pass
+    finally:
+        mlflow.set_tracking_uri(original_uri)
+
+
 @pytest.fixture
 def env(tmp_path: Path) -> Env:
     """Return an Env with source backends pointing at temp directories."""
