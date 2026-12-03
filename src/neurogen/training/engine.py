@@ -76,7 +76,9 @@ class Engine[T_Batch: _HasBatchSize]:
         self.stop_reason: str | None = None
 
         if progress is not None:
-            self._epoch_task = progress[0].add_task("Epochs", total=experiment.epochs)
+            self._epoch_task = progress[0].add_task(
+                "Epochs", total=experiment.epochs
+            )
             self._train_task = progress[1].add_task(
                 "Train Examples",
                 total=self._total_examples(experiment.train_loader),
@@ -227,12 +229,22 @@ class Engine[T_Batch: _HasBatchSize]:
         strategy = self.experiment.strategy
         last_metrics: dict[str, float] | None = None
 
+        if self._progress is not None:
+            # The epoch bar shows absolute epochs completed, so seed it with
+            # the epochs already covered before this invocation.
+            self._progress[0].update(
+                self._epoch_task,
+                completed=max(
+                    0, min(start_epoch - 1, self.experiment.epochs)
+                ),
+            )
+
         if self._early_stopper is not None:
             # Best-effort cache warm; a failure is only fatal once we need a
             # baseline at the end of an epoch (see below).
             _ = self._early_stopper.prime()
 
-        for epoch in range(start_epoch, start_epoch + self.experiment.epochs):
+        for epoch in range(start_epoch, self.experiment.epochs + 1):
             log_lrs(strategy.scheduler, epoch)
             self.train_epoch(epoch)
             strategy.scheduler_step()
