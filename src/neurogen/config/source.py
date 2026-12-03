@@ -388,12 +388,14 @@ def _mlflow_client(env: Env) -> object:
 
 
 def _strip_userinfo(url: str) -> str:
-    """Drop userinfo from a URL, keeping its query for the actual request."""
+    """Drop userinfo and the client-side fragment from a request URL.
+
+    The query string stays because it can be part of the fetch (a presigned
+    URL); only the provenance copy is redacted.
+    """
     parts = urlsplit(url)
     netloc = _host_netloc(parts)
-    return urlunsplit(
-        (parts.scheme, netloc, parts.path, parts.query, parts.fragment)
-    )
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
 
 
 def _host_netloc(parts: SplitResult) -> str:
