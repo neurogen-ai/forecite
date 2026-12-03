@@ -39,17 +39,23 @@ class CrossEntropyLoss(nn.CrossEntropyLoss):
 
     @override
     def __call__(self, output: CEOutput, batch: CEBatch) -> Tensor:
-        if output.logits.ndim < 1 or output.logits.size(-1) != self.n_classes:
+        """Apply CE to classification logits shaped ``(B, n_classes)``."""
+        if output.logits.ndim != 2 or output.logits.size(-1) != self.n_classes:
             raise ValueError(
-                "CrossEntropyLoss expects logits with a final dimension of "
-                f"n_classes={self.n_classes}; got {tuple(output.logits.shape)}"
+                "CrossEntropyLoss expects classification logits shaped "
+                f"(B, n_classes={self.n_classes}); got "
+                f"{tuple(output.logits.shape)}. Use SequenceCrossEntropyLoss "
+                "for (B, T, n_classes) token logits."
             )
-        logits = output.logits.reshape(-1, self.n_classes).to(dtype=torch.float32)
-        targets = batch.y.reshape(-1)
-        if targets.numel() != logits.size(0):
+
+        targets = batch.y
+        if targets.ndim == 2 and targets.size(-1) == 1:
+            targets = targets.squeeze(-1)
+        if targets.ndim != 1 or targets.size(0) != output.logits.size(0):
             raise ValueError(
-                "CrossEntropyLoss target count must match the flattened logits: "
-                f"logits {tuple(output.logits.shape)}, targets {tuple(batch.y.shape)}"
+                "CrossEntropyLoss targets must have shape (B,) or (B, 1): "
+                f"logits {tuple(output.logits.shape)}, targets "
+                f"{tuple(batch.y.shape)}"
             )
         if torch.is_floating_point(targets) or torch.is_complex(targets):
             raise ValueError(
@@ -58,7 +64,7 @@ class CrossEntropyLoss(nn.CrossEntropyLoss):
             )
 
         loss = self._CELoss(
-            logits,
+            output.logits.to(dtype=torch.float32),
             targets,
             # weight=self.weights,
             ignore_index=self.ignore_index,

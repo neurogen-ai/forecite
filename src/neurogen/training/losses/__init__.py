@@ -3,6 +3,7 @@ from .MAE import MAE
 from .MAE_var import MAE_Var
 from .binary_cross_entropy import BinaryCrossEntropyLoss
 from .cross_entropy import CrossEntropyLoss
+from .sequence_cross_entropy import SequenceCrossEntropyLoss
 from .wasserstein_cross_entropy import WassersteinCrossEntropyLoss
 from .wasserstein_entropy import WassersteinEntropyLoss
 from .wasserstein_loss import WassersteinLoss
@@ -13,6 +14,7 @@ __all__ = [
     "MAE_Var",
     "BinaryCrossEntropyLoss",
     "CrossEntropyLoss",
+    "SequenceCrossEntropyLoss",
     "WassersteinCrossEntropyLoss",
     "WassersteinEntropyLoss",
     "WassersteinLoss",

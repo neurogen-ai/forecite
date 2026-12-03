@@ -16,6 +16,7 @@ from neurogen.data.datasets.types import TokenBatch
 from neurogen.training.losses import (
     BinaryCrossEntropyLoss,
     CrossEntropyLoss,
+    SequenceCrossEntropyLoss,
 )
 from neurogen.training.strategies.classification import ClassificationStrategy
 
@@ -186,9 +187,20 @@ def test_cross_entropy_accepts_class_indices() -> None:
     assert torch.isfinite(loss)
 
 
-def test_cross_entropy_accepts_token_level_logits() -> None:
-    """Regression: (B, T, V) text logits flatten to (B*T, V) class predictions."""
+def test_cross_entropy_rejects_token_level_logits() -> None:
+    """Classification CE must not silently absorb the sequence T axis."""
     loss_fn = CrossEntropyLoss(n_classes=4, ignore_index=0)
+    logits = torch.randn(2, 3, 4, requires_grad=True)
+    targets = torch.tensor([[0, 1, 2], [3, 0, 1]], dtype=torch.long)
+    batch = _loss_batch(targets)
+
+    with pytest.raises(ValueError, match="SequenceCrossEntropyLoss"):
+        loss_fn(SimpleNamespace(logits=logits), batch)
+
+
+def test_sequence_cross_entropy_accepts_token_level_logits() -> None:
+    """Sequence CE flattens (B, T, V) text logits to (B*T, V)."""
+    loss_fn = SequenceCrossEntropyLoss(n_classes=4, ignore_index=0)
     logits = torch.randn(2, 3, 4, requires_grad=True)
     targets = torch.tensor([[0, 1, 2], [3, 0, 1]], dtype=torch.long)
     batch = _loss_batch(targets)
@@ -197,6 +209,23 @@ def test_cross_entropy_accepts_token_level_logits() -> None:
 
     assert loss.ndim == 0
     assert torch.isfinite(loss)
+
+
+def test_sequence_cross_entropy_rejects_classification_logits() -> None:
+    loss_fn = SequenceCrossEntropyLoss(n_classes=3)
+    batch = _loss_batch(torch.tensor([[0], [1], [2]], dtype=torch.long))
+
+    with pytest.raises(ValueError, match="token logits"):
+        loss_fn(SimpleNamespace(logits=torch.zeros(3, 3)), batch)
+
+
+def test_sequence_cross_entropy_rejects_target_shape_mismatch() -> None:
+    loss_fn = SequenceCrossEntropyLoss(n_classes=4, ignore_index=0)
+    logits = torch.randn(2, 3, 4)
+    batch = _loss_batch(torch.zeros(2, 2, dtype=torch.long))
+
+    with pytest.raises(ValueError, match="targets must match"):
+        loss_fn(SimpleNamespace(logits=logits), batch)
 
 
 def test_cross_entropy_rejects_wrong_logit_width() -> None:
@@ -211,7 +240,7 @@ def test_cross_entropy_rejects_target_count_mismatch() -> None:
     loss_fn = CrossEntropyLoss(n_classes=3)
     batch = _loss_batch(torch.tensor([[0], [1]], dtype=torch.long))
 
-    with pytest.raises(ValueError, match="target count"):
+    with pytest.raises(ValueError, match="targets must have shape"):
         loss_fn(SimpleNamespace(logits=torch.zeros(3, 3)), batch)
 
 
