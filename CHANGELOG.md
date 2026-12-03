@@ -7,6 +7,15 @@ migration detail. Pre-0.1 history is in
 
 ## Unreleased
 
+Absolute epoch scheduling.
+
+- **Final epoch**: `Experiment.epochs` is the absolute final epoch, inclusive.
+  `Engine.fit` runs `range(start_epoch, experiment.epochs + 1)`, so a resume
+  keeps the original target instead of treating `epochs` as epochs remaining.
+- **Absolute progress**: the epoch bar is seeded at `start_epoch - 1` and totals
+  `experiment.epochs`, so a resumed run reports absolute progress. Checkpoint
+  and eval intervals still test the absolute epoch.
+
 Config override expansion and normalisation.
 
 - **One config flag**: `train`, `eval`, and `tune` take `--config`, which
@@ -22,8 +31,9 @@ Config override expansion and normalisation.
   credential chains. Header values and URL query strings are never logged.
 - **Provenance**: `TrainJob` and `EvalJob` carry `config_source` and
   `config_sha256`, and runs are tagged with `config.source`, `config.sha256`,
-  and `type=train`, `type=eval`, or `type=tune`. A sweep parent carries the base
-  config provenance; each child carries its rendered temporary config.
+  and `type=train`, `type=eval`, or `type=tune`. A sweep parent and its
+  sub-parents carry the base config provenance; each child carries its rendered
+  temporary config.
 - **Fetch venue**: the process that builds the job fetches the config. Modal
   clients fetch before `spawn`, so config credentials stay out of the image and
   payload; a generic-image container fetches inside the container.
@@ -33,6 +43,11 @@ Config override expansion and normalisation.
 
 ### Breaking changes
 
+- `Experiment.epochs` is the absolute final epoch, inclusive. A caller that
+  previously set `epochs` to the number of epochs remaining after a resume must
+  set it to the final target instead; the old form now stops early.
+- The epoch progress bar starts at `start_epoch - 1` and totals the configured
+  final epoch rather than the number of epochs this invocation runs.
 - `--config-file` is removed. Use `--config` for local paths, URIs, and stdin.
   There is no deprecated alias.
 

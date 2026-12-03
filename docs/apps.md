@@ -214,9 +214,11 @@ forwarded to train, and `--compile` is not.
 the same forms as `train`. Without it, the experiment's imported base config
 is used. A remote base config is fetched once by the tune process; each child
 train process receives a local temporary `--config` path, so it does not refetch
-the base over the network. The parent and sub-parent runs carry the base
-config's `config.source` and `config.sha256` tags, and each child carries the
-source and digest of its rendered temporary config.
+the base over the network. The parent run tune creates and each sub-parent
+carry the base config's `config.source` and `config.sha256` tags, and each
+child carries the source and digest of its rendered temporary config. When
+`--parent-id` attaches the sweep to an existing run, that run keeps its
+existing tags; the sub-parents and children still carry the new provenance.
 
 The early-stopping flags are validated against the base config and forwarded to
 every launch. They are `--early-stop`, `--early-stop-threshold`,
@@ -227,7 +229,8 @@ deleted after each launch.
 
 `--dry-run` prints the resolved run count and every run name, and touches
 nothing. With `--samples N`, each combination gets a sub-parent run and N train
-launches named `samp-1` to `samp-N`. Sample i sets `seed = <base seed> + i`.
+launches named `<combination>-sample-1` to `<combination>-sample-N`. Sample 1
+keeps the base seed; sample i sets `seed = <base seed> + i - 1`.
 Unseeded experiments, whose base config declares `seed = None`, reject
 `--samples > 1`, because replicates that differ only by runtime nondeterminism
 are meaningless. An unknown spec variable or a non-literal assignment fails at
@@ -359,8 +362,8 @@ protocol already uses.
 installed in the environment that fetches the config; the resolver reports a
 clear error when it is missing.
 
-For `http(s)://`, set both `NEUROGEN_CONFIG_AUTH_HEADER` (the header name,
-default `Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value, such as
+For `http(s)://`, set both `NEUROGEN_CONFIG_AUTH_HEADER` (the header name, such
+as `Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value, such as
 `Bearer <token>` or an API key). Both variables must be set together. If only
 one is set, resolution fails before any request with an error naming both. The
 header name is not secret; the header value is secret and is never logged.

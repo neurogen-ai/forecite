@@ -137,7 +137,7 @@ provider or protocol already uses.
 | `mlflow://` | existing `MLFLOW_TRACKING_TOKEN` or `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` |
 | `http(s)://` | one optional generic header pair |
 
-For HTTP, set `NEUROGEN_CONFIG_AUTH_HEADER` (header name, default
+For HTTP, set `NEUROGEN_CONFIG_AUTH_HEADER` (the header name, such as
 `Authorization`) and `NEUROGEN_CONFIG_AUTH_VALUE` (the value) together. If only
 one is set, resolution fails before any request with an error naming both. The
 header name is not secret; the header value is secret and is never logged. R2
@@ -172,10 +172,12 @@ line:
 | base config module | `module:<ref.config_module>` |
 
 Runs are tagged with `config.source` and `config.sha256`, plus `type=train`,
-`type=eval`, or `type=tune`. A sweep's parent carries the base config source and
-digest; each child carries the source and digest of its rendered temporary
-config. An inline-config experiment with no explicit source omits both config
-tags. The digest makes drift visible after a run; there is no `--config-sha256`
+`type=eval`, or `type=tune`. A sweep's parent and sub-parents carry the base
+config source and digest; each child carries the source and digest of its
+rendered temporary config. A sweep attached to an existing run with
+`--parent-id` leaves that run's tags alone; only the sub-parents and children
+carry the new provenance. An inline-config experiment with no explicit source
+omits both config tags. The digest makes drift visible after a run; there is no `--config-sha256`
 flag and no pre-run pin or signature check in 0.9.0.
 
 The main risk is treating a config artifact as trusted code. It is. A person
