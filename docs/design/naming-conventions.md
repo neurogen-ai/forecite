@@ -76,3 +76,30 @@ from the config.
   reuses the cache. The one trap: `truncate_method="drop"` applies `max_len`
   during the build, so the effective limit is recorded separately as
   `drop_max_len` rather than relying on the excluded field.
+
+## Project example names
+
+`neurogen init --examples` writes two classification experiments:
+
+- `builtin_example` uses only builtin components plus its config module.
+- `local_example` uses project copies under `<package>/datasets/`,
+  `<package>/models/`, and `<package>/strategies/`.
+
+Project copies carry the `My` prefix so they cannot shadow the builtin names
+they were copied from. The module name is snake_case and the class name keeps
+the builtin stem:
+
+| Builtin | Project copy |
+|---|---|
+| `TextScalarDataset` | `my_text_scalar_dataset.py` / `MyTextScalarDataset` |
+| `TransformerClass` | `my_transformer_class.py` / `MyTransformerClass` |
+| `ClassificationStrategy` | `my_classification_strategy.py` / `MyClassificationStrategy` |
+
+The copies are full implementations, not subclasses of the builtins. The
+prefix marks them as project code the user is expected to edit. Config module
+names match the experiment stem: `config/builtin_example.py` and
+`config/local_example.py`.
+
+The scaffold does not create `<package>/tokenisers/`. Custom tokenisers live
+there when a project adds one; a new project does not start with an empty
+package directory.
