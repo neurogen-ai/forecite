@@ -185,7 +185,7 @@ def test_resume_reproduces_post_checkpoint_batches() -> None:
     resumed_log: list[tuple[int, list[int], list[int]]] = []
     resumed = _make_experiment(
         dataset=_TruncatingDataset(),
-        epochs=total_epochs - resume_from,
+        epochs=total_epochs,
         seed=seed,
         log=resumed_log,
     )
@@ -197,6 +197,22 @@ def test_resume_reproduces_post_checkpoint_batches() -> None:
     expected_tail = [row for row in reference_log if row[0] > resume_from]
     assert expected_tail
     assert resumed_log == expected_tail
+
+
+def test_epochs_is_the_absolute_final_epoch() -> None:
+    log: list[tuple[int, list[int], list[int]]] = []
+    experiment = _make_experiment(
+        dataset=_TruncatingDataset(),
+        epochs=5,
+        seed=2024,
+        log=log,
+    )
+
+    _ = Engine(experiment=experiment, runtime=None, progress=None).fit(
+        start_epoch=3, run_id="resumed"
+    )
+
+    assert [epoch for epoch, _x, _y in log] == [3, 4, 5]
 
 
 def test_dedicated_generator_keeps_base_seed_off_global_rng() -> None:

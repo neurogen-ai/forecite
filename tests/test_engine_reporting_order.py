@@ -92,15 +92,36 @@ class _CapturingStopper:
         return False
 
 
+class _FakeProgress:
+    def __init__(self) -> None:
+        self.tasks: list[tuple[str, dict[str, Any]]] = []
+        self.updates: list[dict[str, Any]] = []
+        self.advances: list[int] = []
+
+    def add_task(self, description: str, **kwargs: Any) -> int:
+        self.tasks.append((description, kwargs))
+        return len(self.tasks) - 1
+
+    def update(self, task_id: int, **kwargs: Any) -> None:
+        self.updates.append({"task_id": task_id, **kwargs})
+
+    def advance(self, task_id: int, advance: int = 1) -> None:
+        self.advances.append(advance)
+
+    def reset(self, task_id: int, **kwargs: Any) -> None:
+        return None
+
+
 def _make_experiment(
     events: list[str],
     *,
+    epochs: int = 1,
     eval_interval: int = 1,
     checkpoint_interval: int = 1000,
 ) -> SimpleNamespace:
     loader = _FakeLoader()
     return SimpleNamespace(
-        epochs=1,
+        epochs=epochs,
         checkpoint_interval=checkpoint_interval,
         eval_interval=eval_interval,
         train_loader=loader,
@@ -179,6 +200,23 @@ def test_best_tags_include_val_metrics_on_eval_epoch(
     # _log_best runs on the union, so a val metric updates its top.* tag.
     assert tags["top.train_entropy"] == 0.1
     assert tags["top.val_entropy"] == 0.1
+
+
+def test_epoch_progress_uses_absolute_completed_epochs() -> None:
+    events: list[str] = []
+    epoch_bar = _FakeProgress()
+    example_bar = _FakeProgress()
+    engine = Engine(
+        experiment=_make_experiment(events, epochs=5, eval_interval=0),
+        runtime=None,
+        progress=(epoch_bar, example_bar, example_bar),
+    )
+
+    engine.fit(start_epoch=3, run_id="r")
+
+    assert epoch_bar.tasks == [("Epochs", {"total": 5})]
+    assert epoch_bar.updates == [{"task_id": 0, "completed": 2}]
+    assert sum(epoch_bar.advances) == 3
 
 
 def test_eval_epoch_flushes_before_reducing() -> None:
