@@ -24,7 +24,9 @@ names.
   editing the experiment module.
 - **Documentation**: the experiments, data-pipeline, and apps pages, the README,
   and the generated README use `thresholds`, the copied `My*` modules, and the
-  tracker's `n_out`.
+  tracker's `n_out`. The 0.1.0 through 0.7.0 changelog entries are now
+  user-facing summaries, with the full rationale in the linked release
+  records.
 
 ### Breaking changes
 
