@@ -231,9 +231,9 @@ deleted after each launch.
 nothing. With `--samples N`, each combination gets a sub-parent run and N train
 launches named `<combination>-sample-1` to `<combination>-sample-N`. Sample 1
 keeps the base seed; sample i sets `seed = <base seed> + i - 1`.
-Unseeded experiments, whose base config declares `seed = None`, reject
-`--samples > 1`, because replicates that differ only by runtime nondeterminism
-are meaningless. An unknown spec variable or a non-literal assignment fails at
+Unseeded experiments, whose base config declares `seed = None`, reject a sweep,
+because tuned replicates that differ only by runtime nondeterminism are
+meaningless. An unknown spec variable or a non-literal assignment fails at
 load time, before anything launches.
 
 Eval and resume rebuilds re-execute the experiment file against the base
