@@ -15,6 +15,7 @@ argument rather than a config field.
 from __future__ import annotations
 
 import multiprocessing
+from collections.abc import Sequence
 from datetime import date
 from logging import getLogger
 from pathlib import Path
@@ -48,7 +49,10 @@ from neurogen.data.datasets.truncation import (
 )
 from neurogen.data.datasets.types import TokenBatch
 from neurogen.data.formaters.base import Formater
-from neurogen.data.formaters.scalar import cast_scalar_target
+from neurogen.data.formaters.scalar import (
+    ThresholdTargetFormater,
+    cast_scalar_target,
+)
 from neurogen.data.sources import DataSource
 from neurogen.data.tokenisers import load_tokenizer
 from neurogen.utils import component
@@ -152,7 +156,9 @@ class TextScalarDataset(Dataset[TokenBatch]):
     (e.g. ``title abstract_tokens`` produced by the preprocess tokenise step)
     and a target column (``config.y``). Each item's target value is passed
     through ``formatter`` before it becomes the batch ``y``; the default casts
-    it to a ``(1,)`` float tensor. Pair it with ``ClassificationStrategy``.
+    it to a ``(1,)`` float tensor. Pass ``thresholds`` as a convenience for
+    :class:`ThresholdTargetFormater`, which emits a ``(1,)`` ``long`` class
+    index. Pair it with ``ClassificationStrategy``.
     """
 
     config = TextScalarDatasetConfig
@@ -164,11 +170,18 @@ class TextScalarDataset(Dataset[TokenBatch]):
         source: DataSource,
         trunc_seed: int = 0,
         formatter: Formater[Any, Tensor] = cast_scalar_target,
+        thresholds: Sequence[float] | None = None,
     ) -> None:
         super().__init__()
         self.config = config
         self.source = source
         self.trunc_seed = trunc_seed
+        if thresholds is not None:
+            if formatter is not cast_scalar_target:
+                raise ValueError(
+                    f"{config.name}: pass either formatter or thresholds, not both"
+                )
+            formatter = ThresholdTargetFormater(thresholds=thresholds)
         self.formatter = formatter
         # Shared with persistent DataLoader workers so each virtual epoch
         # varies the derived truncation offset without worker RNG capture.
