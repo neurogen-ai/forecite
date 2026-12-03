@@ -202,7 +202,8 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 - A record uses neutral headings from the start: `Release record for vX.Y.Z`,
   `## Changes`, `## Tests`, `## Breaking changes`, `## Known limits`, and
   `## Release mechanics`. Do not use `Planned` or `Shipped` in a heading, and do
-  not carry a `Status:` line.
+  not carry a `Status:` line. Archived records written before this rule keep
+  their headings; apply the neutral form to new and pending records.
 - A record states the window, from the previous tag to the release commit. Each
   change gives what changed, why, the user impact, and the internals. Full
   command and config examples, rationale, private helper names, test inventory,
