@@ -1,4 +1,4 @@
-"""train --config-file flag (v2.6a branch A, commit 4)."""
+"""train --config flag (0.9.0 config override expansion)."""
 
 from __future__ import annotations
 
@@ -10,16 +10,29 @@ from neurogen.apps.train import app
 runner = CliRunner()
 
 
-def test_missing_config_file_path_is_bad_parameter() -> None:
+def test_missing_config_path_is_bad_parameter() -> None:
     result = runner.invoke(
         app,
-        ["--name", "cli-probe", "--config-file", "/nonexistent/config.py"],
+        [
+            "-e",
+            "neurogen:rhae",
+            "--name",
+            "cli-probe",
+            "--config",
+            "/nonexistent/config.py",
+        ],
     )
     assert result.exit_code != 0
     assert "Config file not found" in result.output
 
 
-def test_help_lists_new_early_stop_flags_and_drops_old_ones(
+def test_config_file_flag_is_not_accepted() -> None:
+    result = runner.invoke(app, ["--config-file", "/tmp/config.py"])
+    assert result.exit_code != 0
+    assert "--config-file" in result.output
+
+
+def test_help_lists_config_and_new_early_stop_flags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import typer.rich_utils
@@ -28,6 +41,8 @@ def test_help_lists_new_early_stop_flags_and_drops_old_ones(
     monkeypatch.setattr(typer.rich_utils, "MAX_WIDTH", 240)
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
+    assert "--config" in result.output
+    assert "--config-file" not in result.output
     for flag in (
         "--early-stop",
         "--early-stop-threshold",

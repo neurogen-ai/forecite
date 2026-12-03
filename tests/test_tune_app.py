@@ -7,6 +7,7 @@ import-light module scope. Launch tests follow in the later commits.
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -167,7 +168,7 @@ def _invoke_tune(
 
     def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
         # Capture the temp config's bytes before the finally deletes it.
-        config_file = cmd[cmd.index("--config-file") + 1]
+        config_file = cmd[cmd.index("--config") + 1]
         with open(config_file, "rb") as f:
             launches.append({"cmd": cmd, "config": f.read(), "cwd": cwd})
         import subprocess
@@ -197,10 +198,10 @@ def test_launches_one_train_subprocess_per_combination(
         assert cmd[cmd.index("--project") + 1] == str(sweep_env)
         assert cmd[cmd.index("-e") + 1] == "rhae"
         assert cmd[cmd.index("train")] == "train"
-        assert "--config-file" in cmd
+        assert "--config" in cmd
         assert str(launch["cwd"]) == str(sweep_env)
         # The temp file is deleted after the launch, success or failure.
-        assert not Path(cmd[cmd.index("--config-file") + 1]).exists()
+        assert not Path(cmd[cmd.index("--config") + 1]).exists()
     configs = sorted(launch["config"] for launch in launches)
     assert sum(b"_N_QUERIES = 32" in c for c in configs) == 2
     assert sum(b"_N_QUERIES = 64" in c for c in configs) == 2
@@ -208,6 +209,54 @@ def test_launches_one_train_subprocess_per_combination(
     assert sum(b"_TOP_K = 2" in c for c in configs) == 2
     # Non-swept lines inherit unchanged (AD4 identity clause).
     assert all(b'experiment_name: str = "RetrievalForecast-test"' in c for c in configs)
+
+
+def test_tune_rejects_the_removed_config_file_flag(sweep_env: Path) -> None:
+    import neurogen.cli as main
+
+    result = runner.invoke(
+        main.app, ["-e", "rhae", "tune", "--config-file", "/tmp/config.py"]
+    )
+    assert result.exit_code != 0
+    assert "--config-file" in result.output
+
+
+def test_parent_run_tags_carry_base_config_provenance(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = sweep_env / "tune_app_demo" / "config" / "rhae.py"
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(monkeypatch, fake, launches)
+    assert len(launches) == 4
+    tags = fake.calls[0]["tags"]
+    assert tags["type"] == "tune"
+    assert tags["config.source"] == "module:tune_app_demo.config.rhae"
+    assert tags["config.sha256"] == hashlib.sha256(base.read_bytes()).hexdigest()
+
+
+def test_tune_resolves_a_file_uri_base_config(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = sweep_env / "tune_app_demo" / "config" / "rhae.py"
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch, fake, launches, extra_args=["--config", base.as_uri()]
+    )
+    assert len(launches) == 4
+    tags = fake.calls[0]["tags"]
+    assert tags["type"] == "tune"
+    assert tags["config.source"] == base.resolve().as_uri()
+    assert tags["config.sha256"] == hashlib.sha256(base.read_bytes()).hexdigest()
+    for launch in launches:
+        cmd = launch["cmd"]
+        assert "--config-file" not in cmd
+        config_path = cmd[cmd.index("--config") + 1]
+        assert config_path.endswith(".py")
+        assert not Path(config_path).exists()
+        assert (
+            b"_N_QUERIES = 32" in launch["config"]
+            or b"_N_QUERIES = 64" in launch["config"]
+        )
 
 
 def test_launch_inside_a_project_passes_the_project_root_path(
@@ -412,7 +461,7 @@ def test_temp_file_deleted_when_the_train_launch_fails(
     failed: list[str] = []
 
     def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
-        failed.append(cmd[cmd.index("--config-file") + 1])
+        failed.append(cmd[cmd.index("--config") + 1])
         import subprocess
 
         return subprocess.CompletedProcess(cmd, 1)
@@ -456,8 +505,11 @@ def test_samples_creates_sub_parents_and_named_seed_offset_launches(
     assert len(fake.calls) == 5
     parent_id = fake.calls[0]["run_name"]
     assert parent_id == "tune-rhae"
+    assert fake.calls[0]["tags"]["type"] == "tune"
     for call in fake.calls[1:]:
         assert call["parent_id"] == "run-1"
+        assert call["tags"]["type"] == "tune"
+        assert call["tags"]["config.source"] == "module:tune_app_demo.config.rhae"
         assert call["run_name"] in {
             "_N_QUERIES=32-_TOP_K=1",
             "_N_QUERIES=32-_TOP_K=2",

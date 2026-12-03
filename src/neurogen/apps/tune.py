@@ -42,6 +42,13 @@ def main(
         min=1,
         help="Seed-offset replicates per combination; > 1 needs a seeded base config",
     ),
+    config: str | None = typer.Option(
+        None,
+        "--config",
+        help="Base instance config source the sweep reads: a path, file://, "
+        "http(s)://, s3://, mlflow://<run_id>/<artifact_path>, or - for "
+        "stdin; omit to use the experiment's base config",
+    ),
     progress: bool = typer.Option(
         True,
         "--progress/--no-progress",
@@ -120,6 +127,11 @@ def main(
         read_experiment_name_from_source,
         resolve_experiment,
     )
+    from neurogen.config.source import (
+        base_config_source,
+        resolve_config_source,
+        run_provenance_tags,
+    )
     from neurogen.config.tune_spec import (
         combination_name,
         grid,
@@ -128,6 +140,17 @@ def main(
         validate_sweep,
     )
     from neurogen.runtime.run_lifecycle import create_run
+
+    env = load_env(
+        overrides={
+            k: v
+            for k, v in {
+                "tracking_uri": tracking_uri,
+                "artifact_loc": artifact_loc,
+            }.items()
+            if v is not None
+        }
+    )
 
     root_obj = ctx.find_root().obj
     experiment: str = root_obj["experiment_name"]
@@ -140,24 +163,39 @@ def main(
     ref = experiment_ref(root_obj)
     if ref is None:
         ref = resolve_experiment(experiment_spec, project=project)
-    base = ref.config_path
-    if base is None:
+
+    if config is not None:
+        if ref.config_module is None:
+            raise typer.BadParameter(
+                f"--config needs an experiment that imports a config module; "
+                f"{ref.module!r} has inline config"
+            )
+        try:
+            base = resolve_config_source(config, env=env)
+        except (ValueError, OSError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    elif ref.config_path is not None:
+        base = base_config_source(
+            ref.config_path.read_bytes(), ref.config_module
+        )
+    else:
         raise ValueError(
             f"Experiment {experiment!r} has inline config; tune needs a "
             "module-level instance config to splice sweep values into"
         )
+    base_bytes = base.data
 
     spec = load_sweep(experiment, project=project)
-    validate_sweep(spec, base_config=base)
+    validate_sweep(spec, base_config=base_bytes)
     combos = grid(spec)
     names = [combination_name(combo) for combo in combos]
 
     mlflow_experiment = read_experiment_name_from_source(
-        ref.source.read_bytes(), base.read_bytes()
+        ref.source.read_bytes(), base_bytes
     )
     parent_name = name or f"tune-{experiment}"
 
-    base_seed = _base_seed(base)
+    base_seed = _base_seed(base_bytes)
     if base_seed is None:
         raise ValueError(
             f"{experiment}'s base config declares seed = None (unseeded); "
@@ -185,7 +223,7 @@ def main(
                 patience=early_stop_patience,
                 parent_ids=early_stop_parent_id,
                 run_names=early_stop_run_name,
-                directions=extract_top_directions(base.read_bytes()),
+                directions=extract_top_directions(base_bytes),
                 default_mode=mode,
                 default_selector_metric=selector_metric,
                 auto_parent=early_stop_auto_parent,
@@ -216,16 +254,7 @@ def main(
                     typer.echo(f"  {comb_name}-sample-{i}")
         return
 
-    env = load_env(
-        overrides={
-            k: v
-            for k, v in {
-                "tracking_uri": tracking_uri,
-                "artifact_loc": artifact_loc,
-            }.items()
-            if v is not None
-        }
-    )
+    base_tags = run_provenance_tags("tune", base.location, base.sha256)
     parent_run = (
         parent_id
         if parent_id
@@ -233,6 +262,7 @@ def main(
             env=env,
             experiment_name=mlflow_experiment,
             run_name=parent_name,
+            tags=base_tags,
         )
     )
 
@@ -246,6 +276,7 @@ def main(
                 experiment_name=mlflow_experiment,
                 run_name=run_name,
                 parent_id=parent_run,
+                tags=base_tags,
             )
         for sample in range(1, samples + 1):
             overrides = dict(combo)
@@ -253,7 +284,9 @@ def main(
                 # The base config's seed belongs to sample 1 (no offset);
                 # subsequent replicates offset from it.
                 overrides["seed"] = base_seed + sample - 1
-            config_bytes = render_config(experiment, overrides, base_config=base)
+            config_bytes = render_config(
+                experiment, overrides, base_config=base_bytes
+            )
             fd, tmp_path = tempfile.mkstemp(suffix=".py", prefix="tune-config-")
             try:
                 with os.fdopen(fd, "wb") as f:
@@ -286,7 +319,7 @@ def main(
                     # The run itself carries the combination name (train's
                     # CLI requires a run name; the proposal's auto-naming).
                     cmd += ["--name", run_name]
-                cmd += ["--config-file", tmp_path]
+                cmd += ["--config", tmp_path]
                 cmd += _passthrough(
                     progress,
                     gpu,
@@ -322,9 +355,13 @@ def main(
                 os.unlink(tmp_path)
 
 
-def _base_seed(base_config: Path) -> int | None:
+def _base_seed(base_config: bytes | Path) -> int | None:
     """The literal module-level ``seed`` of the base config (None = unseeded)."""
-    tree = ast.parse(base_config.read_text(encoding="utf-8"))
+    if isinstance(base_config, bytes):
+        source, label = base_config.decode("utf-8"), "<config source>"
+    else:
+        source, label = base_config.read_text(encoding="utf-8"), str(base_config)
+    tree = ast.parse(source)
     for node in tree.body:
         target = value = None
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -342,9 +379,9 @@ def _base_seed(base_config: Path) -> int | None:
             ):
                 return -value.operand.value if isinstance(value.op, ast.USub) else value.operand.value
             raise ValueError(
-                f"{base_config} does not declare a literal module-level ``seed``"
+                f"{label} does not declare a literal module-level ``seed``"
             )
-    raise ValueError(f"{base_config} does not declare a literal module-level ``seed``")
+    raise ValueError(f"{label} does not declare a literal module-level ``seed``")
 
 
 def _passthrough(

@@ -106,11 +106,13 @@ def main(
         "--artifact-loc",
         help="Override artifact storage location",
     ),
-    config_file: Path | None = typer.Option(
+    config: str | None = typer.Option(
         None,
-        "--config-file",
-        help="Instance config file to run against instead of the base "
-        "config (exec-and-pinned for this run; logged as config_override.py)",
+        "--config",
+        help="Instance config source to run against instead of the base "
+        "config: a path, file://, http(s)://, s3://, "
+        "mlflow://<run_id>/<artifact_path>, or - for stdin (exec-and-pinned "
+        "for this run; logged as config_override.py)",
     ),
     early_stop: list[str] = typer.Option(
         [],
@@ -181,14 +183,6 @@ def main(
 
     runtime = build_runtime(runtime_name, env)
 
-    config_override: bytes | None = None
-    if config_file is not None:
-        if not config_file.is_file():
-            raise typer.BadParameter(
-                f"Config file not found: {config_file}"
-            )
-        config_override = config_file.read_bytes()
-
     root_obj = ctx.find_root().obj
     try:
         ref = experiment_ref_from_ctx(root_obj, experiment)
@@ -196,23 +190,41 @@ def main(
         raise typer.BadParameter(str(exc)) from exc
     experiment_name: str = ref.name
 
-    if config_file is not None and ref.config_module is None:
+    if config is not None and ref.config_module is None:
         # An explicit override needs a module to pin; an inline-config
         # experiment has none, so fail loudly rather than ignore the flag.
         raise typer.BadParameter(
-            f"--config-file needs an experiment that imports a config "
+            f"--config needs an experiment that imports a config "
             f"module; {ref.module!r} has inline config"
         )
 
-    # The Modal image no longer bakes instance configs, so the trigger always
-    # carries them in the job payload: an explicit --config-file when given,
-    # otherwise the experiment's base config read from the checkout. An
-    # experiment with inline config (no config module) carries none.
-    if config_override is None:
+    from neurogen.config.source import resolve_config_source, base_config_source
+
+    config_override: bytes | None = None
+    config_source = ""
+    config_sha256 = ""
+    if config is not None:
         try:
-            config_override = read_config_bytes(ref)
+            resolved = resolve_config_source(config, env=env)
+        except (ValueError, OSError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        config_override = resolved.data
+        config_source = resolved.location
+        config_sha256 = resolved.sha256
+    else:
+        # The Modal image no longer bakes instance configs, so the trigger
+        # always carries them in the job payload: an explicit --config when
+        # given, otherwise the experiment's base config read from the
+        # checkout. An experiment with inline config carries none.
+        try:
+            base_bytes = read_config_bytes(ref)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
+        if base_bytes is not None:
+            base = base_config_source(base_bytes, ref.config_module)
+            config_override = base.data
+            config_source = base.location
+            config_sha256 = base.sha256
 
     early_stop_config = None
     if early_stop:
@@ -270,6 +282,8 @@ def main(
         progress=progress,
         env=env,
         config_override=config_override,
+        config_source=config_source,
+        config_sha256=config_sha256,
         early_stop=early_stop_config,
     )
 

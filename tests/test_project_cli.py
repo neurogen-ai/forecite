@@ -10,6 +10,7 @@ call sites share one ``config_override`` identity.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -167,7 +168,7 @@ def test_train_cli_carries_the_builtin_config_identity(
             "train",
             "--name",
             "probe",
-            "--config-file",
+            "--config",
             str(cfg),
         ],
     )
@@ -175,6 +176,8 @@ def test_train_cli_carries_the_builtin_config_identity(
     job = runtime.job
     assert job.config_module == "neurogen.config.experiment_configs.rhae"
     assert job.config_override == cfg.read_bytes()
+    assert job.config_source == cfg.resolve().as_uri()
+    assert job.config_sha256 == hashlib.sha256(cfg.read_bytes()).hexdigest()
     assert job.experiment_name == "rhae"
 
 
@@ -206,6 +209,48 @@ def test_eval_cli_carries_the_builtin_config_identity(
     job = runtime.job
     assert job.config_module == "neurogen.config.experiment_configs.rhae"
     assert job.config_override is not None
+    assert job.config_source == "module:neurogen.config.experiment_configs.rhae"
+    assert job.config_sha256 == hashlib.sha256(job.config_override).hexdigest()
+
+
+def test_eval_cli_accepts_a_config_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _CapturingRuntime()
+    monkeypatch.setattr(
+        "neurogen.runtime.factory.build_runtime", lambda name, env: runtime
+    )
+    cfg = tmp_path / "eval-override.py"
+    cfg.write_text("EPOCHS = 2\n", encoding="utf-8")
+
+    result = runner.invoke(
+        main.app,
+        [
+            "-e",
+            "neurogen:rhae",
+            "eval",
+            "--run-id",
+            "run-1",
+            "--epoch",
+            "0",
+            "--config",
+            str(cfg),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    job = runtime.job
+    assert job.config_module == "neurogen.config.experiment_configs.rhae"
+    assert job.config_override == cfg.read_bytes()
+    assert job.config_source == cfg.resolve().as_uri()
+    assert job.config_sha256 == hashlib.sha256(cfg.read_bytes()).hexdigest()
+
+
+def test_eval_rejects_the_removed_config_file_flag() -> None:
+    result = runner.invoke(
+        main.app, ["-e", "neurogen:rhae", "eval", "--config-file", "/tmp/config.py"]
+    )
+    assert result.exit_code != 0
+    assert "--config-file" in result.output
 
 
 def test_invalid_project_option_is_a_cli_error(
@@ -217,11 +262,11 @@ def test_invalid_project_option_is_a_cli_error(
     assert "not a neurogen project" in result.output
 
 
-def test_config_file_rejected_for_inline_config_experiment(
+def test_config_rejected_for_inline_config_experiment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A project experiment with inline config has no module to pin, so
-    ``--config-file`` fails loudly rather than being ignored."""
+    ``--config`` fails loudly rather than being ignored."""
     (tmp_path / "neurogen.toml").write_text(
         '[project]\npackage = "demo"\n', encoding="utf-8"
     )
@@ -250,7 +295,7 @@ def test_config_file_rejected_for_inline_config_experiment(
             "train",
             "--name",
             "probe",
-            "--config-file",
+            "--config",
             str(cfg),
         ],
     )

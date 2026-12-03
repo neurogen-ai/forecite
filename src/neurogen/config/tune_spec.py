@@ -31,6 +31,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from neurogen.project import Project
 
+# A base config is a file path or its already-fetched source bytes. The tune
+# app resolves remote sources to bytes; the path form stays for local callers.
+ConfigInput = Path | str | bytes
+
 
 def project_tune_path(project: Project) -> Path:
     """The project's sweep spec: ``<root>/<package>/config/tune.py``."""
@@ -132,10 +136,18 @@ def _is_scalar_literal(node: ast.expr) -> bool:
     )
 
 
-def validate_sweep(spec: SweepSpec, *, base_config: Path) -> None:
+def _read_config_source(source: ConfigInput) -> tuple[str, str]:
+    """Return ``(text, label)`` for a path or already-fetched source bytes."""
+    if isinstance(source, bytes):
+        return source.decode("utf-8"), "<config source>"
+    path = Path(source)
+    return path.read_text(encoding="utf-8"), str(path)
+
+
+def validate_sweep(spec: SweepSpec, *, base_config: ConfigInput) -> None:
     """Strict AD4 validation, raising ``ValueError`` before anything launches."""
-    path = base_config
-    assignments = _module_assignments(path.read_text(encoding="utf-8"))
+    source, label = _read_config_source(base_config)
+    assignments = _module_assignments(source)
     names = (
         [name for stage in spec.stages or () for name in stage]
         if spec.stages is not None
@@ -144,12 +156,12 @@ def validate_sweep(spec: SweepSpec, *, base_config: Path) -> None:
     for name in names:
         if name not in assignments:
             raise ValueError(
-                f"sweep variable {name!r} is not a module-level assignment in {path}"
+                f"sweep variable {name!r} is not a module-level assignment in {label}"
             )
         value = assignments[name].value
         if value is None or not _is_scalar_literal(value):
             raise ValueError(
-                f"sweep variable {name!r} in {path} is not a scalar literal "
+                f"sweep variable {name!r} in {label} is not a scalar literal "
                 "(constructed calls and computed expressions cannot be swept)"
             )
 
@@ -185,25 +197,28 @@ def _format_value(value: Any) -> str:
 
 
 def render_config(
-    experiment: str, overrides: dict[str, Any], *, base_config: Path
+    experiment: str, overrides: dict[str, Any], *, base_config: ConfigInput
 ) -> bytes:
     """Splice the swept assignments into the base config text.
 
     Every non-swept line of the base config is inherited unchanged (the AD4
     identity clause); only the swept assignment segments differ.
     """
-    path = base_config
-    source = path.read_text(encoding="utf-8")
+    source, label = _read_config_source(base_config)
     assignments = _module_assignments(source)
     lines = source.splitlines(keepends=True)
     for name, value in overrides.items():
         if name not in assignments:
-            raise ValueError(f"sweep variable {name!r} is not a module-level assignment in {path}")
+            raise ValueError(
+                f"sweep variable {name!r} is not a module-level assignment in {label}"
+            )
         node = assignments[name]
         v = node.value
         assert v is not None
         if v.end_lineno is None or v.end_lineno != v.lineno:
-            raise ValueError(f"cannot splice multi-line assignment {name!r} in {path}")
+            raise ValueError(
+                f"cannot splice multi-line assignment {name!r} in {label}"
+            )
         line = lines[v.lineno - 1]
         lines[v.lineno - 1] = line[: v.col_offset] + _format_value(value) + line[v.end_col_offset :]
     return "".join(lines).encode("utf-8")
