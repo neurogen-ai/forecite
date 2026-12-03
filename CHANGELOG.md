@@ -13,18 +13,24 @@ names.
 - **Multi-class targets**: `ThresholdTargetFormater` takes `thresholds` instead
   of `theta`, and `TextScalarDataset` turns a continuous score into a class
   index.
+- **Classification-only loss**: `CrossEntropyLoss` takes `(B, n_classes)` logits
+  only. Text token logits shaped `(B, T, n_classes)` use the new
+  `SequenceCrossEntropyLoss`, which the builtin text experiments select.
 - **Tracker-owned probabilities**: `ClassificationStrategy` stores
   `{prefix}_logits` and lets the tracker derive probabilities and predictions.
   The task-mode field and the `{prefix}_probs` store are gone.
-- **Canonical init examples**: `neurogen init --examples` copies the package's
-  classification example tree instead of inline string templates, and the
-  scaffold no longer creates `tokenisers/`.
+- **Canonical init examples**: `neurogen init --examples` writes
+  `builtin_example` and `local_example` by copying the package's classification
+  example tree instead of inline string templates, and the scaffold no longer
+  creates `tokenisers/`.
 - **Config-owned experiment name**: an experiment can import `experiment_name`
   from its config, so `--config-file` can redirect the MLflow namespace without
   editing the experiment module.
-- **Documentation**: the experiments, data-pipeline, and apps pages, the README,
-  and the generated README use `thresholds`, the copied `My*` modules, and the
-  tracker's `n_out`. The 0.1.0 through 0.7.0 changelog entries are now
+- **Documentation**: the experiments, apps, and index pages and the READMEs
+  use the `builtin_example` and `local_example` stems and the copied `My*`
+  modules. The training page covers `SequenceCrossEntropyLoss` and logits-owned
+  tracker probabilities, and the data-pipeline page covers `thresholds`
+  producing class indices. The 0.1.0 through 0.7.0 changelog entries are now
   user-facing summaries, with the full rationale in the linked release
   records.
 
@@ -41,6 +47,12 @@ names.
   owns the binary/multiclass distinction.
 - A model, loss, and tracker with mismatched arity now raise at the experiment
   or tracker boundary.
+- `CrossEntropyLoss` rejects `(B, T, n_classes)` token logits. Use
+  `SequenceCrossEntropyLoss` for text sequences.
+- `neurogen.training.tracking.calc_metrics` is removed, with its module. Use the
+  tracker's `calc_metrics` method.
+- The generated experiment stems are now `builtin_example` and `local_example`.
+  `classification_example` and `custom_import_example` are no longer written.
 
 ### Known limits
 
