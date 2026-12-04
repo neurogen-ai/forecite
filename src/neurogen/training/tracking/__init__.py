@@ -5,7 +5,7 @@ from .log_lrs import log_lrs
 from .metric_tracker import MetricTracker
 from .ordinal_regression_tracker import OrdinalRegressionTracker
 from .param_keys import resolve_keys
-from .params import collect_scalars, log_params_guarded
+from .params import collect_scalars, log_params_guarded, log_resolved_batch_sizes
 from .regression_tracker import RegregressionTracker
 from .text_autoencoder_tracker import TextAutoencoderTracker
 from .text_showcase import (
@@ -36,5 +36,6 @@ __all__ = [
     "log_lrs",
     "collect_scalars",
     "log_params_guarded",
+    "log_resolved_batch_sizes",
     "resolve_keys",
 ]

@@ -154,3 +154,42 @@ def test_resolve_batch_size_validates_without_an_optimizer_step() -> None:
     )
     after = [parameter.detach().clone() for parameter in strategy.model.parameters()]
     assert all(torch.equal(left, right) for left, right in zip(before, after))
+
+
+def test_log_resolved_batch_sizes_uses_mutable_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import mlflow
+
+    from neurogen.training.tracking.params import log_resolved_batch_sizes
+
+    recorded: dict[str, str] = {}
+    monkeypatch.setattr(mlflow, "active_run", lambda: object())
+    monkeypatch.setattr(mlflow, "set_tags", recorded.update)
+    log_resolved_batch_sizes(
+        train_loader=SimpleNamespace(batch_size=32),
+        val_loader=SimpleNamespace(batch_size=16),
+    )
+    assert recorded == {
+        "resolved.batch_size_train": "32",
+        "resolved.batch_size_val": "16",
+    }
+
+
+def test_log_resolved_batch_sizes_requires_an_active_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import mlflow
+
+    from neurogen.training.tracking.params import log_resolved_batch_sizes
+
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    with pytest.raises(RuntimeError, match="active MLflow run"):
+        log_resolved_batch_sizes(
+            train_loader=SimpleNamespace(batch_size=32),
+            val_loader=SimpleNamespace(batch_size=16),
+        )

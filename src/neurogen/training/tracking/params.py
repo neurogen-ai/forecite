@@ -252,3 +252,24 @@ def log_params_guarded(params: dict[str, str]) -> None:
         payload[key] = value
     if payload:
         mlflow.log_params(payload)
+
+
+def log_resolved_batch_sizes(*, train_loader: object, val_loader: object) -> None:
+    """Record the loader batch sizes the run actually uses as tags.
+
+    Params carry the declared value (for example ``auto``) and are immutable
+    per run. The resolved values are runtime observations, so they go in tags,
+    which MLflow allows a resumed run to update. Logging them here keeps the
+    declared and resolved values separately searchable.
+    """
+    import mlflow  # lazy so importing this module needs no mlflow
+
+    if mlflow.active_run() is None:
+        raise RuntimeError("log_resolved_batch_sizes requires an active MLflow run")
+    tags: dict[str, str] = {}
+    for name, loader in (("train", train_loader), ("val", val_loader)):
+        batch_size = getattr(loader, "batch_size", None)
+        if isinstance(batch_size, int):
+            tags[f"resolved.batch_size_{name}"] = str(batch_size)
+    if tags:
+        mlflow.set_tags(tags)

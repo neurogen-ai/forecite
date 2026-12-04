@@ -30,7 +30,12 @@ from neurogen.training.pipeline._common import (
     experiment_file,
     model_source_file,
 )
-from neurogen.training.tracking import collect_scalars, log_params_guarded, resolve_keys
+from neurogen.training.tracking import (
+    collect_scalars,
+    log_params_guarded,
+    log_resolved_batch_sizes,
+    resolve_keys,
+)
 
 from dataclasses import dataclass, is_dataclass, replace
 from contextlib import nullcontext
@@ -571,6 +576,10 @@ def run_train_pipeline(
                 resolve_keys(
                     collect_scalars(*compose_train_params(exp, runtime))
                 )
+            )
+            log_resolved_batch_sizes(
+                train_loader=exp.train_loader,
+                val_loader=exp.val_loader,
             )
 
             start_checksum = _model_weight_checksum(exp.model)
