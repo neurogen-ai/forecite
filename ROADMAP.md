@@ -10,6 +10,10 @@ archived at
 
 ## Recently shipped
 
+- **0.11.0: auto batch sizing and epoch timing.** `BATCH_SIZE` and its split
+  variants accept `"auto"`, accumulation is declared as target examples, and
+  each epoch logs `train_s_per_example`. Record:
+  [`plans/releases/archive/0.11.0.md`](plans/releases/archive/0.11.0.md).
 - **0.10.0: project wheels in Modal images.** `neurogen deploy` now builds the
   framework and project wheels and deploys them as one Modal image and app,
   with dependency staging, identity checks, and project experiment loading.
