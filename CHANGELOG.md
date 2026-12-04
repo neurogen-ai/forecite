@@ -5,6 +5,82 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.10.0
+
+Project deployments on Modal images.
+
+- **Auto project deployment**: `neurogen deploy` resolves the project from
+  `neurogen.toml` or a `[tool.neurogen]` table and deploys neurogen plus the
+  project as one image and one Modal app. Deploy outside a project fails, and
+  there is no `--with-project` flag.
+- **Project wheel**: deploy builds the project wheel or accepts
+  `--project-wheel PATH`. Both land at the canonical `<project>/dist/` path,
+  and deploy removes only the current project distribution's previous wheels.
+- **Project manifest**: `pyproject.toml` is authoritative. A missing manifest,
+  build backend, static version, or static dependencies fails before the Modal
+  CLI runs. Base `[project].dependencies` are installed; extras and dependency
+  groups are not.
+- **Local dependencies**: PEP 508 `file:` references and
+  `[tool.uv.sources]` path entries are built recursively into wheels with
+  cycle detection and duplicate-name checks. Editable and git dependencies are
+  rejected by name. `neurogen` and `torch` are excluded from the external layer.
+- **Image layering**: base, pinned torch, external project dependencies, the
+  neurogen wheel, local dependency wheels, then the project wheel. The last two
+  install with `--no-deps`. Every input is copied with
+  `add_local_file(copy=True)`; no project source tree, `config.toml`, or
+  `add_local_dir` copy enters the image.
+- **Image config**: `[runtime.modal]` gains `app_name`, `torch_version`, and
+  `torch_index_url`. A local-tagged torch version such as `+cu124` without an
+  index URL fails with instructions. The resolved Python, torch, CUDA, GPU, and
+  app name are logged at deploy time.
+- **App identity**: the app name resolves from `[runtime.modal].app_name`, then
+  the project distribution name, then `neurogen`. All five dispatch sites use
+  the same resolver, and deploy bakes the resolved name into the shim.
+- **Deployment identity**: train and eval payloads carry the project name,
+  version, and wheel digest. Train refuses a name, version, or digest mismatch
+  before the pipeline starts. Eval warns, continues, and tags the actual
+  identity plus the expected identity when they differ.
+- **Project experiment loading**: the carried experiment artifact executes under
+  its real project module name with `__package__` set, so relative imports
+  resolve against the installed project package. The bytes still come from the
+  artifact.
+- **Scaffolding**: `neurogen init` writes `[runtime.modal]` defaults including
+  `app_name = "<package>"` and adds `dist/` to its gitignore block.
+- **Documentation**: the README, apps, modal-runtime, and custom-code pages
+  describe project deployments, the wheel contract, identity checks, and limits.
+
+### Breaking changes
+
+- `neurogen deploy` now requires a project and always deploys it. There is no
+  standalone builtin deploy.
+- The default Modal app name is the project name, not `forecite-data`.
+- The builtin-only dispatch guard is removed. A project job is checked against
+  the deployed project identity instead.
+- The Modal image carries project code and dependencies. Redeploy after either
+  the framework or the project changes.
+- The project `pyproject.toml` must declare a static version, static
+  dependencies, and a build backend.
+- `dist/` becomes a project build-output directory.
+
+### Known limits
+
+- `uv.lock` is not read. Reproducibility depends on the project's declared
+  dependency constraints.
+- Optional extras and dependency groups are not installed.
+- Editable and git project dependencies are unsupported.
+- Native project dependencies need a compatible Linux wheel or a working build
+  toolchain.
+- A project wheel includes only packaged files. Data files and instance configs
+  are not included unless the project packaging declares them.
+- Eval identity mismatches warn rather than fail, so a stale project can still
+  produce an eval run against code that differs from training.
+- `neurogen.toml` and `config.toml` remain separate.
+- The image builder does not yet produce a generic Docker or OCI artifact. That
+  is 0.11.0.
+
+Record:
+[plans/releases/archive/0.10.0.md](plans/releases/archive/0.10.0.md)
+
 ## 0.9.0
 
 Absolute epoch scheduling.
