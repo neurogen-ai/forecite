@@ -225,8 +225,9 @@ then deploys both as one Modal image and one Modal app. Deploying outside a
 project fails; there is no builtin-only deploy and no `--with-project` flag.
 
 The project `pyproject.toml` is the deploy manifest. It must declare a static
-`[project].name`, static `[project].version`, static
-`[project].dependencies`, and a `[build-system].build-backend`. Only the base
+`[project].name`, static `[project].version`, a non-dynamic
+`[project].dependencies` list (it may be absent), and a
+`[build-system].build-backend`. Only the base
 dependencies are installed: `uv.lock`, optional extras, and dependency groups
 are not read. Local dependencies written as PEP 508 file references or
 `[tool.uv.sources]` path entries are built recursively into wheels; editable and

@@ -61,8 +61,8 @@ Modal app. Deploying outside a project fails. There is no builtin-only deploy
 and no `--with-project` flag.
 
 The project `pyproject.toml` is authoritative. Deploy requires a static
-`[project].name`, static `[project].version`, static
-`[project].dependencies`, and `[build-system].build-backend`. A missing
+`[project].name`, static `[project].version`, a non-dynamic
+`[project].dependencies` list (it may be absent), and `[build-system].build-backend`. A missing
 `pyproject.toml`, missing backend, dynamic version, or dynamic dependency list
 fails before the Modal CLI is invoked. `uv.lock` is not read, and optional
 extras and dependency groups are not installed.

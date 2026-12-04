@@ -17,9 +17,9 @@ Project deployments on Modal images.
   `--project-wheel PATH`. Both land at the canonical `<project>/dist/` path,
   and deploy removes only the current project distribution's previous wheels.
 - **Project manifest**: `pyproject.toml` is authoritative. A missing manifest,
-  build backend, static version, or static dependencies fails before the Modal
-  CLI runs. Base `[project].dependencies` are installed; extras and dependency
-  groups are not.
+  build backend, static version, or dynamic dependencies fails before the
+  Modal CLI runs. Base `[project].dependencies` are installed when present;
+  extras and dependency groups are not.
 - **Local dependencies**: PEP 508 `file:` references and
   `[tool.uv.sources]` path entries are built recursively into wheels with
   cycle detection and duplicate-name checks. Editable and git dependencies are

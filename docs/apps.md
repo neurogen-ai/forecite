@@ -509,8 +509,8 @@ Flags:
 - `--env`, `--tag`, and `--strategy` are forwarded to `modal deploy`.
 
 The project `pyproject.toml` is the deploy manifest. It must declare a static
-`[project].name`, static `[project].version`, static
-`[project].dependencies`, and `[build-system].build-backend`. `uv.lock` is not
+`[project].name`, static `[project].version`, a non-dynamic
+`[project].dependencies` list (it may be absent), and `[build-system].build-backend`. `uv.lock` is not
 read; optional extras and dependency groups are not installed. Direct
 `neurogen` and `torch` entries are excluded because the framework and pinned
 torch are installed explicitly.
@@ -552,7 +552,7 @@ message is quoted from the code that writes it.
 | `neurogen deploy requires a project` | Deploy ran outside a project. | Run it in the project, or pass `--project PATH`. |
 | `Project <path> has no pyproject.toml` | The deploy manifest is missing. | Add a buildable `pyproject.toml` with a `[project]` table, or check the project root. |
 | `has no [build-system].build-backend` | The project declares no build backend. | Add `[build-system]` with `requires` and `build-backend`. |
-| `declares a dynamic version` or `declares dynamic dependencies` | Deploy needs static packaging metadata. | Set a static `[project].version` and `[project].dependencies`. |
+| `declares a dynamic version` or `declares dynamic dependencies` | Deploy needs static packaging metadata. | Set a static `[project].version`; keep `[project].dependencies` a plain list rather than dynamic. |
 | `is a git dependency` or `is editable; editable dependencies are not supported` | The project declares an unsupported local dependency form. | Replace it with a local path dependency or install it another way. |
 | `Wheel <wheel> does not contain the package <package> named in the project marker` | The built or supplied project wheel packages the wrong import name. | Fix the project packaging configuration, or correct the marker package. |
 | `No project wheel for <name> in <dist>` | Train was dispatched before the project was deployed. | Run `neurogen deploy` from the project root. |
