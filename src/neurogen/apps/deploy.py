@@ -242,6 +242,12 @@ def _build_framework_wheel(
             raise typer.BadParameter(str(exc)) from exc
 
     metadata = read_wheel_metadata(built)
+    if normalize_distribution(metadata.name) != "neurogen":
+        raise typer.BadParameter(
+            f"--wheel expects the neurogen framework wheel, but {built.name} "
+            f"provides distribution {metadata.name!r}. Pass a project wheel "
+            "with --project-wheel instead."
+        )
     if metadata.version != __version__:
         raise typer.BadParameter(
             "the deployed container must run the client version: "

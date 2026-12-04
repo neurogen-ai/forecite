@@ -450,6 +450,29 @@ def test_deploy_rejects_dynamic_dependencies(
     assert fake.commands == []
 
 
+def test_deploy_rejects_a_project_wheel_passed_as_the_framework_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    project_wheel = _write_wheel(
+        tmp_path / "prebuilt",
+        name=PROJECT_NAME,
+        version=PROJECT_VERSION,
+        package="demo",
+    )
+    fake = _FakeRun()
+    _install_fake(monkeypatch, fake, modal_binary="/usr/bin/modal")
+
+    result = runner.invoke(
+        cli_app, ["--project", str(root), "deploy", "--wheel", str(project_wheel)]
+    )
+
+    assert result.exit_code != 0
+    assert "--wheel expects the neurogen framework wheel" in result.output
+    assert "--project-wheel" in result.output
+    assert fake.commands == []
+
+
 def test_deploy_rejects_a_framework_wheel_version_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
