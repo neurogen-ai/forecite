@@ -490,11 +490,19 @@ def read_experiment_name_from_source(
     )
 
 
-def _load_module_from_path(module_name: str, path: Path) -> Any:
+def _load_module_from_path(
+    module_name: str, path: Path, *, package: str | None = None
+) -> Any:
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Cannot create module spec for {path}")
     module = importlib.util.module_from_spec(spec)
+    # A project experiment loaded from an artifact file executes under its real
+    # dotted module name. Setting ``__package__`` makes relative imports resolve
+    # against the installed project package while the bytes still come from the
+    # carried/downloaded artifact.
+    if package is not None:
+        module.__package__ = package
     # Register during exec (standard importlib pattern) so introspection by
     # module name works while the module runs, e.g. the train pipeline's
     # module-constants harvest for a freshly loaded experiment file.
@@ -584,14 +592,24 @@ def load_experiment_from_path(
     runtime: RunContext,
     *,
     env: Env,
+    module_name: str | None = None,
 ) -> Experiment[Any]:
-    """Load an experiment module from an arbitrary path (used by eval's
-    downloaded experiment-file artifact).
+    """Load an experiment module from an arbitrary path.
+
+    Used by eval's downloaded experiment-file artifact and train's temporary
+    copy of the carried experiment bytes. A project experiment passes its real
+    dotted ``module_name`` so the artifact executes with the installed project
+    package identity (``__package__``) and relative imports resolve. Builtin and
+    path-based experiments omit it and keep the artifact module name.
     """
     if not path.exists():
         raise FileNotFoundError(f"Experiment file not found: {path}")
 
-    module_name = f"neurogen.experiments._artifact.{path.stem}"
-    module = _load_module_from_path(module_name, path)
+    package = None
+    if module_name is not None:
+        package = module_name.rpartition(".")[0] or None
+    else:
+        module_name = f"neurogen.experiments._artifact.{path.stem}"
+    module = _load_module_from_path(module_name, path, package=package)
 
     return _validate_and_build(module, "Experiment file", " build()", runtime, env)

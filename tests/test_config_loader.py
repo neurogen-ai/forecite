@@ -8,6 +8,7 @@ validate experiment_name, build, and the Experiment return value.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,35 @@ class TestLoadExperimentFromPath:
             match=r"^Experiment file build\(\) must return an Experiment instance$",
         ):
             load_experiment_from_path(module, RUNTIME, env=ENV)
+
+    def test_module_name_sets_the_artifact_module_identity(self, tmp_path: Path):
+        """A carried project artifact executes under its real dotted name."""
+        module = tmp_path / "stub.py"
+        module.write_text(_make_stub_module_text(build_returns="stub"))
+        key = "demo.experiments.stub"
+        sys.modules.pop(key, None)
+        try:
+            load_experiment_from_path(
+                module, RUNTIME, env=ENV, module_name=key
+            )
+            loaded = sys.modules[key]
+            assert loaded.__name__ == key
+            assert loaded.__package__ == "demo.experiments"
+            assert Path(loaded.__file__).resolve() == module.resolve()
+        finally:
+            sys.modules.pop(key, None)
+
+    def test_no_module_name_keeps_the_artifact_identity(self, tmp_path: Path):
+        module = tmp_path / "stub.py"
+        module.write_text(_make_stub_module_text(build_returns="stub"))
+        key = "neurogen.experiments._artifact.stub"
+        sys.modules.pop(key, None)
+        try:
+            load_experiment_from_path(module, RUNTIME, env=ENV)
+            loaded = sys.modules[key]
+            assert loaded.__package__ == "neurogen.experiments._artifact"
+        finally:
+            sys.modules.pop(key, None)
 
 
 class TestLoadExperiment:
