@@ -298,8 +298,9 @@ def test_duplicate_names_from_different_roots_fail(tmp_path: Path) -> None:
 def _fake_builder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_build(source_root: Path, out_dir: Path) -> Path:
         name = read_project_manifest(source_root).name
+        filename = name.replace("-", "_")
         return _write_wheel(
-            Path(out_dir) / f"{name}-0.1.0-py3-none-any.whl",
+            Path(out_dir) / f"{filename}-0.1.0-py3-none-any.whl",
             name=name,
             version="0.1.0",
             packages=(source_root.name,),

@@ -10,6 +10,7 @@ Modal account.
 from __future__ import annotations
 
 import contextlib
+import logging
 import zipfile
 from dataclasses import replace
 from datetime import datetime
@@ -399,11 +400,104 @@ def test_run_eval_accepts_a_project_experiment_and_warns_without_a_wheel(
         env=_env(tmp_path),
     )
 
-    result = mr.ModalRuntime(env=_env(tmp_path), project="p").run_eval(job)
+    with caplog.at_level(logging.WARNING, logger=mr.logger.name):
+        result = mr.ModalRuntime(env=_env(tmp_path), project="p").run_eval(job)
 
     assert result.run_id == "eval-1"
     assert "Run `neurogen deploy`" in caplog.text
     assert created[0]["tags"]["type"] == "eval"
+
+
+def test_run_eval_records_expected_project_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\n', encoding="utf-8"
+    )
+    (root / "pyproject.toml").write_text(
+        "[build-system]\n"
+        'build-backend = "setuptools.build_meta"\n'
+        "[project]\n"
+        'name = "demo"\n'
+        'version = "0.1.0"\n',
+        encoding="utf-8",
+    )
+    _use_project(monkeypatch, root)
+    expected = mr.ProjectIdentity(
+        name="demo", version="0.2.0", sha256="b" * 64
+    )
+    monkeypatch.setattr(
+        mr, "_training_run_project_identity", lambda *a, **k: expected
+    )
+    created: list[dict[str, object]] = []
+
+    class _Call:
+        object_id = "fc-eval"
+
+    class _Method:
+        def spawn(self, job: object) -> _Call:
+            return _Call()
+
+    class _Instance:
+        @property
+        def eval(self) -> _Method:
+            return _Method()
+
+    class _Cls:
+        @staticmethod
+        def from_name(app_name: str, name: str) -> type[_Instance]:
+            return _Instance()
+
+    monkeypatch.setattr(mr.modal, "Cls", _Cls)
+    monkeypatch.setattr(mr.modal, "enable_output", contextlib.nullcontext)
+    monkeypatch.setattr(
+        "neurogen.runtime.run_lifecycle.create_run",
+        lambda **kwargs: created.append(kwargs) or "eval-1",
+    )
+    job = EvalJob(
+        run_id="run-1",
+        epoch=1,
+        start_date=datetime(2024, 1, 1),
+        interval=1,
+        module_name="demo.experiments.example",
+        builtin=False,
+        env=_env(tmp_path),
+        project_name="demo",
+        project_version="0.1.0",
+        project_sha256="a" * 64,
+    )
+
+    mr.ModalRuntime(env=_env(tmp_path), project="p").run_eval(job)
+
+    tags = created[0]["tags"]
+    assert tags["project.version"] == "0.1.0"
+    assert tags["project.expected_name"] == "demo"
+    assert tags["project.expected_version"] == "0.2.0"
+    assert tags["project.expected_sha256"] == "b" * 64
+
+
+def test_training_run_project_identity_warns_when_tags_absent(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import mlflow.tracking
+
+    class _Run:
+        class data:  # noqa: N801 - mirror the MLflow object shape
+            tags: dict[str, str] = {}
+
+    class _Client:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def get_run(self, run_id: str) -> _Run:
+            return _Run()
+
+    monkeypatch.setattr(mlflow.tracking, "MlflowClient", _Client)
+    with caplog.at_level(logging.WARNING, logger=mr.logger.name):
+        assert mr._training_run_project_identity("http://mlflow", "run-1") is None
+    assert "carries no project tags" in caplog.text
 
 
 def test_container_eval_checks_project_identity_without_raising(
