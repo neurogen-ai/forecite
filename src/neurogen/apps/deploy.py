@@ -29,9 +29,9 @@ from neurogen import __version__
 from neurogen.config.env import load_modal_runtime_section
 from neurogen.image import (
     ProjectWheels,
+    build_local_dependency_wheels,
     build_project_wheels,
     build_wheel,
-    discover_dependency_closure,
     distribution_source_root,
     normalize_distribution,
     read_project_manifest,
@@ -265,8 +265,8 @@ def _project_wheels(
             canonical = stage_project_wheel(project, project_wheel)
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-        _local, external = discover_dependency_closure(project)
-        return ProjectWheels(project=canonical, external=external)
+        local, external = build_local_dependency_wheels(project)
+        return ProjectWheels(project=canonical, local=local, external=external)
     try:
         return build_project_wheels(project)
     except ValueError as exc:
