@@ -71,7 +71,8 @@ def _is_oom(error: BaseException) -> bool:
     arrives as ``MemoryError`` and is not always recoverable, but catching it
     here lets the search try a smaller batch before the process dies.
     """
-    for module in (torch, getattr(torch, "cuda", None), getattr(torch, "mps", None)):
+    backends = (torch, getattr(torch, "cuda", None), getattr(torch, "mps", None))
+    for module in backends:
         if module is None:
             continue
         oom_type = getattr(module, "OutOfMemoryError", None)
@@ -283,7 +284,9 @@ def resolve_batch_size(
 
     upper = len(dataset)  # type: ignore[arg-type]
     split = "train" if training else "val"
-    logger.info("auto batch size: probing %s split up to %d examples", split, upper)
+    logger.info(
+        "auto batch size: probing %s split up to %d examples", split, upper
+    )
 
     def probe(size: int) -> None:
         logger.debug("auto batch size: probing %s batch_size=%d", split, size)
@@ -296,5 +299,7 @@ def resolve_batch_size(
         )
 
     resolved = find_largest_batch_size(probe, upper=upper)
-    logger.info("auto batch size: %s split resolved batch_size=%d", split, resolved)
+    logger.info(
+        "auto batch size: %s split resolved batch_size=%d", split, resolved
+    )
     return resolved
