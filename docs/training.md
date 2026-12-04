@@ -115,10 +115,12 @@ is fixed at construction.
 Resolution takes the first `n` examples from the dataset, collates them with
 the loader's collate function, and runs one real step at each candidate size.
 Training probes run forward, backward, and an optimizer step. Validation
-probes run a no-grad forward and loss. The probe saves and restores model,
-optimizer, RNG, and train/eval mode around every attempt. Device memory is
-cleared before each attempt and after the selected size is found, so a failed
-or successful probe does not leave cached allocations for the main run.
+probes run a no-grad forward and loss. The probe snapshots model, optimizer,
+RNG, and train/eval mode before it materialises the candidate batch, then
+restores that state around every attempt. This also restores global RNG used
+by dataset indexing or collation. Device memory is cleared before each attempt
+and after the selected size is found, so a failed or successful probe does not
+leave cached allocations for the main run.
 
 Expected memory failures are quiet: `torch.cuda.OutOfMemoryError`,
 `MemoryError`, and runtime errors naming an allocation failure such as
@@ -134,7 +136,8 @@ target and the derived accumulation steps keep the effective batch exact.
 Candidates are tried largest first. The first one that completes a probe
 establishes the upper bound, then the next smaller divisor is selected as a
 fixed one-candidate headroom margin. If the smallest candidate also fails, its
-original exception is re-raised unchanged with the full traceback.
+original exception is re-raised with the full traceback; earlier unexpected
+failures are attached to it as notes.
 
 If restoring model, optimizer, RNG, or mode state fails after a probe, the
 failure is fatal rather than treated as another batch-size failure. The
