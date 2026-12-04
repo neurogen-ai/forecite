@@ -26,7 +26,11 @@ from typing import Any
 import typer
 
 from neurogen import __version__
-from neurogen.config.env import load_modal_runtime_section
+from neurogen.config.env import (
+    load_env,
+    load_modal_runtime_section,
+    modal_runtime_config,
+)
 from neurogen.image import (
     ProjectWheels,
     build_local_dependency_wheels,
@@ -39,6 +43,7 @@ from neurogen.image import (
     resolve_app_name,
     stage_project_wheel,
     wheel_sha256,
+    wheel_version,
 )
 from neurogen.project import Project, resolve_project
 from neurogen.runtime.modal_env import (
@@ -134,15 +139,6 @@ def render_shim(
         "from neurogen.runtime.modal_runtime import app  # noqa: E402,F401\n"
     )
     return "".join(lines)
-
-
-def wheel_version(wheel: Path) -> str:
-    """Return the version recorded in a wheel's core metadata.
-
-    Kept as a thin compatibility wrapper; wheel inspection lives in
-    :mod:`neurogen.image.wheels` for 0.10.0.
-    """
-    return read_wheel_metadata(wheel).version
 
 
 def token_env() -> dict[str, str]:
@@ -340,6 +336,10 @@ def main(
         manifest = read_project_manifest(project)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    try:
+        modal_runtime_config(load_env())
+    except ValueError as exc:
+        raise typer.BadParameter(f"Invalid [runtime.modal] settings: {exc}") from exc
     configured_app_name = _configured_app_name()
     app_name = resolve_app_name(configured_app_name, project.distribution_name)
 
