@@ -286,7 +286,7 @@ class Engine[T_Batch: _HasBatchSize]:
         for epoch in range(start_epoch, self.experiment.epochs + 1):
             log_lrs(strategy.scheduler, epoch)
             train_seconds = self.train_epoch(epoch)
-            self._log_train_s_per_example(epoch, train_seconds)
+            self._log_train_examples_per_second(epoch, train_seconds)
             strategy.scheduler_step()
 
             # Checkpoint after the optimizer and scheduler step and before the
@@ -374,23 +374,23 @@ class Engine[T_Batch: _HasBatchSize]:
         self._log_best_tags()
         return last_metrics
 
-    def _log_train_s_per_example(
+    def _log_train_examples_per_second(
         self, epoch: int, train_seconds: float | None
     ) -> None:
-        """Log per-epoch training seconds per example to MLflow.
+        """Log per-epoch training examples per second to MLflow.
 
-        The denominator is the training sampler length, not a per-batch sum:
+        The numerator is the training sampler length, not a per-batch sum:
         experiments keep batches aligned with the sampler (including virtual
         epochs), and counting inside the hot loop is not worth the cost.
         """
-        if train_seconds is None:
+        if train_seconds is None or train_seconds <= 0:
             return
         examples = self._total_examples(self.experiment.train_loader)
         if examples <= 0:
             return
         mlflow.log_metric(
-            "train_s_per_example",
-            train_seconds / examples,
+            "train_examples_per_second",
+            examples / train_seconds,
             step=epoch,
             synchronous=False,
         )

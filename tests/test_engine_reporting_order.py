@@ -163,7 +163,7 @@ def test_train_metrics_logged_before_eval(monkeypatch: pytest.MonkeyPatch) -> No
     assert logged == [{"train_entropy": 0.1}, {"val_entropy": 0.1}]
 
 
-def test_train_s_per_example_logged_from_batch_loop(
+def test_train_examples_per_second_logged_from_batch_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
@@ -188,8 +188,31 @@ def test_train_s_per_example_logged_from_batch_loop(
 
     # Eight sampler examples; 0.4 s of timed training work.
     assert logged == [
-        ("train_s_per_example", pytest.approx(0.05), 1, False)
+        ("train_examples_per_second", pytest.approx(20.0), 1, False)
     ]
+
+
+def test_train_examples_per_second_skips_zero_duration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    logged: list[tuple[str, float, int, bool]] = []
+    ticks = iter([100.0, 100.0])
+    monkeypatch.setattr(engine_module, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(
+        engine_module.mlflow,
+        "log_metric",
+        lambda name, value, *, step, synchronous: logged.append(
+            (name, value, step, synchronous)
+        ),
+    )
+
+    engine = Engine(
+        experiment=_make_experiment(events), runtime=None, progress=None
+    )
+    engine.fit(start_epoch=1, run_id="r")
+
+    assert logged == []
 
 
 def test_early_stop_sees_train_and_val_metrics(

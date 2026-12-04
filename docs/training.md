@@ -24,7 +24,7 @@ then runs this per epoch, in order:
 2. `train_epoch()` - tell an epoch-aware dataset which virtual epoch it is
    (`Dataset.set_epoch`), then iterate `experiment.train_loader`, calling
    `strategy.training_step(batch)` per batch. The batch loop is timed and
-   `train_s_per_example` is logged directly to MLflow at the epoch step
+   `train_examples_per_second` is logged directly to MLflow at the epoch step
 3. `strategy.scheduler_step()`
 4. Checkpoint every `experiment.checkpoint_interval` epochs: model + optimizer +
    scheduler state dicts plus the main-process RNG state (`torch` CPU/CUDA,
@@ -43,14 +43,15 @@ target, not the number of epochs left to run. Checkpoint and eval intervals are
 checked against the absolute epoch (`epoch % interval == 0`), so they keep the
 original schedule's phase rather than restarting the interval at resume.
 
-The `train_s_per_example` timer starts after the loader iterator is created and
-its first batch is fetched, so epoch 1 does not include DataLoader worker
-startup. It stops after the last training step and a device sync, before
-`flush_metrics()`, reporting, checkpointing, or eval. The denominator is the
-training sampler length; experiments keep batches aligned with the sampler,
-including virtual epochs. The metric is performance data, so it is logged
-beside the tracker's metrics rather than added to the reported/early-stop dict
-(or `top.*` best tags).
+The `train_examples_per_second` timer starts after the loader iterator is
+created and its first batch is fetched, so epoch 1 does not include DataLoader
+worker startup. It stops after the last training step and a device sync, before
+`flush_metrics()`, reporting, checkpointing, or eval. Throughput is calculated
+as the training sampler length divided by the timed batch-loop seconds. It is
+not derived from `len(train_loader)` and does not use batch size. Experiments
+keep batches aligned with the sampler, including virtual epochs. The metric is
+performance data, so it is logged beside the tracker's metrics rather than
+added to the reported/early-stop dict (or `top.*` best tags).
 
 It returns the final epoch's reported metrics, or `None` when no epochs ran.
 That dict is the union of the epoch's train and val reports, and the train

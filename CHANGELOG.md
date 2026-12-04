@@ -5,6 +5,28 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.11.2
+
+Readable epoch throughput metric.
+
+- **Metric rename**: the per-epoch timing metric is now
+  `train_examples_per_second` instead of `train_s_per_example`. Its value is
+  training sampler examples divided by the timed batch-loop seconds.
+- **Zero-duration guard**: no throughput metric is logged when the timed
+  interval is zero or the loader has no examples.
+
+### Behavior changes
+
+- Runs before 0.11.2 log `train_s_per_example`; runs from 0.11.2 log
+  `train_examples_per_second`. The old values remain in MLflow but are not
+  comparable with the new key.
+- The timer window, sampler-length example count, epoch step, and asynchronous
+  logging behaviour are unchanged.
+- There are no configuration or API breaking changes.
+
+Record:
+[plans/releases/archive/0.11.2.md](plans/releases/archive/0.11.2.md)
+
 ## 0.11.1
 
 Auto batch probe hardening.
