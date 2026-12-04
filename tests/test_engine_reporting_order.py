@@ -136,6 +136,7 @@ def _make_experiment(
 @pytest.fixture(autouse=True)
 def _silence(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine_module, "log_lrs", lambda *a, **k: None)
+    monkeypatch.setattr(engine_module.mlflow, "log_metric", lambda *a, **k: None)
     monkeypatch.setattr(engine_module.mlflow, "set_tag", lambda *a, **k: None)
 
 
@@ -160,6 +161,35 @@ def test_train_metrics_logged_before_eval(monkeypatch: pytest.MonkeyPatch) -> No
     assert train_log < events.index("validation_step")
     # Each phase logs only its own keys: the clear between them holds.
     assert logged == [{"train_entropy": 0.1}, {"val_entropy": 0.1}]
+
+
+def test_train_s_per_example_logged_from_batch_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    logged: list[tuple[str, float, int, bool]] = []
+    ticks = iter([100.0, 100.4])
+    monkeypatch.setattr(engine_module, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(
+        engine_module.mlflow,
+        "log_metric",
+        lambda name, value, *, step, synchronous: logged.append(
+            (name, value, step, synchronous)
+        ),
+    )
+
+    engine = Engine(
+        experiment=_make_experiment(events), runtime=None, progress=None
+    )
+    # The denominator is the sampler length, even when it differs from the
+    # fake loader's dataset length.
+    engine.experiment.train_loader.sampler = range(8)
+    engine.fit(start_epoch=1, run_id="r")
+
+    # Eight sampler examples; 0.4 s of timed training work.
+    assert logged == [
+        ("train_s_per_example", pytest.approx(0.05), 1, False)
+    ]
 
 
 def test_early_stop_sees_train_and_val_metrics(
