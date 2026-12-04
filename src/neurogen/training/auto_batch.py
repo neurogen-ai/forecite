@@ -341,7 +341,7 @@ def find_largest_batch_size(
             index += 1
             continue
 
-        selected = candidates[index + 1] if index < smallest else size
+        selected = candidates[index] if index < smallest else size
         _log_unexpected_failures(unexpected)
         _clear_memory()
         return selected
