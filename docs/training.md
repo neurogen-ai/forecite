@@ -116,27 +116,37 @@ Resolution takes the first `n` examples from the dataset, collates them with
 the loader's collate function, and runs one real step at each candidate size.
 Training probes run forward, backward, and an optimizer step. Validation
 probes run a no-grad forward and loss. The probe saves and restores model,
-optimizer, RNG, and train/eval mode around every attempt. Any exception from a
-candidate shrinks the search to the next smaller divisor. If the smallest
-candidate also fails, its original exception propagates unchanged with the full
-traceback.
+optimizer, RNG, and train/eval mode around every attempt. Device memory is
+cleared before each attempt and after the selected size is found, so a failed
+or successful probe does not leave cached allocations for the main run.
+
+Expected memory failures are quiet: `torch.cuda.OutOfMemoryError`,
+`MemoryError`, and runtime errors naming an allocation failure such as
+`CUBLAS_STATUS_ALLOC_FAILED` are logged at debug level without a traceback.
+Any other exception is logged at warning level with its full traceback and
+collected into one summary at the end of resolution, then the search tries the
+next smaller divisor.
 
 Auto candidates are the divisors of `batch_size_max` between
 `batch_size_auto_base` (default 16) and that maximum. The experiment passes
 `ACCUMULATION_EXAMPLES` as `batch_size_max`, so every candidate divides the
 target and the derived accumulation steps keep the effective batch exact.
-Candidates are tried largest first and the first one that completes a probe
-wins. Each failed candidate and its traceback are logged at warning level; the
-candidate list and the selected size are logged at info level.
+Candidates are tried largest first. The first one that completes a probe
+establishes the upper bound, then the next smaller divisor is selected as a
+fixed one-candidate headroom margin. If the smallest candidate also fails, its
+original exception is re-raised unchanged with the full traceback.
+
+If restoring model, optimizer, RNG, or mode state fails after a probe, the
+failure is fatal rather than treated as another batch-size failure. The
+candidate list and selected size are logged at info level.
 
 `ACCUMULATION_EXAMPLES` must be at least 16 (the default
 `batch_size_auto_base`) and have a divisor at or above that base. The generated
 configs default it to 1, so setting `BATCH_SIZE` to `"auto"` without raising the
 accumulation target fails before training.
 
-There is no throughput tuning and no headroom margin: padded or truncated
-sequences bound memory, so the largest batch that completes a step is the value
-the run keeps.
+There is no throughput tuning. The one-candidate step-down is a fixed safety
+margin, not a second probe; the step-down candidate is not re-probed.
 
 The declared constant stays `auto` in the MLflow params, while the resolved
 loader sizes are written to the mutable `resolved.batch_size_train` and
