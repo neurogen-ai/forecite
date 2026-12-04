@@ -123,6 +123,11 @@ def read_wheel_metadata(wheel: Path) -> WheelMetadata:
     )
 
 
+def wheel_version(wheel: Path) -> str:
+    """Return the version recorded in a wheel's core metadata."""
+    return read_wheel_metadata(wheel).version
+
+
 def wheel_sha256(wheel: Path) -> str:
     """Return the SHA-256 digest of a wheel file."""
     digest = hashlib.sha256()
@@ -252,4 +257,5 @@ __all__ = [
     "read_wheel_metadata",
     "wheel_contains_package",
     "wheel_sha256",
+    "wheel_version",
 ]

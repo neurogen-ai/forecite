@@ -29,6 +29,7 @@ from neurogen.image.wheels import (
     read_wheel_metadata,
     wheel_contains_package,
     wheel_sha256,
+    wheel_version,
 )
 
 __all__ = [
@@ -53,4 +54,5 @@ __all__ = [
     "stage_project_wheel",
     "wheel_contains_package",
     "wheel_sha256",
+    "wheel_version",
 ]
