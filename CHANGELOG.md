@@ -5,6 +5,59 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## Unreleased
+
+Runtime batch sizing and epoch timing.
+
+- **Auto batch size**: `BATCH_SIZE`, `BATCH_SIZE_TRAIN`, and `BATCH_SIZE_VAL`
+  accept `"auto"`. The run probes the largest divisor of
+  `ACCUMULATION_EXAMPLES` at or above 16, restoring model and optimizer state
+  after each attempt, and resolves train and validation separately.
+- **Accumulation target**: `StrategyConfig.accumulation_examples` replaces
+  `accumulation_steps`. The strategy derives the step count after the batch
+  size is resolved, and an explicit non-divisible batch size logs a warning.
+- **Resolved batch tags**: the declared `auto` stays in the params, while
+  `resolved.batch_size_train` and `resolved.batch_size_val` record the sizes
+  the loaders actually use.
+- **Epoch timing**: `train_s_per_example` records batch-loop seconds per
+  training sampler example at each epoch step. Device work is synchronised
+  before the clock is read.
+- **Deploy preflight**: an explicit `--wheel` is validated before the Modal
+  token check, so a project wheel passed by mistake fails without auth.
+- **Modal dispatch**: project train jobs read the experiment name from the
+  carried source, and Modal class handles are normalised before spawning.
+- **Documentation and plans**: the training and experiment pages cover auto
+  sizing, accumulation examples, and timing. A custom DataLoader plan is added,
+  and the planned image and data records move to 0.12.0 through 0.14.0.
+
+### Breaking changes
+
+- `StrategyConfig(accumulation_steps=...)` is removed. Use
+  `accumulation_examples` instead.
+- Project config constants `ACC_STEPS` and `ACCUMULATION_STEPS` are removed.
+  Rename them to `ACCUMULATION_EXAMPLES`.
+- Auto batch size with the default `ACCUMULATION_EXAMPLES = 1` fails because
+  the target must be at least 16 and have a divisor at or above 16.
+
+### Known limits
+
+- The probe uses only the first `n` examples, so a later batch with a different
+  shape can still exceed memory.
+- Auto selects only divisors of `ACCUMULATION_EXAMPLES`. A target with no
+  divisor at or above 16 fails before training.
+- Auto does not tune throughput or reserve headroom. It keeps the largest
+  candidate that completes one probe step.
+- OOM recovery depends on the backend exception or an `out of memory` message.
+  A CPU host `MemoryError` may not leave the process healthy.
+- `train_s_per_example` is not total epoch time. It excludes loader startup,
+  metric draining, reporting, checkpointing, and eval.
+- The timing denominator is the sampler length, not a per-batch sum.
+- The generic Docker or OCI image artifact moves to 0.12.0.
+- Auto resolution still lives in each experiment `build` function. Moving it
+  into a custom DataLoader is a later feature plan.
+
+Record: [plans/releases/0.11.0.md](plans/releases/0.11.0.md)
+
 ## 0.10.0
 
 Project deployments on Modal images.
