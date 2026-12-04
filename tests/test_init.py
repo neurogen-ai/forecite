@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,34 @@ def test_init_manifest_declares_the_package(
     assert 'package = "demo"' in pyproject
 
 
+def test_generated_config_declares_modal_runtime_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``config.toml`` carries the 0.10.0 Modal app and torch inputs."""
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    data = tomllib.loads(
+        (tmp_path / "demo" / "config.toml").read_text(encoding="utf-8")
+    )
+    modal = data["runtime"]["modal"]
+    assert modal["app_name"] == "demo"
+    assert modal["torch_version"] == "2.6.0+cu124"
+    assert modal["torch_index_url"] == "https://download.pytorch.org/whl/cu124"
+    # The project marker and machine config remain separate files.
+    assert (tmp_path / "demo" / "neurogen.toml").is_file()
+    assert (tmp_path / "demo" / "config.toml").is_file()
+
+
+def test_current_directory_config_uses_the_sanitised_package_as_app_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "my-proj"
+    root.mkdir()
+    result = _init(root, monkeypatch=monkeypatch)
+    assert result.exit_code == 0, result.output
+    data = tomllib.loads((root / "config.toml").read_text(encoding="utf-8"))
+    assert data["runtime"]["modal"]["app_name"] == "my_proj"
+
+
 def test_init_without_name_initialises_the_current_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -126,7 +155,15 @@ def test_gitignore_covers_config_and_runtime_dirs(
     lines = (tmp_path / "demo" / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "demo/config/*.py" in lines
     assert "!demo/config/__init__.py" in lines
-    for entry in ("mlflow.db*", "mlruns/", "artifacts/", "data/", ".temp/", "logs/"):
+    for entry in (
+        "mlflow.db*",
+        "mlruns/",
+        "artifacts/",
+        "data/",
+        ".temp/",
+        "logs/",
+        "dist/",
+    ):
         assert entry in lines
 
 
