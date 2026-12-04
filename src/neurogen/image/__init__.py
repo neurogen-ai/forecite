@@ -19,6 +19,7 @@ from neurogen.image.dependencies import (
     normalize_distribution,
     requirement_name,
 )
+from neurogen.image.identity import BUILTIN_APP_NAME, resolve_app_name
 from neurogen.image.manifest import ProjectManifest, read_project_manifest
 from neurogen.image.wheels import (
     WheelMetadata,
@@ -30,6 +31,7 @@ from neurogen.image.wheels import (
 )
 
 __all__ = [
+    "BUILTIN_APP_NAME",
     "LocalDependency",
     "ProjectManifest",
     "ProjectWheels",
@@ -43,6 +45,7 @@ __all__ = [
     "find_project_wheel",
     "normalize_distribution",
     "read_project_manifest",
+    "resolve_app_name",
     "read_wheel_metadata",
     "requirement_name",
     "stage_project_wheel",
