@@ -272,8 +272,7 @@ modal.FunctionCall.from_id("<function-call-id>").get()
 
 The image contains the framework and the project. Redeploy after changing
 either `neurogen` or project code. Missing package data fails when the dataset
-or experiment is imported, not silently at image build time. A generic Docker
-or OCI image artifact is planned for 0.12.0.
+or experiment is imported, not silently at image build time.
 
 ## Documentation
 

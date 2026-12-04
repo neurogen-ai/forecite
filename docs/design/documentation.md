@@ -118,6 +118,9 @@ Rules for the README:
   reference table in full.
 - The Documentation section links the index and the changelog only. The index
   owns the list of individual pages.
+- **No planned features.** Agents writing the README or `docs/` must not
+  mention planned or future features. Forward-looking work belongs in
+  `plans/features/` and `plans/releases/`.
 - Each section can be read without the others.
 - No `<details>` blocks. PyPI may not render them.
 
