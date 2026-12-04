@@ -54,8 +54,11 @@ def read_project_manifest(project: Project | str | Path) -> ProjectManifest:
     root = _root(project)
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
+        # Keep the diagnostic phrase before the project path: Rich wraps long
+        # CLI errors at the terminal width, and a path-prefixed message can
+        # split "no pyproject.toml" across lines in deploy output.
         raise ValueError(
-            f"Project {root} has no pyproject.toml. A 0.10.0 Modal deploy "
+            f"no pyproject.toml in project {root}; a 0.10.0 Modal deploy "
             "needs a buildable Python package with a [project] table."
         )
     try:
