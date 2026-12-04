@@ -158,8 +158,12 @@ def test_find_largest_batch_size_rejects_a_maximum_below_the_minimum() -> None:
 
 def test_expected_probe_failure_whitelist() -> None:
     assert auto_batch._is_expected_probe_failure(MemoryError())
+    assert auto_batch._is_expected_probe_failure(torch.cuda.OutOfMemoryError())
     assert auto_batch._is_expected_probe_failure(
         RuntimeError("CUBLAS_STATUS_ALLOC_FAILED")
+    )
+    assert auto_batch._is_expected_probe_failure(
+        RuntimeError("CUDNN_STATUS_ALLOC_FAILED")
     )
     assert auto_batch._is_expected_probe_failure(
         RuntimeError("CUDA error: out of memory")
@@ -275,7 +279,7 @@ def test_resolve_batch_size_requires_a_maximum_for_auto() -> None:
 
 def test_resolve_batch_size_rejects_a_maximum_below_the_base() -> None:
     strategy = _FakeStrategy()
-    with pytest.raises(ValueError, match="below batch_size_auto_base"):
+    with pytest.raises(ValueError, match="below minimum"):
         resolve_batch_size(
             configured="auto",
             dataset=_TensorDataset(64),
@@ -283,6 +287,29 @@ def test_resolve_batch_size_rejects_a_maximum_below_the_base() -> None:
             training=True,
             batch_size_max=8,
         )
+
+
+def test_resolve_batch_size_restores_rng_consumed_by_the_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _RngDataset(_TensorDataset):
+        def __getitem__(self, index: int) -> torch.Tensor:
+            _ = torch.rand(1)
+            return self.data[index]
+
+    monkeypatch.setattr(auto_batch, "_clear_memory", lambda: None)
+    strategy = _FakeStrategy()
+    dataset = _RngDataset(64)
+    torch.manual_seed(1234)
+    before = torch.get_rng_state()
+    resolve_batch_size(
+        configured="auto",
+        dataset=dataset,
+        strategy=strategy,
+        training=True,
+        batch_size_max=32,
+    )
+    assert torch.equal(torch.get_rng_state(), before)
 
 
 def test_resolve_batch_size_restores_model_weights() -> None:
