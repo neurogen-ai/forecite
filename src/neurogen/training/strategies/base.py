@@ -57,6 +57,8 @@ class Strategy(Protocol[T_Batch]):
 
     def set_nan_diagnostics(self, enabled: bool) -> None: ...
 
+    def set_batch_size(self, batch_size: int) -> None: ...
+
     def scheduler_step(self) -> None: ...
 
     def load_optimizer_state(
@@ -85,7 +87,10 @@ class StrategyConfig(BaseModel):
     stream: InstanceOf[StreamContext] | InstanceOf[nullcontext[None]]
     device: torch.device  # type: ignore[reportMissingTypeArgument]
     examples_per_epoch: int
-    accumulation_steps: int = 1
+    # Target examples per optimizer step. The strategy derives
+    # ``accumulation_steps = accumulation_examples // batch_size`` once the
+    # experiment resolves its batch size.
+    accumulation_examples: int = 1
     numerics: NumericsConfig = NumericsConfig()
     # Qualitative generated-text panel settings. ``None`` (the default) leaves
     # existing runs and param collection unchanged; text strategies fall back
@@ -119,7 +124,11 @@ class BaseStrategy(ABC, Generic[T_Batch]):
         # The injected context hides the real stream (``StreamContext.stream``
         # on CUDA, absent on ``nullcontext``); keep it for ``stream_sync``.
         self._cuda_stream = getattr(config.stream, "stream", None)
-        self.accumulation_steps = config.accumulation_steps
+        self.accumulation_examples = config.accumulation_examples
+        # Until the experiment resolves a batch size, one batch is one
+        # optimizer step. ``set_batch_size`` replaces this with the derived
+        # value; the probe only needs a working step, not the final count.
+        self.accumulation_steps = 1
         self.examples_per_epoch = config.examples_per_epoch
 
         self.optimizer, self.scheduler = self.configure_optimizers()
@@ -290,6 +299,32 @@ class BaseStrategy(ABC, Generic[T_Batch]):
     def close(self) -> None:
         """Release strategy-owned resources (default: nothing to release)."""
         self.nan_inspector.remove_hooks()
+
+    def set_batch_size(self, batch_size: int) -> None:
+        """Derive the accumulation step count from the resolved batch size.
+
+        ``accumulation_examples`` is the target number of examples per
+        optimizer step. When the target is at least one batch, floor division
+        keeps the effective batch at or below it. A target smaller than the
+        batch clamps to one step. A non-divisible pair logs a warning because
+        the effective batch then drifts from the declared value.
+        """
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        self.accumulation_steps = max(1, self.accumulation_examples // batch_size)
+        effective = batch_size * self.accumulation_steps
+        if (
+            self.accumulation_examples >= batch_size
+            and self.accumulation_examples % batch_size
+        ):
+            logger.warning(
+                "accumulation_examples=%d is not divisible by batch_size=%d; "
+                "using %d accumulation steps for an effective batch of %d",
+                self.accumulation_examples,
+                batch_size,
+                self.accumulation_steps,
+                effective,
+            )
 
     def scheduler_step(self) -> None:
         """Advance the learning-rate scheduler once per epoch."""

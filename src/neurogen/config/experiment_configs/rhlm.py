@@ -44,7 +44,9 @@ TOKENISER_NAME = "builtin:single_byte_level"
 # run start. Auto resolves before the DataLoader is built.
 BATCH_SIZE_TRAIN = 2
 BATCH_SIZE_VAL = 2
-ACC_STEPS = 1
+# Target examples per optimizer step. The strategy derives the step
+# count from this and the resolved batch size.
+ACCUMULATION_EXAMPLES = 1
 
 SUBSAMPLE: int | None = 1_000
 TRAIN_SAMPLES_PER_EPOCH = 64

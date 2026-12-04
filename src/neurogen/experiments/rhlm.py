@@ -82,7 +82,7 @@ def build(
             scheduler_spec=SCHEDULER_SPEC,
             stream=stream_context,
             device=device,
-            accumulation_steps=ACC_STEPS,
+            accumulation_examples=ACCUMULATION_EXAMPLES,
             examples_per_epoch=len(train_dataset),
         )
     )
@@ -100,6 +100,7 @@ def build(
         strategy=strategy,
         training=False,
     )
+    strategy.set_batch_size(batch_size_train)
 
     train_loader = DataLoader(
         train_dataset,

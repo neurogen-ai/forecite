@@ -120,6 +120,12 @@ loader sizes are written to the mutable `resolved.batch_size_train` and
 `resolved.batch_size_val` tags. On resume, a different resolved size updates
 the tags instead of trying to overwrite an immutable param.
 
+Accumulation is configured as `ACCUMULATION_EXAMPLES`, the target examples per
+optimizer step. After the batch size is resolved, `strategy.set_batch_size`
+derives `accumulation_steps = accumulation_examples // batch_size`, with a
+minimum of one. A non-divisible pair logs a warning and uses the floored
+effective batch.
+
 Code: src/neurogen/training/auto_batch.py
 
 ## Config sources
@@ -270,8 +276,8 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
 
 - **`StrategyConfig`** - Pydantic model with `extra="forbid"`. It declares what
   every strategy gets: model, loss_fn, tracker, optimizer spec, scheduler spec,
-  CUDA stream, device, `examples_per_epoch`, `accumulation_steps` (default 1),
-  `showcase`, and `numerics`. `NumericsConfig` carries the compute dtype, the
+  CUDA stream, device, `examples_per_epoch`, `accumulation_examples`
+  (default 1), `showcase`, and `numerics`. `NumericsConfig` carries the compute dtype, the
   optional fp32 precision and reduced-precision reduction flags, and the
   autocast policy. Runtime values like device are injected, and
   experiment-relevant values come from the experiment module.
@@ -295,8 +301,8 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
 
 Its training step stashes targets in the tracker and moves the batch to device
 under the CUDA stream. It then runs the forward, computes the loss, and divides
-by `accumulation_steps`. The optimizer steps every `accumulation_steps` batches,
-or at the last partial step of the epoch. The forward and loss run inside
+by the derived `accumulation_steps`. The optimizer steps every
+`accumulation_steps` batches, or at the last partial step of the epoch. The forward and loss run inside
 `numerics_context()`, so autocast is explicitly disabled unless the run enables
 it. The detached logits go into the tracker; the per-batch loss is also logged
 as `train_loss-batch`. Validation steps run under `torch.no_grad()` and the

@@ -43,7 +43,9 @@ VOCAB_SIZE = 259
 # run start. Auto resolves before the DataLoader is built.
 BATCH_SIZE_TRAIN = 2
 BATCH_SIZE_VAL = 2
-ACC_STEPS = 1
+# Target examples per optimizer step. The strategy derives the step
+# count from this and the resolved batch size.
+ACCUMULATION_EXAMPLES = 1
 
 D_MODEL = 32
 D_HIDDEN = D_MODEL * 2

@@ -56,7 +56,7 @@ class StrategyConfigStub:
     optimizer_spec: OptimizerSpecStub = field(default_factory=OptimizerSpecStub)
     scheduler_spec: SchedulerSpecStub = field(default_factory=SchedulerSpecStub)
     examples_per_epoch: int = 14853
-    accumulation_steps: int = 2
+    accumulation_examples: int = 2
     numerics: NumericsConfig = field(default_factory=NumericsConfig)
 
 
@@ -243,7 +243,7 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "eta_min",
         "milestones",
         "examples_per_epoch",
-        "accumulation_steps",
+        "accumulation_examples",
         "matmul_fp32_precision",
         "cudnn_fp32_precision",
         "cudnn_conv_fp32_precision",
@@ -315,7 +315,7 @@ def test_strategy_and_runtime_roots_emit_resolved_scalars():
     assert resolved["lr"] == "0.0003"
     assert resolved["weight_decay"] == "0.01"
     assert resolved["examples_per_epoch"] == "14853"
-    assert resolved["accumulation_steps"] == "2"
+    assert resolved["accumulation_examples"] == "2"
     # Unset precision fields render as TORCH DEFAULT, and the torch build
     # they resolve against is logged alongside them.
     assert resolved["matmul_fp32_precision"] == "TORCH DEFAULT"

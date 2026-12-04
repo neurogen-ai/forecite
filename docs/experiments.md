@@ -132,7 +132,7 @@ def build(runtime, env):
         optimizer_spec=AdamWSpec(lr=1e-3, weight_decay=1e-3),
         scheduler_spec=WarmupCosineSpec(milestones=(0,), ...),
         stream=stream_context, device=device,
-        accumulation_steps=1,
+        accumulation_examples=1,
         examples_per_epoch=len(train_ds),
         numerics=NUMERICS,
     ))

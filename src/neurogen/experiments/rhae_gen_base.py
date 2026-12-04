@@ -88,7 +88,7 @@ def build(
             scheduler_spec=SCHEDULER_SPEC,
             stream=stream_context,
             device=device,
-            accumulation_steps=ACC_STEPS,
+            accumulation_examples=ACCUMULATION_EXAMPLES,
             examples_per_epoch=len(train_sampler),
             numerics=NUMERICS,
             showcase=ShowcaseConfig(
@@ -101,14 +101,23 @@ def build(
         )
     )
 
+    batch_size_train = resolve_batch_size(
+        configured=BATCH_SIZE_TRAIN,
+        dataset=train_dataset,
+        strategy=strategy,
+        training=True,
+    )
+    batch_size_val = resolve_batch_size(
+        configured=BATCH_SIZE_VAL,
+        dataset=val_dataset,
+        strategy=strategy,
+        training=False,
+    )
+    strategy.set_batch_size(batch_size_train)
+
     train_loader = DataLoader(
         train_dataset,
-        batch_size=resolve_batch_size(
-            configured=BATCH_SIZE_TRAIN,
-            dataset=train_dataset,
-            strategy=strategy,
-            training=True,
-        ),
+        batch_size=batch_size_train,
         num_workers=NUM_WORKERS,
         prefetch_factor=4,
         persistent_workers=True,
@@ -119,12 +128,7 @@ def build(
     )
     val_loader = DataLoader(
         val_dataset,
-        batch_size=resolve_batch_size(
-            configured=BATCH_SIZE_VAL,
-            dataset=val_dataset,
-            strategy=strategy,
-            training=False,
-        ),
+        batch_size=batch_size_val,
         num_workers=NUM_WORKERS,
         prefetch_factor=4,
         persistent_workers=True,

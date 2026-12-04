@@ -231,7 +231,7 @@ def test_non_finite_loss_does_not_step_the_optimizer() -> None:
             stream=nullcontext(),
             device=torch.device("cpu"),
             examples_per_epoch=2,
-            accumulation_steps=1,
+            accumulation_examples=1,
         )
     )
     strategy.start_epoch(epoch=1)

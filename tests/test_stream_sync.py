@@ -69,7 +69,7 @@ def _stub_config(stream: object) -> SimpleNamespace:
         tracker=object(),
         device=torch.device("cpu"),
         stream=stream,
-        accumulation_steps=1,
+        accumulation_examples=1,
         examples_per_epoch=1,
         numerics=NumericsConfig(),
         nan_diagnostics=False,

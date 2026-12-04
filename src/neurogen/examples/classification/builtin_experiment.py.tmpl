@@ -78,7 +78,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
             scheduler_spec=SCHEDULER_SPEC,
             stream=nullcontext(),
             device=device,
-            accumulation_steps=ACCUMULATION_STEPS,
+            accumulation_examples=ACCUMULATION_EXAMPLES,
             examples_per_epoch=len(train_dataset),
             numerics=NUMERICS,
         )
@@ -98,6 +98,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
         training=False,
         collate_fn=collate_token_batches,
     )
+    strategy.set_batch_size(batch_size_train)
     train_loader = DataLoader(
         train_dataset,
         batch_size=batch_size_train,

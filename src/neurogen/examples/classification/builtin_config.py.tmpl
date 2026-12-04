@@ -52,7 +52,9 @@ EPOCHS = 1
 BATCH_SIZE = 2
 EVAL_INTERVAL = 1
 CHECKPOINT_INTERVAL = 0
-ACCUMULATION_STEPS = 1
+# Target examples per optimizer step. The strategy derives the step
+# count from this and the resolved batch size.
+ACCUMULATION_EXAMPLES = 1
 
 # Model shape. ``D_HIDDEN`` is the feed-forward width inside a block.
 D_MODEL = 16
