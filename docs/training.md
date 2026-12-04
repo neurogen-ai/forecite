@@ -116,15 +116,18 @@ Resolution takes the first `n` examples from the dataset, collates them with
 the loader's collate function, and runs one real step at each candidate size.
 Training probes run forward, backward, and an optimizer step. Validation
 probes run a no-grad forward and loss. The probe saves and restores model,
-optimizer, RNG, and train/eval mode around every attempt. A recoverable OOM
-shrinks the search; any other exception propagates.
+optimizer, RNG, and train/eval mode around every attempt. Any exception from a
+candidate shrinks the search to the next smaller divisor. If the smallest
+candidate also fails, its original exception propagates unchanged with the full
+traceback.
 
 Auto candidates are the divisors of `batch_size_max` between
 `batch_size_auto_base` (default 16) and that maximum. The experiment passes
 `ACCUMULATION_EXAMPLES` as `batch_size_max`, so every candidate divides the
 target and the derived accumulation steps keep the effective batch exact.
-Candidates are tried largest first and the first one that does not OOM wins.
-The candidate list and the selected size are logged at info level.
+Candidates are tried largest first and the first one that completes a probe
+wins. Each failed candidate and its traceback are logged at warning level; the
+candidate list and the selected size are logged at info level.
 
 `ACCUMULATION_EXAMPLES` must be at least 16 (the default
 `batch_size_auto_base`) and have a divisor at or above that base. The generated

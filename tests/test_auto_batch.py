@@ -84,12 +84,18 @@ def test_find_largest_batch_size_returns_the_maximum_when_it_fits() -> None:
     assert calls == [64]
 
 
-def test_find_largest_batch_size_raises_when_no_divisor_fits() -> None:
-    def probe(size: int) -> None:
-        raise RuntimeError("CUDA out of memory")
+def test_find_largest_batch_size_reraises_the_smallest_failure() -> None:
+    calls: list[int] = []
 
-    with pytest.raises(RuntimeError, match="no divisor"):
+    def probe(size: int) -> None:
+        calls.append(size)
+        raise RuntimeError(f"probe failed at {size}")
+
+    with pytest.raises(RuntimeError, match="probe failed at 16") as exc_info:
         find_largest_batch_size(probe, maximum=32, minimum=16)
+
+    assert calls == [32, 16]
+    assert exc_info.value.__traceback__ is not None
 
 
 def test_find_largest_batch_size_rejects_a_maximum_below_the_minimum() -> None:
@@ -100,12 +106,16 @@ def test_find_largest_batch_size_rejects_a_maximum_below_the_minimum() -> None:
         find_largest_batch_size(probe, maximum=8, minimum=16)
 
 
-def test_find_largest_batch_size_propagates_non_oom_errors() -> None:
-    def probe(size: int) -> None:
-        raise ValueError("bad batch")
+def test_find_largest_batch_size_retries_after_non_oom_errors() -> None:
+    calls: list[int] = []
 
-    with pytest.raises(ValueError, match="bad batch"):
-        find_largest_batch_size(probe, maximum=64, minimum=16)
+    def probe(size: int) -> None:
+        calls.append(size)
+        if size > 20:
+            raise ValueError(f"bad batch at {size}")
+
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 16
+    assert calls == [64, 32, 16]
 
 
 def test_resolve_batch_size_passes_an_integer_through() -> None:

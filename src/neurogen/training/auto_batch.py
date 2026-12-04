@@ -3,8 +3,8 @@
 The probe runs one real training or validation step for each candidate batch
 size. The first ``n`` examples are taken from the dataset, collated with the
 loader's collate function, and moved through the strategy's normal device and
-numerics path. A CUDA (or other recoverable) OOM tries the next smaller
-candidate; any other exception propagates.
+numerics path. Any exception tries the next smaller candidate. If the smallest
+candidate also fails, its original exception propagates with the full traceback.
 
 Candidates are divisors of ``batch_size_max`` between ``batch_size_auto_base``
 and that maximum. Handing the accumulation examples in as ``batch_size_max``
@@ -67,26 +67,6 @@ class _ProbeState:
 def is_auto_batch_size(value: object) -> bool:
     """True when ``value`` requests runtime resolution."""
     return value == AUTO_BATCH_SIZE
-
-
-def _is_oom(error: BaseException) -> bool:
-    """True for a recoverable out-of-memory error.
-
-    CUDA exposes a dedicated exception. Some backends (MPS, older torch
-    builds) only raise ``RuntimeError("... out of memory ...")``. CPU host OOM
-    arrives as ``MemoryError`` and is not always recoverable, but catching it
-    here lets the search try a smaller batch before the process dies.
-    """
-    backends = (torch, getattr(torch, "cuda", None), getattr(torch, "mps", None))
-    for module in backends:
-        if module is None:
-            continue
-        oom_type = getattr(module, "OutOfMemoryError", None)
-        if isinstance(oom_type, type) and isinstance(error, oom_type):
-            return True
-    if isinstance(error, MemoryError):
-        return True
-    return isinstance(error, RuntimeError) and "out of memory" in str(error).lower()
 
 
 def _clear_memory() -> None:
@@ -235,9 +215,12 @@ def find_largest_batch_size(
 ) -> int:
     """Find the largest divisor of ``maximum`` at or above ``minimum`` that fits.
 
-    Candidates are tried largest first. The first one whose probe does not OOM
+    Candidates are tried largest first. The first one whose probe completes
     wins, so the effective batch stays exactly ``maximum`` when the caller
-    passes the accumulation examples as ``maximum``.
+    passes the accumulation examples as ``maximum``. Every exception from a
+    candidate is treated as a failed probe and the search moves to the next
+    smaller divisor. The smallest candidate's exception propagates unchanged if
+    it also fails, preserving the original traceback.
     """
     if minimum < 1:
         raise ValueError("auto batch size: minimum must be at least 1")
@@ -251,18 +234,23 @@ def find_largest_batch_size(
             f"auto batch size: {maximum} has no divisor at or above {minimum}"
         )
 
-    for size in candidates:
+    smallest = len(candidates) - 1
+    for index, size in enumerate(candidates):
         try:
             probe(size)
-        except Exception as error:
-            if not _is_oom(error):
+        except Exception:
+            if index == smallest:
                 raise
+            logger.warning(
+                "auto batch size: candidate %d failed; trying a smaller size",
+                size,
+                exc_info=True,
+            )
             _clear_memory()
         else:
             return size
-    raise RuntimeError(
-        f"auto batch size: no divisor of {maximum} at or above {minimum} fits"
-    )
+
+    raise AssertionError("auto batch size: candidate loop exhausted")
 
 
 def resolve_batch_size(
