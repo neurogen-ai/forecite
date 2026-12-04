@@ -95,6 +95,33 @@ Shared helpers live in the pipeline common module.
 Code: src/neurogen/training/pipeline/train.py,
 src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.py
 
+## Auto batch size
+
+`BATCH_SIZE_TRAIN`, `BATCH_SIZE_VAL`, and the classification `BATCH_SIZE`
+constant accept `"auto"` as well as an integer. The experiment resolves the
+value before it constructs the `DataLoader`, because `DataLoader.batch_size`
+is fixed at construction.
+
+Resolution takes the first `n` examples from the dataset, collates them with
+the loader's collate function, and runs one real step at each candidate size.
+Training probes run forward, backward, and an optimizer step. Validation
+probes run a no-grad forward and loss. The probe saves and restores model,
+optimizer, RNG, and train/eval mode around every attempt. A recoverable OOM
+shrinks the search; any other exception propagates.
+
+The search grows powers of two until the first OOM, then binary-searches
+between the last success and that failure. If every power fits, it tests the
+dataset length itself. The largest fitting size wins. There is no throughput
+tuning and no headroom margin: padded or truncated sequences bound memory, so
+the largest batch that completes a step is the value the run keeps.
+
+The declared constant stays `auto` in the MLflow params, while the resolved
+loader sizes are written to the mutable `resolved.batch_size_train` and
+`resolved.batch_size_val` tags. On resume, a different resolved size updates
+the tags instead of trying to overwrite an immutable param.
+
+Code: src/neurogen/training/auto_batch.py
+
 ## Config sources
 
 `--config` is the one override surface for `train`, `eval`, and `tune`. It

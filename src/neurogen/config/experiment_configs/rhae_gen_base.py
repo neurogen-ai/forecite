@@ -39,6 +39,8 @@ MAX_LEN = 256
 PAD_TOKEN_ID = 258
 VOCAB_SIZE = 259
 
+# Integer batch sizes, or "auto" to probe the largest that fits at
+# run start. Auto resolves before the DataLoader is built.
 BATCH_SIZE_TRAIN = 2
 BATCH_SIZE_VAL = 2
 ACC_STEPS = 1
