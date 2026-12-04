@@ -8,20 +8,15 @@ itemised in [CHANGELOG.md](CHANGELOG.md), and the pre-0.1 roadmap table is
 archived at
 [`plans/legacy/releases/README.md`](plans/legacy/releases/README.md).
 
+## Recently shipped
+
+- **0.10.0: project wheels in Modal images.** `neurogen deploy` now builds the
+  framework and project wheels and deploys them as one Modal image and app,
+  with dependency staging, identity checks, and project experiment loading.
+  Record:
+  [`plans/releases/archive/0.10.0.md`](plans/releases/archive/0.10.0.md).
+
 ## Active plans
-
-### Custom code on Modal images
-
-Proposed, not implemented. Ships the user project into the deployed image so an
-experiment with custom models, datasets, strategies, and tokenisers runs
-remotely, not just locally. `neurogen deploy` would build the project wheel
-alongside the framework wheel, resolve its dependencies from the project lock
-file, layer the image so code edits skip the dependency install, and assert the
-in-container versions match the client. `--with-project` would opt in; plain
-`neurogen deploy` stays builtin-only.
-
-Plan:
-[`plans/releases/modal-custom-code.md`](plans/releases/modal-custom-code.md).
 
 ### Modal config cleanup
 
@@ -31,7 +26,7 @@ Python, torch, CUDA, GPU, and app at container startup, and move the PyTorch
 and Python versions for the image into `config.toml`.
 
 Plan:
-[`plans/releases/modal-config-tidy.md`](plans/releases/modal-config-tidy.md).
+[`plans/features/modal-config-tidy.md`](plans/features/modal-config-tidy.md).
 
 ### Experiment config refactor
 
@@ -39,4 +34,4 @@ Proposed, not implemented. Move the config files and the config parsing logic
 into separate directories.
 
 Plan:
-[`plans/releases/experiment-config-refactor.md`](plans/releases/experiment-config-refactor.md).
+[`plans/features/experiment-config-refactor.md`](plans/features/experiment-config-refactor.md).

@@ -47,7 +47,10 @@ Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
 `neurogen init [NAME]` scaffolds a project in `NAME`, or in the current
 directory when `NAME` is omitted. It writes the `neurogen.toml` marker, the
 manifests, a `config.toml`, a `.gitignore`, and two classification examples,
-and it runs no `git init` and no `pip install`. The two examples are
+and it runs no `git init` and no `pip install`. The generated `config.toml`
+includes `[runtime.modal]` defaults: `app_name` set to the package name,
+`torch_version`, and `torch_index_url`. The generated gitignore includes
+`dist/`, the project wheel output. The two examples are
 `builtin_example` (builtin components plus its config) and `local_example`
 (copied `My*` dataset, model, and strategy modules). `--force` overwrites
 existing files, `--examples/--no-examples` (default on) gates the example code
@@ -201,8 +204,8 @@ cartesian-grid combination.
 `neurogen init` scaffolds a spec with an example `builtin_example`
 sweep over `BATCH_SIZE` and `LR`. The spec and the base configs it targets
 resolve from the project, so the same project experiment can be swept without
-editing the installed package. A sweep needs a project, because builtin-only
-runs have no project-owned spec.
+editing the installed package. A sweep needs a project, because builtin
+experiments have no project-owned spec.
 
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run. The parent is `tune-<experiment>` by default, or `--name`,
@@ -285,8 +288,14 @@ The call returns immediately with the eval run id and the Modal FunctionCall
 id. Follow the job with `modal.FunctionCall.from_id(<id>).get()`. Exports land
 as `exports/<year>` artifacts on that run either way.
 
-Modal eval runs builtin experiments only. A project experiment is refused,
-because the image carries no project code.
+Project experiments run remotely. The downloaded experiment artifact executes
+under its real project module name, so relative imports resolve against the
+installed project wheel while the bytes still come from the training run. Eval
+resolves the canonical project wheel from `<project>/dist/` and warns rather
+than fails when it is missing or stale. It tags the eval run with the actual
+project name, version, and wheel digest, plus `project.expected_*` values when
+they differ from the training run's identity. See
+[modal-runtime.md](modal-runtime.md#deploy-the-project-image).
 
 Code: src/neurogen/apps/eval.py, src/neurogen/training/pipeline/eval.py,
 src/neurogen/data/datasets/types.py
@@ -457,7 +466,11 @@ client-side, maps the job onto the Modal volumes, and spawns a
 returns immediately with the MLflow run id and the Modal FunctionCall id.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
 Modal-trained run resumes locally. The compile mode is forwarded to the
-container unchanged, and experiment files are untouched. See
+container unchanged, and experiment files are untouched. The job carries the
+framework version and the project name, version, and wheel digest resolved from
+`<project>/dist/`. Train raises before dispatch when the canonical project wheel
+is missing, and the container raises when the deployed identity differs; the
+error names `neurogen deploy`. See
 [modal-runtime.md](modal-runtime.md) for the settings and the volumes.
 
 Code: src/neurogen/apps/train.py, src/neurogen/training/pipeline/train.py,
@@ -479,13 +492,48 @@ Code: src/neurogen/apps/cache.py, src/neurogen/data/datasets/ipc_cache.py
 
 ## deploy
 
-`neurogen deploy` builds a builtin-only Modal image from a locally built
-`neurogen` wheel and shells out to the Modal CLI. It needs the `modal` extra
-and a one-time `modal token new`. Core flags are `--wheel`, `--env`, `--tag`,
-and `--strategy`. Packaging a user project into the image is not supported.
-See [README.md#deploy-to-modal](../README.md#deploy-to-modal).
+`neurogen deploy` builds the framework and project wheels and deploys them as
+one Modal image and one app. It auto-detects a project from `neurogen.toml` or
+a `[tool.neurogen]` table in `pyproject.toml`, or uses the root `--project`
+option. Deploying outside a project fails; there is no builtin-only deploy and
+no `--with-project` flag. It needs the `modal` extra and a one-time
+`modal token new`.
 
-Code: src/neurogen/apps/deploy.py
+Flags:
+
+- `--wheel PATH` installs a prebuilt framework wheel instead of building one
+  from the running checkout. Its version must equal `neurogen.__version__`.
+- `--project-wheel PATH` stages a prebuilt project wheel instead of building
+  one. It is validated against `pyproject.toml` and the project marker package,
+  then copied to `<project>/dist/`.
+- `--env`, `--tag`, and `--strategy` are forwarded to `modal deploy`.
+
+The project `pyproject.toml` is the deploy manifest. It must declare a static
+`[project].name`, static `[project].version`, static
+`[project].dependencies`, and `[build-system].build-backend`. `uv.lock` is not
+read; optional extras and dependency groups are not installed. Direct
+`neurogen` and `torch` entries are excluded because the framework and pinned
+torch are installed explicitly.
+
+Local dependencies are PEP 508 `file://` direct references or
+`[tool.uv.sources]` path entries. They are built recursively, checked for
+cycles and duplicate names, and written to `<project>/dist/` alongside the
+project wheel. Editable and git dependencies are rejected. Existing wheels for
+the project distribution are replaced; unrelated wheels in `dist/` are kept.
+
+The image installs base, pinned torch from `[runtime.modal]`, external project
+requirements, the framework wheel, local dependency wheels with `--no-deps`,
+and the project wheel with `--no-deps`. No project source tree or project
+`config.toml` is copied. The app name resolves from `[runtime.modal].app_name`,
+then the project distribution name, then `neurogen`.
+
+Project name, version, and wheel digest travel in train/eval jobs. Train
+refuses a mismatch; eval warns and continues and records both identities. The
+digest is also logged on the run as `project.sha256`.
+See [README.md#deploy-to-modal](../README.md#deploy-to-modal) and
+[modal-runtime.md](modal-runtime.md#deploy-the-project-image).
+
+Code: src/neurogen/apps/deploy.py, src/neurogen/image/
 
 ## Troubleshooting
 
@@ -501,6 +549,16 @@ message is quoted from the code that writes it.
 | `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |
 | `No experiment file found for run <run_id>` | The run carries no `experiment.py` artifact, so eval cannot rebuild it. | Check the run id, or retrain so the run logs the artifact. |
 | `--config needs an experiment that imports a config module; <module> has inline config` | `--config` was passed for an experiment that has no config module. | Drop `--config`, or use an experiment with a config module. |
+| `neurogen deploy requires a project` | Deploy ran outside a project. | Run it in the project, or pass `--project PATH`. |
+| `Project <path> has no pyproject.toml` | The deploy manifest is missing. | Add a buildable `pyproject.toml` with a `[project]` table, or check the project root. |
+| `has no [build-system].build-backend` | The project declares no build backend. | Add `[build-system]` with `requires` and `build-backend`. |
+| `declares a dynamic version` or `declares dynamic dependencies` | Deploy needs static packaging metadata. | Set a static `[project].version` and `[project].dependencies`. |
+| `is a git dependency` or `is editable; editable dependencies are not supported` | The project declares an unsupported local dependency form. | Replace it with a local path dependency or install it another way. |
+| `Wheel <wheel> does not contain the package <package> named in the project marker` | The built or supplied project wheel packages the wrong import name. | Fix the project packaging configuration, or correct the marker package. |
+| `No project wheel for <name> in <dist>` | Train was dispatched before the project was deployed. | Run `neurogen deploy` from the project root. |
+| `Project wheel <wheel> is version <version> but pyproject.toml declares <version>` | The wheel in `dist/` is stale. | Rerun `neurogen deploy` so the wheel is rebuilt. |
+| `Modal container project identity does not match the job` | The deployed project wheel differs from the dispatching client's wheel. | Rerun `neurogen deploy`, then retry train. Eval warns instead. |
+| `carries a local tag, so pip cannot resolve it from its default index` | `torch_version` has a `+tag` but `torch_index_url` is omitted. | Set `[runtime.modal].torch_index_url`, or use a PyPI-resolvable torch version. |
 | `One of 'run-name' or 'run-suffix' must be specified` | `train` got neither `--name` nor `--suffix`. | Pass exactly one of `--name` or `--suffix`. |
 | `Provide a run id` | `eval` ran without `--run-id`. | Pass `--run-id`. |
 | `Provide an epoch to load checkpoint from` | `eval` ran without `--epoch`. | Pass `--epoch`. |

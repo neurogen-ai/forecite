@@ -139,7 +139,7 @@ one. The full list is in [config/config.example.toml][config-example].
 | `[source.local].base_dir` | Directory that local dataset names resolve under | `./data` |
 | `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
-| `[runtime.modal]` | Modal app, GPUs, volumes, timeout, secrets, and tracking override | none |
+| `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
@@ -169,7 +169,7 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | `eval` | Evaluate a run over sliding time windows, or once over the validation split |
 | `tune` | Run a grid sweep from the project's sweep spec |
 | `cache` | List, build, and remove the shared dataset cache |
-| `deploy` | Build the wheel and deploy the builtin-only Modal app |
+| `deploy` | Build the framework and project wheels and deploy the project Modal app |
 
 Every flag and default is in [docs/apps.md][apps-doc].
 Run `neurogen <app> --help` for the flags in your installed version.
@@ -212,14 +212,45 @@ pip install "neurogen[modal]"    # or: uv add "neurogen[modal]"
 modal token new
 ```
 
-Then build and deploy the app from a checkout of this repository:
+Then deploy from the project root:
 
 ```console
 neurogen deploy
 ```
 
-`deploy` builds a wheel from the checkout and shells out to the Modal CLI.
-Pass `--wheel PATH` to deploy a prebuilt wheel instead.
+`deploy` auto-detects the project from `neurogen.toml` or the `[tool.neurogen]`
+table in `pyproject.toml`, or uses the root `--project PATH` option. It builds
+the framework wheel from the running checkout together with the project wheel,
+then deploys both as one Modal image and one Modal app. Deploying outside a
+project fails; there is no builtin-only deploy and no `--with-project` flag.
+
+The project `pyproject.toml` is the deploy manifest. It must declare a static
+`[project].name`, static `[project].version`, static
+`[project].dependencies`, and a `[build-system].build-backend`. Only the base
+dependencies are installed: `uv.lock`, optional extras, and dependency groups
+are not read. Local dependencies written as PEP 508 file references or
+`[tool.uv.sources]` path entries are built recursively into wheels; editable and
+git dependencies are rejected.
+
+Deploy outputs the project and local dependency wheels to
+`<project>/dist/`, which `neurogen init` adds to `.gitignore`. Pass
+`--project-wheel PATH` to stage a prebuilt project wheel instead; it is
+validated and copied into `dist/`. Pass `--wheel PATH` to use a prebuilt
+framework wheel instead of building one from the checkout. `--env`, `--tag`,
+and `--strategy` are forwarded to the Modal CLI.
+
+The image installs, in order: base, pinned torch from
+`[runtime.modal].torch_version` and `torch_index_url`, external project
+dependencies, the framework wheel, local dependency wheels, and the project
+wheel. Project source is not copied, and the project `config.toml` is not baked
+in; per-run config still travels through `--config`.
+
+The Modal app name resolves from `[runtime.modal].app_name`, then the project
+distribution name, then `neurogen`. `neurogen init` writes the project name as
+the default. The framework version, project name, project version, and project
+wheel digest travel in every training/eval job. Train refuses a mismatch and
+names the redeploy command; eval warns, continues, and records the actual and
+expected identities on the run.
 
 Once deployed, `--runtime modal` sends `preprocess`, `describe`, and `engineer`
 to the deployed app, and they wait for the result. `train` and `eval` start
@@ -232,12 +263,10 @@ import modal
 modal.FunctionCall.from_id("<function-call-id>").get()
 ```
 
-The image holds the builtin framework and a pinned PyTorch. It does not hold
-project code. Run project experiments with `--runtime local`. Packaging projects
-into the image is planned in
-[plans/releases/modal-custom-code.md][modal-plan].
-Redeploy after you change `neurogen` itself. A change to project code does not
-reach the image.
+The image contains the framework and the project. Redeploy after changing
+either `neurogen` or project code. Missing package data fails when the dataset
+or experiment is imported, not silently at image build time. A generic Docker
+or OCI image artifact is planned for 0.11.0.
 
 ## Documentation
 
@@ -259,10 +288,10 @@ reach the image.
   the post-0.1 plan.
 - [CHANGELOG.md][changelog]:
   every release, newest first.
-- [plans/releases/archive/0.9.0.md][release-0.9.0]:
-  the 0.9.0 release record.
+- [plans/releases/archive/0.10.0.md][release-0.10.0]:
+  the 0.10.0 release record.
 - [plans/releases/archive/][release-archive]:
-  release records for 0.1.0 through 0.9.0.
+  release records for 0.1.0 through 0.10.0.
 - [plans/legacy/legacy-changelog.md][legacy-changelog]:
   history before 0.1.
 
@@ -283,7 +312,6 @@ reach the image.
 [modal-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md
 [mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
 [apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
-[modal-plan]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/modal-custom-code.md
 [docs]: https://github.com/neurogen-ai/forecite/blob/main/docs/index.md
 [data-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md
 [training-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md
@@ -291,6 +319,6 @@ reach the image.
 [docs-design-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/design/documentation.md
 [roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
 [changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
-[release-0.9.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/archive/0.9.0.md
+[release-0.10.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/archive/0.10.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
