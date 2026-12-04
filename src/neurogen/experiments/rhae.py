@@ -99,12 +99,14 @@ def build(
         dataset=train_dataset,
         strategy=strategy,
         training=True,
+        batch_size_max=ACCUMULATION_EXAMPLES,
     )
     batch_size_val = resolve_batch_size(
         configured=BATCH_SIZE_VAL,
         dataset=val_dataset,
         strategy=strategy,
         training=False,
+        batch_size_max=ACCUMULATION_EXAMPLES,
     )
     strategy.set_batch_size(batch_size_train)
 

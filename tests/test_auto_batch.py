@@ -62,35 +62,42 @@ def test_is_auto_batch_size() -> None:
     assert not is_auto_batch_size(None)
 
 
-def test_find_largest_batch_size_binary_searches_after_oom() -> None:
+def test_find_largest_batch_size_tries_divisors_largest_first() -> None:
     calls: list[int] = []
 
     def probe(size: int) -> None:
         calls.append(size)
-        if size > 5:
+        if size > 40:
             raise RuntimeError("CUDA out of memory")
 
-    assert find_largest_batch_size(probe, upper=20) == 5
-    assert calls[0] == 1
-    assert max(calls) == 8
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 32
+    assert calls == [64, 32]
 
 
-def test_find_largest_batch_size_returns_upper_when_everything_fits() -> None:
+def test_find_largest_batch_size_returns_the_maximum_when_it_fits() -> None:
     calls: list[int] = []
 
     def probe(size: int) -> None:
         calls.append(size)
 
-    assert find_largest_batch_size(probe, upper=20) == 20
-    assert calls == [1, 2, 4, 8, 16, 20]
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 64
+    assert calls == [64]
 
 
-def test_find_largest_batch_size_raises_when_one_does_not_fit() -> None:
+def test_find_largest_batch_size_raises_when_no_divisor_fits() -> None:
     def probe(size: int) -> None:
         raise RuntimeError("CUDA out of memory")
 
-    with pytest.raises(RuntimeError, match="batch of 1"):
-        find_largest_batch_size(probe, upper=20)
+    with pytest.raises(RuntimeError, match="no divisor"):
+        find_largest_batch_size(probe, maximum=32, minimum=16)
+
+
+def test_find_largest_batch_size_rejects_a_maximum_below_the_minimum() -> None:
+    def probe(size: int) -> None:
+        raise AssertionError("probe must not run")
+
+    with pytest.raises(ValueError, match="below minimum"):
+        find_largest_batch_size(probe, maximum=8, minimum=16)
 
 
 def test_find_largest_batch_size_propagates_non_oom_errors() -> None:
@@ -98,7 +105,7 @@ def test_find_largest_batch_size_propagates_non_oom_errors() -> None:
         raise ValueError("bad batch")
 
     with pytest.raises(ValueError, match="bad batch"):
-        find_largest_batch_size(probe, upper=20)
+        find_largest_batch_size(probe, maximum=64, minimum=16)
 
 
 def test_resolve_batch_size_passes_an_integer_through() -> None:
@@ -114,27 +121,66 @@ def test_resolve_batch_size_passes_an_integer_through() -> None:
     )
 
 
-def test_resolve_batch_size_returns_the_largest_fitting_size() -> None:
-    strategy = _FakeStrategy(fail_above=5)
+def test_resolve_batch_size_returns_the_largest_fitting_divisor() -> None:
+    strategy = _FakeStrategy(fail_above=20)
     assert (
         resolve_batch_size(
             configured="auto",
-            dataset=_TensorDataset(20),
+            dataset=_TensorDataset(40),
             strategy=strategy,
             training=True,
+            batch_size_max=32,
         )
-        == 5
+        == 16
     )
 
 
+def test_resolve_batch_size_uses_the_maximum_when_it_fits() -> None:
+    strategy = _FakeStrategy()
+    assert (
+        resolve_batch_size(
+            configured="auto",
+            dataset=_TensorDataset(64),
+            strategy=strategy,
+            training=True,
+            batch_size_max=64,
+        )
+        == 64
+    )
+
+
+def test_resolve_batch_size_requires_a_maximum_for_auto() -> None:
+    strategy = _FakeStrategy()
+    with pytest.raises(ValueError, match="batch_size_max is required"):
+        resolve_batch_size(
+            configured="auto",
+            dataset=_TensorDataset(64),
+            strategy=strategy,
+            training=True,
+        )
+
+
+def test_resolve_batch_size_rejects_a_maximum_below_the_base() -> None:
+    strategy = _FakeStrategy()
+    with pytest.raises(ValueError, match="below batch_size_auto_base"):
+        resolve_batch_size(
+            configured="auto",
+            dataset=_TensorDataset(64),
+            strategy=strategy,
+            training=True,
+            batch_size_max=8,
+        )
+
+
 def test_resolve_batch_size_restores_model_weights() -> None:
-    strategy = _FakeStrategy(fail_above=5)
+    strategy = _FakeStrategy(fail_above=20)
     before = [parameter.detach().clone() for parameter in strategy.model.parameters()]
     resolve_batch_size(
         configured="auto",
-        dataset=_TensorDataset(20),
+        dataset=_TensorDataset(40),
         strategy=strategy,
         training=True,
+        batch_size_max=32,
     )
     after = [parameter.detach().clone() for parameter in strategy.model.parameters()]
     assert all(torch.equal(left, right) for left, right in zip(before, after))
@@ -146,11 +192,12 @@ def test_resolve_batch_size_validates_without_an_optimizer_step() -> None:
     assert (
         resolve_batch_size(
             configured="auto",
-            dataset=_TensorDataset(4),
+            dataset=_TensorDataset(32),
             strategy=strategy,
             training=False,
+            batch_size_max=32,
         )
-        == 4
+        == 32
     )
     after = [parameter.detach().clone() for parameter in strategy.model.parameters()]
     assert all(torch.equal(left, right) for left, right in zip(before, after))

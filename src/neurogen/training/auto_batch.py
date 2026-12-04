@@ -1,14 +1,19 @@
-"""Resolve ``batch_size = "auto"`` by probing the largest fitting batch.
+"""Resolve ``batch_size = "auto"`` by probing the largest fitting divisor.
 
 The probe runs one real training or validation step for each candidate batch
 size. The first ``n`` examples are taken from the dataset, collated with the
 loader's collate function, and moved through the strategy's normal device and
-numerics path. A CUDA (or other recoverable) OOM shrinks the search range; any
-other exception propagates.
+numerics path. A CUDA (or other recoverable) OOM tries the next smaller
+candidate; any other exception propagates.
 
-Only the largest fitting size is selected. There is no throughput tuning and
-no headroom margin: padded or truncated batches bound the memory use, so the
-largest batch that completes a step is the value the run keeps.
+Candidates are divisors of ``batch_size_max`` between ``batch_size_auto_base``
+and that maximum. Handing the accumulation examples in as ``batch_size_max``
+means every accepted batch divides the target, so the derived accumulation
+steps keep the effective batch exactly at the declared value.
+
+Only the largest fitting divisor is selected. There is no throughput tuning
+and no headroom margin: padded or truncated batches bound the memory use, so
+the largest batch that completes a step is the value the run keeps.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from logging import getLogger
+from math import isqrt
 from typing import Any, Literal, Protocol, TypeVar
 
 import torch
@@ -205,64 +211,58 @@ def _probe_once(
         _restore(strategy, state)
 
 
+def _divisors_in_range(value: int, minimum: int) -> list[int]:
+    """Divisors of ``value`` at or above ``minimum``, largest first."""
+    if value < minimum:
+        return []
+    divisors: set[int] = set()
+    for candidate in range(1, isqrt(value) + 1):
+        if value % candidate:
+            continue
+        other = value // candidate
+        if candidate >= minimum:
+            divisors.add(candidate)
+        if other >= minimum:
+            divisors.add(other)
+    return sorted(divisors, reverse=True)
+
+
 def find_largest_batch_size(
     probe: Callable[[int], None],
     *,
-    upper: int,
+    maximum: int,
+    minimum: int,
 ) -> int:
-    """Find the largest size in ``[1, upper]`` whose probe does not OOM.
+    """Find the largest divisor of ``maximum`` at or above ``minimum`` that fits.
 
-    Grow powers of two until the first failure, then binary search between the
-    last success and that failure. If every power fits, test ``upper`` itself.
-    The search assumes memory use is monotonic in batch size, which holds for
-    the padded or truncated batches these datasets emit.
+    Candidates are tried largest first. The first one whose probe does not OOM
+    wins, so the effective batch stays exactly ``maximum`` when the caller
+    passes the accumulation examples as ``maximum``.
     """
-    if upper < 1:
-        raise ValueError("auto batch size: upper bound must be at least 1")
-
-    low = 0
-    high = 1
-    while high <= upper:
-        try:
-            probe(high)
-        except Exception as error:
-            if not _is_oom(error):
-                raise
-            _clear_memory()
-            break
-        low = high
-        high *= 2
-
-    if low == 0:
-        raise RuntimeError(
-            "auto batch size: even a batch of 1 does not fit on this device"
+    if minimum < 1:
+        raise ValueError("auto batch size: minimum must be at least 1")
+    if maximum < minimum:
+        raise ValueError(
+            f"auto batch size: maximum={maximum} is below minimum={minimum}"
+        )
+    candidates = _divisors_in_range(maximum, minimum)
+    if not candidates:
+        raise ValueError(
+            f"auto batch size: {maximum} has no divisor at or above {minimum}"
         )
 
-    if high > upper:
-        if low == upper:
-            return upper
+    for size in candidates:
         try:
-            probe(upper)
+            probe(size)
         except Exception as error:
             if not _is_oom(error):
                 raise
             _clear_memory()
-            high = upper
         else:
-            return upper
-
-    while low + 1 < high:
-        mid = (low + high) // 2
-        try:
-            probe(mid)
-        except Exception as error:
-            if not _is_oom(error):
-                raise
-            _clear_memory()
-            high = mid
-        else:
-            low = mid
-    return low
+            return size
+    raise RuntimeError(
+        f"auto batch size: no divisor of {maximum} at or above {minimum} fits"
+    )
 
 
 def resolve_batch_size(
@@ -272,21 +272,43 @@ def resolve_batch_size(
     strategy: _ProbeStrategy,
     training: bool,
     collate_fn: Callable[[list[T_Batch]], T_Batch] | None = None,
+    batch_size_auto_base: int = 16,
+    batch_size_max: int | None = None,
 ) -> int:
-    """Return the configured integer or probe for the largest fitting size.
+    """Return the configured integer or probe for the largest fitting divisor.
 
     ``training`` selects a full optimizer step or a no-grad validation step.
     Train and validation loaders are probed separately because their memory
     profiles differ.
+
+    ``batch_size_max`` is the target effective batch, normally the
+    accumulation examples. Auto candidates are its divisors between
+    ``batch_size_auto_base`` (default 16) and the maximum itself.
     """
     if not is_auto_batch_size(configured):
         return int(configured)
 
-    upper = len(dataset)  # type: ignore[arg-type]
+    if batch_size_max is None:
+        raise ValueError(
+            "auto batch size: batch_size_max is required, normally the "
+            "accumulation examples"
+        )
+    if batch_size_auto_base < 1:
+        raise ValueError("auto batch size: batch_size_auto_base must be positive")
+    if batch_size_max < batch_size_auto_base:
+        raise ValueError(
+            f"auto batch size: batch_size_max={batch_size_max} is below "
+            f"batch_size_auto_base={batch_size_auto_base}"
+        )
+
+    candidates = _divisors_in_range(batch_size_max, batch_size_auto_base)
+    if not candidates:
+        raise ValueError(
+            f"auto batch size: {batch_size_max} has no divisor at or above "
+            f"{batch_size_auto_base}"
+        )
     split = "train" if training else "val"
-    logger.info(
-        "auto batch size: probing %s split up to %d examples", split, upper
-    )
+    logger.info("auto batch size: %s split candidates=%s", split, candidates)
 
     def probe(size: int) -> None:
         logger.debug("auto batch size: probing %s batch_size=%d", split, size)
@@ -298,8 +320,12 @@ def resolve_batch_size(
             collate_fn=collate_fn,
         )
 
-    resolved = find_largest_batch_size(probe, upper=upper)
+    resolved = find_largest_batch_size(
+        probe,
+        maximum=batch_size_max,
+        minimum=batch_size_auto_base,
+    )
     logger.info(
-        "auto batch size: %s split resolved batch_size=%d", split, resolved
+        "auto batch size: %s split selected batch_size=%d", split, resolved
     )
     return resolved

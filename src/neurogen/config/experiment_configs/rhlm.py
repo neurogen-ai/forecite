@@ -45,7 +45,8 @@ TOKENISER_NAME = "builtin:single_byte_level"
 BATCH_SIZE_TRAIN = 2
 BATCH_SIZE_VAL = 2
 # Target examples per optimizer step. The strategy derives the step
-# count from this and the resolved batch size.
+# count from this and the resolved batch size. Auto batch size uses this
+# as its maximum and probes only divisors at or above 16.
 ACCUMULATION_EXAMPLES = 1
 
 SUBSAMPLE: int | None = 1_000

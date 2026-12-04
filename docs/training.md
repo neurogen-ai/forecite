@@ -109,11 +109,16 @@ probes run a no-grad forward and loss. The probe saves and restores model,
 optimizer, RNG, and train/eval mode around every attempt. A recoverable OOM
 shrinks the search; any other exception propagates.
 
-The search grows powers of two until the first OOM, then binary-searches
-between the last success and that failure. If every power fits, it tests the
-dataset length itself. The largest fitting size wins. There is no throughput
-tuning and no headroom margin: padded or truncated sequences bound memory, so
-the largest batch that completes a step is the value the run keeps.
+Auto candidates are the divisors of `batch_size_max` between
+`batch_size_auto_base` (default 16) and that maximum. The experiment passes
+`ACCUMULATION_EXAMPLES` as `batch_size_max`, so every candidate divides the
+target and the derived accumulation steps keep the effective batch exact.
+Candidates are tried largest first and the first one that does not OOM wins.
+The candidate list and the selected size are logged at info level.
+
+There is no throughput tuning and no headroom margin: padded or truncated
+sequences bound memory, so the largest batch that completes a step is the value
+the run keeps.
 
 The declared constant stays `auto` in the MLflow params, while the resolved
 loader sizes are written to the mutable `resolved.batch_size_train` and
@@ -123,8 +128,9 @@ the tags instead of trying to overwrite an immutable param.
 Accumulation is configured as `ACCUMULATION_EXAMPLES`, the target examples per
 optimizer step. After the batch size is resolved, `strategy.set_batch_size`
 derives `accumulation_steps = accumulation_examples // batch_size`, with a
-minimum of one. A non-divisible pair logs a warning and uses the floored
-effective batch.
+minimum of one. Auto mode only selects divisors, so the effective batch stays
+exact. An explicit integer batch size that does not divide the target logs a
+warning and uses the floored effective batch.
 
 Code: src/neurogen/training/auto_batch.py
 

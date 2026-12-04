@@ -89,6 +89,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
         dataset=train_dataset,
         strategy=strategy,
         training=True,
+        batch_size_max=ACCUMULATION_EXAMPLES,
         collate_fn=collate_token_batches,
     )
     batch_size_val = resolve_batch_size(
@@ -96,6 +97,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
         dataset=val_dataset,
         strategy=strategy,
         training=False,
+        batch_size_max=ACCUMULATION_EXAMPLES,
         collate_fn=collate_token_batches,
     )
     strategy.set_batch_size(batch_size_train)

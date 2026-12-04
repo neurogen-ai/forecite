@@ -53,7 +53,8 @@ BATCH_SIZE = 2
 EVAL_INTERVAL = 1
 CHECKPOINT_INTERVAL = 0
 # Target examples per optimizer step. The strategy derives the step
-# count from this and the resolved batch size.
+# count from this and the resolved batch size. Auto batch size uses this
+# as its maximum and probes only divisors at or above 16.
 ACCUMULATION_EXAMPLES = 1
 
 # Local model shape. Change these here; the experiment only reads
