@@ -1,6 +1,7 @@
 # Neurogen 0.x proposal: Modal config cleanup
 
-Status: proposed. Depends on 0.1.
+Status: section 1 implemented with a nested GPU table; sections 2-3 remain
+proposed. Depends on 0.1.
 
 ## Goal
 
@@ -11,27 +12,24 @@ keys. This proposal makes them explicit, logged, and editable from
 
 ## 1. One GPU story
 
-The current code has two GPU defaults for one image:
-
-- `_GPU_TYPE` (`gpu`, default `L4`) drives `ModalEmbeddingGPU`
-  (`src/neurogen/runtime/modal_runtime.py:70,248`).
-- `_TRAIN_GPU` (`train_gpu`, default `A10G`) drives `ModalTrainingGPU`
-  (`:82,342`).
-- Both classes share `image=preprocess_image` (`:253,343`), and the builder is
-  named `build_preprocess_image` (`:189`) even though training uses it.
-
-Proposed: rename the builder to `build_runtime_image`, and keep one GPU
-default with optional per-workload overrides so the two-class split is a
-workload choice, not a second silent default. Suggested keys under `[modal]`:
+Implemented as a nested table under `[runtime.modal]`:
 
 ```toml
-[modal]
-gpu = "L4"            # default for every remote class
-train_gpu = "A10G"    # optional override for ModalTrainingGPU
+[runtime.modal.gpu]
+default = "L4"
+preprocess = "L4"
+train = "B200"
+eval = "L4"
 ```
 
-Document the mapping from key to class in one place. Do not change the app
-name or the dispatch function names.
+`default` is the fallback for every remote GPU workload. `preprocess` drives
+`ModalEmbeddingGPU`; the preprocess pipeline container itself is CPU-only.
+`train` drives `ModalTrainGPU`, and `eval` drives `ModalEvalGPU`. Train and
+eval are separate deployed classes so their GPUs can differ. The app name and
+dispatch function names are unchanged.
+
+The builder rename to `build_runtime_image` remains part of this proposal but
+is not included in the GPU config change.
 
 ## 2. Modal GPU runtime logging
 

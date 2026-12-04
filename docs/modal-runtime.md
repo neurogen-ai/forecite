@@ -15,8 +15,10 @@ table lists the keys, the default, and which apps read each one.
 | `torch_version` | deploy image | `2.6.0+cu124` | Pinned PyTorch version installed before the wheels |
 | `torch_index_url` | deploy image | `https://download.pytorch.org/whl/cu124` | Index for the torch pin; omit only for a PyPI-resolvable version |
 | `project` | both | `forecite` | Modal project label, printed on dispatch |
-| `gpu` | data apps | `L4` | GPU type for embedding and GPU data jobs |
-| `train_gpu` | train/eval | `A10G` | GPU type for the training container |
+| `gpu.default` | all remote GPU workloads | `L4` | Fallback GPU type |
+| `gpu.preprocess` | preprocess embedding | `gpu.default` | Override for `ModalEmbeddingGPU` |
+| `gpu.train` | train | `gpu.default` | Override for `ModalTrainGPU` |
+| `gpu.eval` | eval | `gpu.default` | Override for `ModalEvalGPU` |
 | `embedder_batch_size` | data apps | `64` | Batch size for the GPU embedder |
 | `python_version` | both | `3.12` | Interpreter of the Modal image |
 | `timeout` | train/eval | `86400` | Container timeout in seconds |
@@ -25,6 +27,21 @@ table lists the keys, the default, and which apps read each one.
 | `raw_volume` | none | `openalex-raw` | Declared only; no code path reads it |
 | `tracking_uri` | both | none | MLflow override; empty inherits `[env].tracking_uri` |
 | `secrets` | both | empty list | Modal secret names attached to the container |
+
+GPU selection is a nested table:
+
+```toml
+[runtime.modal.gpu]
+default = "L4"
+preprocess = "T4"
+train = "B200"
+eval = "L4"
+```
+
+`default` is the fallback for every workload. `preprocess` selects the GPU for
+`ModalEmbeddingGPU`; the preprocess pipeline container itself is CPU-only.
+Train and eval use separate deployed classes, so their GPUs can differ. A
+missing override inherits `default`.
 
 `app_name` resolves from the configured value, then the project distribution
 name, then `neurogen`. `neurogen init` writes the package name as the default,
@@ -112,9 +129,9 @@ the CLI apps never branch on it.
 result.
 
 Train and eval create the MLflow run client-side, then spawn a
-`ModalTrainingGPU` container and return at once. The caller gets the MLflow run
-id and a Modal FunctionCall id, and follows the job with
-`modal.FunctionCall.from_id(<id>).get()`.
+`ModalTrainGPU` or `ModalEvalGPU` container respectively and return at once.
+The caller gets the MLflow run id and a Modal FunctionCall id, and follows the
+job with `modal.FunctionCall.from_id(<id>).get()`.
 
 Project experiments run remotely. The client resolves the canonical project
 wheel from `<project>/dist/` and carries its name, version, and SHA-256 in the

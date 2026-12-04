@@ -82,6 +82,11 @@ default = "local"
 app_name = "__PACKAGE__"
 torch_version = "2.6.0+cu124"
 torch_index_url = "https://download.pytorch.org/whl/cu124"
+
+# GPU selection. `default` applies to every remote GPU workload; optional
+# `preprocess`, `train`, and `eval` keys override it.
+[runtime.modal.gpu]
+default = "L4"
 """
 
 # The delimiters let a second ``neurogen init`` replace only its own block in a

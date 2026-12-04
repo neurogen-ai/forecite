@@ -111,6 +111,7 @@ def test_generated_config_declares_modal_runtime_defaults(
     assert modal["app_name"] == "demo"
     assert modal["torch_version"] == "2.6.0+cu124"
     assert modal["torch_index_url"] == "https://download.pytorch.org/whl/cu124"
+    assert modal["gpu"]["default"] == "L4"
     # The project marker and machine config remain separate files.
     assert (tmp_path / "demo" / "neurogen.toml").is_file()
     assert (tmp_path / "demo" / "config.toml").is_file()

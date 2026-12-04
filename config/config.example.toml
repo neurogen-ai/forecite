@@ -29,7 +29,6 @@ default = "local"
 
 [runtime.modal]
 project = "forecite"
-gpu = "T4"
 python_version = "3.12"
 embedder_batch_size = 64
 
@@ -47,6 +46,15 @@ checkpoint_volume = "cf-checkpoints"
 #   CF_ACCESS_CLIENT_SECRET=<service-token-client-secret>
 # MLflow basic auth is disabled for now (see config/credentials.py).
 # secrets = ["mlflow-creds"]
+
+# GPU selection. `default` applies to every remote GPU workload. The optional
+# `preprocess`, `train`, and `eval` keys override it per workload. `preprocess`
+# controls the embedding container; the preprocess pipeline itself runs on CPU.
+[runtime.modal.gpu]
+default = "L4"
+preprocess = "T4"
+train = "A10G"
+eval = "A10G"
 
 # Local model registry for the `local:` embedder scheme. Each entry names a
 # model and its four paths: `config` (JSON architecture), `code` (standalone

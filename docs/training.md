@@ -78,8 +78,9 @@ Both functions are identical on every execution venue; machine-level settings
 arrive only via the `Env` on the job. Dispatch is owned by the `Runtime`
 backends. `LocalRuntime` creates the MLflow run client-side and runs the
 pipeline in-process. `ModalRuntime`, selected by `--runtime modal`, maps the
-`Env` onto Modal volumes. It spawns a headless `ModalTrainingGPU` container
-running the same pipeline, and returns a `RunResult(status="spawned")` plus the
+`Env` onto Modal volumes. It spawns a headless `ModalTrainGPU` (train) or
+`ModalEvalGPU` (eval) container running the same pipeline, and returns a
+`RunResult(status="spawned")` plus the
 Modal FunctionCall id for follow-up. The CLI apps stay thin parse-and-delegate
 layers.
 

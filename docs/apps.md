@@ -281,7 +281,7 @@ for temp data. `--dry-run` (default off) pins the dataset subsample to 512.
 With `--runtime modal`, `ModalRuntime.run_eval` creates the eval run
 client-side, with the same `<experiment>-EVAL` naming. It maps the job onto the
 Modal volumes, which hold the staged dataset and the checkpoint scratch. It
-then spawns a `ModalTrainingGPU` container that runs the identical pipeline
+then spawns a `ModalEvalGPU` container that runs the identical pipeline
 headless.
 
 The call returns immediately with the eval run id and the Modal FunctionCall
@@ -462,7 +462,7 @@ src/neurogen/training/callbacks/early_stop.py
 
 With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side, maps the job onto the Modal volumes, and spawns a
-`ModalTrainingGPU` container running the identical pipeline headless. It
+`ModalTrainGPU` container running the identical pipeline headless. It
 returns immediately with the MLflow run id and the Modal FunctionCall id.
 Checkpoints written in the container are uploaded as MLflow artifacts, so a
 Modal-trained run resumes locally. The compile mode is forwarded to the
