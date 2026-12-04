@@ -515,10 +515,9 @@ class ModalTrainingGPU:
         from neurogen.training.pipeline.train import run_train_pipeline
 
         assert_container_version(job.neurogen_version)
+        identity = _job_project_identity(job)
         assert_project_identity(
-            getattr(job, "project_name", "") or "",
-            getattr(job, "project_version", "") or "",
-            getattr(job, "project_sha256", "") or "",
+            identity.name, identity.version, identity.sha256
         )
         logger.info("ModalTrainingGPU.train: starting train job")
         return run_train_pipeline(replace(job, env=restore_env(job.env)))
@@ -528,11 +527,9 @@ class ModalTrainingGPU:
         from neurogen.training.pipeline.eval import run_eval_pipeline
 
         assert_container_version(job.neurogen_version)
+        identity = _job_project_identity(job)
         assert_project_identity(
-            getattr(job, "project_name", "") or "",
-            getattr(job, "project_version", "") or "",
-            getattr(job, "project_sha256", "") or "",
-            strict=False,
+            identity.name, identity.version, identity.sha256, strict=False
         )
         logger.info("ModalTrainingGPU.eval: starting eval job")
         return run_eval_pipeline(replace(job, env=restore_env(job.env)))

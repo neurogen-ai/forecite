@@ -101,7 +101,10 @@ class TrainJob:
     # installed project metadata and baked wheel digest.
     project_name: str = ""
     project_version: str = ""
+    # ``project_sha256`` is kept as the short alias used by run tags and the
+    # wire helpers; ``project_wheel_sha256`` is the record's field name.
     project_sha256: str = ""
+    project_wheel_sha256: str = ""
 
 
 def _load_experiment_with_override(
@@ -596,22 +599,22 @@ def run_train_pipeline(
                 )
 
             engine = Engine(
-            experiment=exp,
-            runtime=runtime,
-            progress=progress,
-            # Resume seeding (v2.6b, AD4): initialise best-so-far from the
-            # prior run's logged history so the best tags do not restart
-            # mid-run.
-            initial_best=(
-                seed_best_from_history(
-                    MlflowClient(), job.load_id, override=top_directions
-                )
-                if job.load_id and job.load_epoch is not None
-                else None
-            ),
-            top_directions=top_directions,
-            early_stopper=early_stopper,
-        )
+                experiment=exp,
+                runtime=runtime,
+                progress=progress,
+                # Resume seeding (v2.6b, AD4): initialise best-so-far from the
+                # prior run's logged history so the best tags do not restart
+                # mid-run.
+                initial_best=(
+                    seed_best_from_history(
+                        MlflowClient(), job.load_id, override=top_directions
+                    )
+                    if job.load_id and job.load_epoch is not None
+                    else None
+                ),
+                top_directions=top_directions,
+                early_stopper=early_stopper,
+            )
             metrics = engine.fit(
                 start_epoch=_resolve_start_epoch(job), run_id=job.run_id
             )

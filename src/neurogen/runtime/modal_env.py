@@ -223,6 +223,22 @@ def assert_project_identity(
     )
 
 
+def assert_project_version(
+    expected_name: str,
+    expected_version: str,
+    expected_sha256: str,
+    *,
+    strict: bool = True,
+) -> None:
+    """Record-compatible alias for :func:`assert_project_identity`."""
+    assert_project_identity(
+        expected_name,
+        expected_version,
+        expected_sha256,
+        strict=strict,
+    )
+
+
 def assert_no_paths(obj: Any, *, _path: str = "payload") -> None:
     """Reject ``pathlib`` instances anywhere in a Modal job payload.
 

@@ -117,7 +117,10 @@ class EvalJob:
     # mismatch; eval logs a warning and continues.
     project_name: str = ""
     project_version: str = ""
+    # ``project_sha256`` is kept as the short alias used by run tags and the
+    # wire helpers; ``project_wheel_sha256`` is the record's field name.
     project_sha256: str = ""
+    project_wheel_sha256: str = ""
 
 
 def _validate(job: EvalJob) -> _DateTimeVals | None:
