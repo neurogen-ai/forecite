@@ -26,6 +26,7 @@ from neurogen.config.env import (
     assert_staged_volume_matches_source,
     load_modal_runtime_section,
     modal_runtime_config,
+    modal_runtime_config_from_section,
 )
 from neurogen.config.loader import read_experiment_name
 from neurogen.config.source import run_provenance_tags
@@ -91,7 +92,10 @@ if not _MODAL_CONFIG:
         "missing); ModalRuntimeConfig defaults in use. Per-run config travels "
         "in the job payload."
     )
-_GPU_TYPE = _MODAL_CONFIG.get("gpu", "L4")
+_GPU_CONFIG = modal_runtime_config_from_section(_MODAL_CONFIG).gpu
+_PREPROCESS_GPU = _GPU_CONFIG.resolve("preprocess")
+_TRAIN_GPU = _GPU_CONFIG.resolve("train")
+_EVAL_GPU = _GPU_CONFIG.resolve("eval")
 _PYTHON_VERSION = _MODAL_CONFIG.get("python_version", "3.12")
 _EMBEDDER_BATCH_SIZE = int(_MODAL_CONFIG.get("embedder_batch_size", 64))
 
@@ -133,7 +137,6 @@ _TORCH_PIN = f"torch=={_TORCH_VERSION}"
 # container import. Client-side dispatch still fails fast via
 # ``modal_runtime_config(require_checkpoint_volume=True)``.
 _CHECKPOINT_VOLUME_LABEL = _MODAL_CONFIG.get("checkpoint_volume", "cf-checkpoints")
-_TRAIN_GPU = _MODAL_CONFIG.get("train_gpu", "A10G")
 _TRAIN_TIMEOUT = int(_MODAL_CONFIG.get("timeout", 86400))
 _STAGED_VOLUME_LABEL = _MODAL_CONFIG.get(
     "staged_volume", ModalRuntimeConfig().staged_volume
@@ -352,14 +355,16 @@ def build_preprocess_image(
 # ModalRuntimeConfig defaults.
 logger.info(
     "Modal runtime config: app=%r python_version=%r torch_version=%r "
-    "torch_index_url=%r gpu=%r train_gpu=%r embedder_batch_size=%r "
-    "checkpoint_volume=%r timeout=%r",
+    "torch_index_url=%r gpu.default=%r gpu.preprocess=%r gpu.train=%r "
+    "gpu.eval=%r embedder_batch_size=%r checkpoint_volume=%r timeout=%r",
     _APP_NAME,
     _PYTHON_VERSION,
     _TORCH_VERSION,
     _TORCH_INDEX_URL,
-    _GPU_TYPE,
+    _GPU_CONFIG.default,
+    _PREPROCESS_GPU,
     _TRAIN_GPU,
+    _EVAL_GPU,
     _EMBEDDER_BATCH_SIZE,
     _CHECKPOINT_VOLUME_LABEL,
     _TRAIN_TIMEOUT,
@@ -388,7 +393,7 @@ train_checkpoint_volume = modal.Volume.from_name(
 
 
 @app.cls(
-    gpu=_GPU_TYPE,
+    gpu=_PREPROCESS_GPU,
     max_containers=1,
     timeout=600,
     scaledown_window=300,
@@ -420,7 +425,7 @@ class ModalEmbeddingGPU:
         logger.info(
             "ModalEmbeddingGPU.setup: loading embedder model_name=%r on gpu=%r",
             self.model_name,
-            _GPU_TYPE,
+            _PREPROCESS_GPU,
         )
         from neurogen.data.preprocess.embed_huggingface import HuggingFaceEmbedder
 
@@ -480,25 +485,27 @@ def _build_secrets(spec: list[dict[str, Any]]) -> list[modal.Secret]:
 
 _SECRETS = _build_secrets(_SECRET_SPEC)
 
-_train_cls_kwargs: dict[str, Any] = dict(
-    gpu=_TRAIN_GPU,
-    image=preprocess_image,
-    volumes={
-        f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume,
-        f"/modal/{_CHECKPOINT_VOLUME_LABEL}": train_checkpoint_volume,
-    },
-    secrets=_SECRETS,
-    timeout=_TRAIN_TIMEOUT,
-    scaledown_window=30,
-    max_containers=1,
-)
+def _workload_cls_kwargs(gpu: str) -> dict[str, Any]:
+    """Return the shared train/eval class options with one workload GPU."""
+    return dict(
+        gpu=gpu,
+        image=preprocess_image,
+        volumes={
+            f"/modal/{_STAGED_VOLUME_LABEL}": staged_volume,
+            f"/modal/{_CHECKPOINT_VOLUME_LABEL}": train_checkpoint_volume,
+        },
+        secrets=_SECRETS,
+        timeout=_TRAIN_TIMEOUT,
+        scaledown_window=30,
+        max_containers=1,
+    )
 
 
-@app.cls(**_train_cls_kwargs)
-class ModalTrainingGPU:
-    """Remote training/eval GPU container (2.0 step 6).
+@app.cls(**_workload_cls_kwargs(_TRAIN_GPU))
+class ModalTrainGPU:
+    """Remote training GPU container (2.0 step 6).
 
-    Runs the venue-independent train/eval pipelines headless (``progress=None``,
+    Runs the venue-independent train pipeline headless (``progress=None``,
     plan §11). The image and GPU come from config; the staged and checkpoint
     volumes are mounted exactly where ``container_env`` maps paths.
 
@@ -508,7 +515,7 @@ class ModalTrainingGPU:
 
     @modal.enter()
     def setup(self) -> None:
-        logger.info("ModalTrainingGPU.setup: container ready gpu=%r", _TRAIN_GPU)
+        logger.info("ModalTrainGPU.setup: container ready gpu=%r", _TRAIN_GPU)
 
     @modal.method()
     def train(self, job: TrainJob) -> RunResult:
@@ -519,8 +526,22 @@ class ModalTrainingGPU:
         assert_project_identity(
             identity.name, identity.version, identity.sha256
         )
-        logger.info("ModalTrainingGPU.train: starting train job")
+        logger.info("ModalTrainGPU.train: starting train job")
         return run_train_pipeline(replace(job, env=restore_env(job.env)))
+
+
+@app.cls(**_workload_cls_kwargs(_EVAL_GPU))
+class ModalEvalGPU:
+    """Remote eval GPU container.
+
+    Eval has its own class so ``[runtime.modal.gpu].eval`` can select a
+    different GPU from training. It shares the image, volumes, secrets, and
+    timeout with :class:`ModalTrainGPU`.
+    """
+
+    @modal.enter()
+    def setup(self) -> None:
+        logger.info("ModalEvalGPU.setup: container ready gpu=%r", _EVAL_GPU)
 
     @modal.method()
     def eval(self, job: EvalJob) -> RunResult:
@@ -531,7 +552,7 @@ class ModalTrainingGPU:
         assert_project_identity(
             identity.name, identity.version, identity.sha256, strict=False
         )
-        logger.info("ModalTrainingGPU.eval: starting eval job")
+        logger.info("ModalEvalGPU.eval: starting eval job")
         return run_eval_pipeline(replace(job, env=restore_env(job.env)))
 
 
@@ -884,7 +905,7 @@ class ModalRuntime:
             # Look up the deployed class by name: a local handle created at
             # import time is never hydrated (the app is not running in the CLI
             # process), so .spawn() would raise before reaching Modal.
-            cls = modal.Cls.from_name(self._app_name, "ModalTrainingGPU")
+            cls = modal.Cls.from_name(self._app_name, "ModalTrainGPU")
             call = cls().train.spawn(container_job)
         logger.info(
             "ModalRuntime.run_train: spawned run=%r function_call_id=%r",
@@ -966,10 +987,10 @@ class ModalRuntime:
         logger.info(
             "ModalRuntime.run_eval: spawning eval run=%r on %r",
             eval_run_id,
-            _TRAIN_GPU,
+            _EVAL_GPU,
         )
         with modal.enable_output():
-            cls = modal.Cls.from_name(self._app_name, "ModalTrainingGPU")
+            cls = modal.Cls.from_name(self._app_name, "ModalEvalGPU")
             call = cls().eval.spawn(container_job)
         logger.info(
             "ModalRuntime.run_eval: spawned eval_run=%r function_call_id=%r",

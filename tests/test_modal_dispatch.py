@@ -163,7 +163,7 @@ def test_training_entry_point_rejects_a_version_mismatch(tmp_path: Path) -> None
         neurogen_version="0.0.1-stale",
     )
     with pytest.raises(RuntimeError, match="Redeploy"):
-        mr.ModalTrainingGPU().train.local(job)
+        mr.ModalTrainGPU().train.local(job)
 
 
 # --- client dispatch stamps the version and uses one app name --------------
@@ -297,7 +297,7 @@ def test_run_train_spawns_a_project_job_with_identity_tags(
     class _Cls:
         @staticmethod
         def from_name(app_name: str, name: str) -> type[_Instance]:
-            assert (app_name, name) == ("demo", "ModalTrainingGPU")
+            assert (app_name, name) == ("demo", "ModalTrainGPU")
             return _Instance()
 
     monkeypatch.setattr(mr.modal, "Cls", _Cls)
@@ -343,7 +343,7 @@ def test_container_train_checks_project_identity(
     import neurogen.training.pipeline.train as train_mod
 
     monkeypatch.setattr(train_mod, "run_train_pipeline", lambda job: "ran")
-    mr.ModalTrainingGPU().train.local(replace(job, neurogen_version=neurogen.__version__))
+    mr.ModalTrainGPU().train.local(replace(job, neurogen_version=neurogen.__version__))
     assert calls and calls[0].get("strict") is not False
 
 
@@ -523,6 +523,6 @@ def test_container_eval_checks_project_identity_without_raising(
         neurogen_version=neurogen.__version__,
     )
 
-    mr.ModalTrainingGPU().eval.local(job)
+    mr.ModalEvalGPU().eval.local(job)
 
     assert calls and calls[0]["strict"] is False

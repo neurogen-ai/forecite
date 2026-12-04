@@ -248,8 +248,9 @@ def test_dispatch_entry_points_are_unchanged() -> None:
         "run_describe_remote",
         "run_engineer_remote",
         "ModalEmbeddingGPU",
-        "ModalTrainingGPU",
+        "ModalTrainGPU",
+        "ModalEvalGPU",
     ):
         assert hasattr(mr, name), name
-    for method in ("train", "eval"):
-        assert hasattr(mr.ModalTrainingGPU, method), method
+    assert hasattr(mr.ModalTrainGPU, "train")
+    assert hasattr(mr.ModalEvalGPU, "eval")
