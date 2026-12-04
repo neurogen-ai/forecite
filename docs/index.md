@@ -106,19 +106,29 @@ experiment module at that dataset name. See
 
 ## Docs
 
-- [apps.md](apps.md) - the CLI apps: init, preprocess, describe, engineer, tune, eval, train, cache, deploy
+**Using neurogen**
+
+- [experiments.md](experiments.md) - writing experiment modules: the contract, `Experiment` dataclass, and worked examples
+- [apps.md](apps.md) - every CLI app, flag, and default
+- [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
 - [modal-runtime.md](modal-runtime.md) - Modal settings, dispatch, and volumes
-- [data-pipeline.md](data-pipeline.md) - sources, preprocessing, datasets, samplers, formaters
-- [experiments.md](experiments.md) - writing experiment modules: contract, `Experiment` dataclass, worked examples
 - [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
+
+**Design notes**
+
 - [naming-conventions.md](design/naming-conventions.md) - dataset, batch, and strategy names
+- [compute-dtype.md](design/compute-dtype.md) - compute dtype policy
+- [tracking-stores.md](design/tracking-stores.md) - tracking store boundaries and feed rules
+- [lazy-import-boundary.md](design/lazy-import-boundary.md) - which imports stay out of the CLI startup path
 - [documentation.md](design/documentation.md) - how these docs are written: one home per fact, the README and CHANGELOG rules
 
-## Further reading
+## Project history
 
-- [`README.md`](../README.md) - install and quick start
-- [`ROADMAP.md`](../ROADMAP.md) - the post-0.1 line
-- [`CHANGELOG.md`](../CHANGELOG.md) - releases, starting at 0.1.0
-- [`plans/releases/archive/0.1.0.md`](../plans/releases/archive/0.1.0.md) - the 0.1.0 release record
+- [README.md](../README.md) - install and quick start
+- [CHANGELOG.md](../CHANGELOG.md) - user-visible release summaries, newest first
+- [plans/releases/archive/0.11.1.md](../plans/releases/archive/0.11.1.md) - latest release record
+- [plans/releases/archive/](../plans/releases/archive/) - release records for 0.1.0 through 0.11.1
+- [plans/legacy/legacy-changelog.md](../plans/legacy/legacy-changelog.md) - history before 0.1
+- [plans/features/](../plans/features/) - open feature plans

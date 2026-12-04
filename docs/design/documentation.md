@@ -1,8 +1,8 @@
 # Documentation: principles, README, and CHANGELOG
 
 Settled in the documentation redesign. Applies to every file in `docs/`, to
-`README.md`, `CHANGELOG.md`, `ROADMAP.md`, and to release records in
-`plans/releases/`. The rules come from what went wrong between 0.1.0 and 0.7.0:
+`README.md`, `CHANGELOG.md`, and to release records in `plans/releases/`. The
+rules come from what went wrong between 0.1.0 and 0.7.0:
 dangling anchors, documentation for removed features, stale class names, pages
 that covered two readers at once, and a changelog that read as one paragraph
 per release.
