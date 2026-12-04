@@ -236,9 +236,10 @@ git dependencies are rejected.
 Deploy outputs the project and local dependency wheels to
 `<project>/dist/`, which `neurogen init` adds to `.gitignore`. Pass
 `--project-wheel PATH` to stage a prebuilt project wheel instead; it is
-validated and copied into `dist/`. Pass `--wheel PATH` to use a prebuilt
-framework wheel instead of building one from the checkout. `--env`, `--tag`,
-and `--strategy` are forwarded to the Modal CLI.
+validated and copied into `dist/`. Pass `--wheel PATH` only for a prebuilt
+framework wheel; a project wheel belongs on `--project-wheel`. The `build`
+frontend is a core dependency, so no separate install is needed. `--env`,
+`--tag`, and `--strategy` are forwarded to the Modal CLI.
 
 The image installs, in order: base, pinned torch from
 `[runtime.modal].torch_version` and `torch_index_url`, external project

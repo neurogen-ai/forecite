@@ -16,6 +16,9 @@ Project deployments on Modal images.
 - **Project wheel**: deploy builds the project wheel or accepts
   `--project-wheel PATH`. Both land at the canonical `<project>/dist/` path,
   and deploy removes only the current project distribution's previous wheels.
+  The `build` frontend is a core dependency, so deploy does not need a separate
+  install step. `--wheel` remains the framework wheel only; a project wheel
+  passed there fails with a message pointing at `--project-wheel`.
 - **Project manifest**: `pyproject.toml` is authoritative. A missing manifest,
   build backend, static version, or dynamic dependencies fails before the
   Modal CLI runs. Base `[project].dependencies` are installed when present;

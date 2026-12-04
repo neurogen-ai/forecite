@@ -499,10 +499,15 @@ option. Deploying outside a project fails; there is no builtin-only deploy and
 no `--with-project` flag. It needs the `modal` extra and a one-time
 `modal token new`.
 
+The `build` frontend is a core dependency, so `python -m build` is available
+without a separate install step. `--wheel` is only for the framework wheel; a
+project wheel belongs on `--project-wheel`.
+
 Flags:
 
 - `--wheel PATH` installs a prebuilt framework wheel instead of building one
-  from the running checkout. Its version must equal `neurogen.__version__`.
+  from the running checkout. It must provide the `neurogen` distribution and
+  its version must equal `neurogen.__version__`.
 - `--project-wheel PATH` stages a prebuilt project wheel instead of building
   one. It is validated against `pyproject.toml` and the project marker package,
   then copied to `<project>/dist/`.
