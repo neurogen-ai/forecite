@@ -5,7 +5,7 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
-## Unreleased
+## 0.11.0
 
 Runtime batch sizing and epoch timing.
 
@@ -56,7 +56,8 @@ Runtime batch sizing and epoch timing.
 - Auto resolution still lives in each experiment `build` function. Moving it
   into a custom DataLoader is a later feature plan.
 
-Record: [plans/releases/0.11.0.md](plans/releases/0.11.0.md)
+Record:
+[plans/releases/archive/0.11.0.md](plans/releases/archive/0.11.0.md)
 
 ## 0.10.0
 
