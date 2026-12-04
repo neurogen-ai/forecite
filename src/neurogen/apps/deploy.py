@@ -244,10 +244,10 @@ def _build_framework_wheel(
     metadata = read_wheel_metadata(built)
     if metadata.version != __version__:
         raise typer.BadParameter(
-            f"Wheel {built.name} is neurogen {metadata.version} but this "
-            f"client is {__version__}; the deployed container must run the "
-            "client version. Build the wheel from the installed checkout, or "
-            "install the matching neurogen client."
+            "the deployed container must run the client version: "
+            f"wheel {built.name} is neurogen {metadata.version} but this "
+            f"client is {__version__}. Build the wheel from the installed "
+            "checkout, or install the matching neurogen client."
         )
     return built
 

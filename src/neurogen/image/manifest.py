@@ -73,12 +73,12 @@ def read_project_manifest(project: Project | str | Path) -> ProjectManifest:
     dynamic = _string_list(table.get("dynamic"), key="[project].dynamic")
     if "version" in dynamic:
         raise ValueError(
-            f"{pyproject} declares a dynamic version. Deploy needs a static "
+            f"dynamic version in {pyproject}: deploy needs a static "
             "[project].version so the wheel version can be checked."
         )
     if "dependencies" in dynamic:
         raise ValueError(
-            f"{pyproject} declares dynamic dependencies. Deploy reads the base "
+            f"dynamic dependencies in {pyproject}: deploy reads the base "
             "[project].dependencies list and does not run a resolver."
         )
 
