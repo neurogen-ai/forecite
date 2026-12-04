@@ -84,7 +84,12 @@ class EvalJob:
     interval: int | None = None
     interval_unit: str = "y"
     prefix: str = ""
-    module_name: str = ""      # root CLI/toml experiment module, for -EVAL naming
+    module_name: str = ""      # experiment stem, for cache and -EVAL naming
+    # Real dotted module name for a project experiment (for example
+    # ``demo.experiments.foo``). The downloaded artifact bytes still execute;
+    # this supplies module identity so relative imports resolve against the
+    # installed project package. Empty for builtin and path-based experiments.
+    experiment_module: str = ""
     experiment_name: str | None = None  # override for the eval MLflow experiment
     eval_run_id: str = ""
     dry_run: bool = False
@@ -105,9 +110,14 @@ class EvalJob:
     # ``neurogen.__version__`` of the dispatching client; the container refuses
     # a mismatch (runtime.modal_env.assert_container_version).
     neurogen_version: str = ""
-    # ``config.loader.ExperimentRef.builtin``: False means local project code,
-    # which the builtin-only Modal image does not carry (D7).
+    # ``config.loader.ExperimentRef.builtin``: True means the experiment ships
+    # with neurogen; False means project code carried by the project wheel.
     builtin: bool = False
+    # Deployed project identity the job expects. Train is strict about a
+    # mismatch; eval logs a warning and continues.
+    project_name: str = ""
+    project_version: str = ""
+    project_sha256: str = ""
 
 
 def _validate(job: EvalJob) -> _DateTimeVals | None:
@@ -314,8 +324,12 @@ def run_eval_pipeline(
         else nullcontext()
     )
     with override:
+        project_module = job.experiment_module if not job.builtin else ""
         exp = load_experiment_from_path(
-            experiment_file_path, runtime, env=job.env
+            experiment_file_path,
+            runtime,
+            env=job.env,
+            module_name=project_module or None,
         )
 
     checkpoint = processor.load(

@@ -50,8 +50,14 @@ class TrainJob:
     run lifecycle) via ``dataclasses.replace``; the pipeline resumes that run.
     """
 
-    experiment_name: str       # module name (root CLI/toml resolution)
+    experiment_name: str       # experiment stem (root CLI/toml resolution)
     experiment_source: bytes   # raw experiment file bytes
+    # Real dotted module name for a project experiment (for example
+    # ``demo.experiments.foo``). The artifact bytes still load from
+    # ``experiment_source``; this only supplies module identity so relative
+    # imports resolve against the installed project package. Empty for builtin
+    # and path-based experiments, which keep the artifact loader behaviour.
+    experiment_module: str = ""
     run_name: str = ""
     run_suffix: str = ""      # composed with the model class name in-pipeline
     parent_id: str | None = None
@@ -87,9 +93,15 @@ class TrainJob:
     # ``neurogen.__version__`` of the dispatching client; the container refuses
     # a mismatch (runtime.modal_env.assert_container_version).
     neurogen_version: str = ""
-    # ``config.loader.ExperimentRef.builtin``: False means local project code,
-    # which the builtin-only Modal image does not carry (D7).
+    # ``config.loader.ExperimentRef.builtin``: True means the experiment ships
+    # with neurogen; False means project code carried by the project wheel.
     builtin: bool = False
+    # Deployed project identity the job expects. The client fills these from
+    # the canonical project wheel; the container compares them with the
+    # installed project metadata and baked wheel digest.
+    project_name: str = ""
+    project_version: str = ""
+    project_sha256: str = ""
 
 
 def _load_experiment_with_override(
@@ -111,7 +123,13 @@ def _load_experiment_with_override(
         else nullcontext()
     )
     with override:
-        exp = load_experiment_from_path(path, runtime, env=env)
+        project_module = job.experiment_module if not job.builtin else ""
+        exp = load_experiment_from_path(
+            path,
+            runtime,
+            env=env,
+            module_name=project_module or None,
+        )
         module = (
             sys.modules.get(job.config_module)
             if job.config_module is not None

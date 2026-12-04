@@ -159,6 +159,7 @@ def main(
         interval_unit=interval_unit,
         prefix=prefix,
         module_name=module_name,
+        experiment_module=ref.module,
         config_module=ref.config_module,
         builtin=ref.builtin,
         experiment_name=experiment,
