@@ -26,6 +26,9 @@ def test_defaults_when_section_missing() -> None:
     assert cfg.gpu == "L4"
     assert cfg.python_version == "3.12"
     assert cfg.train_gpu == "A10G"
+    assert cfg.app_name is None
+    assert cfg.torch_version == "2.6.0+cu124"
+    assert cfg.torch_index_url == "https://download.pytorch.org/whl/cu124"
     assert cfg.checkpoint_volume is None
     assert cfg.timeout == 86400
     assert cfg.tracking_uri is None
@@ -71,6 +74,36 @@ def test_missing_checkpoint_volume_raises_when_required() -> None:
 def test_unknown_key_rejected() -> None:
     with pytest.raises(ValueError, match="Unknown keys"):
         modal_runtime_config(_env({"gpus": "8"}))
+
+
+def test_app_name_and_torch_image_settings_round_trip() -> None:
+    cfg = modal_runtime_config(
+        _env(
+            {
+                "app_name": "demo-app",
+                "torch_version": "2.7.0",
+                "torch_index_url": "",
+            }
+        )
+    )
+    assert cfg.app_name == "demo-app"
+    assert cfg.torch_version == "2.7.0"
+    assert cfg.torch_index_url == ""
+
+
+def test_local_torch_tag_requires_an_index_url() -> None:
+    with pytest.raises(ValueError, match="torch_index_url"):
+        modal_runtime_config(
+            _env({"torch_version": "2.6.0+cu124", "torch_index_url": ""})
+        )
+
+
+def test_plain_torch_version_without_an_index_is_allowed() -> None:
+    cfg = modal_runtime_config(
+        _env({"torch_version": "2.7.0", "torch_index_url": ""})
+    )
+    assert cfg.torch_version == "2.7.0"
+    assert cfg.torch_index_url == ""
 
 
 def test_secrets_round_trip() -> None:
