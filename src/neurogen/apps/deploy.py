@@ -1,44 +1,62 @@
-"""``neurogen deploy``: build the neurogen wheel and deploy the Modal app.
+"""``neurogen deploy``: build the framework and project wheels, deploy them.
 
-Replaces ``scripts/deploy_modal.py`` (plans/releases/archive/0.1.md section 8). The
-command preflights the Modal CLI and its authentication, builds the running
-checkout's neurogen wheel into a temp dir, writes a gitignored shim app that
-pins the wheel's absolute path, and shells out to ``modal deploy``.
+The command resolves the project (or the root ``--project``), validates its
+static packaging metadata, builds the framework wheel and the project wheel (or
+stages a prebuilt ``--project-wheel``), writes a gitignored shim app that pins
+every image input, and shells out to ``modal deploy``.
 
 The image is built by the shim, not by this command: ``modal deploy`` imports
-the shim, which sets :data:`neurogen.runtime.modal_env.MODAL_WHEEL_ENV_VAR`
-before importing :mod:`neurogen.runtime.modal_runtime`, so the app definition
-already carries the wheel. Import-light on purpose: the standard library and
-typer only, so ``import neurogen.cli`` stays free of ``modal`` and the training
-stack.
+the shim, which sets the ``NEUROGEN_MODAL_*`` environment variables before
+importing :mod:`neurogen.runtime.modal_runtime`, so the app definition already
+carries the resolved deployment. Import-light on purpose: the standard library,
+typer, and the import-light :mod:`neurogen.image` package only, so ``import
+neurogen.cli`` stays free of ``modal`` and the training stack.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
-import tomllib
-import zipfile
-from email.parser import Parser
 from pathlib import Path
 from typing import Any
 
 import typer
 
 from neurogen import __version__
+from neurogen.config.env import load_modal_runtime_section
+from neurogen.image import (
+    ProjectWheels,
+    build_project_wheels,
+    build_wheel,
+    discover_dependency_closure,
+    distribution_source_root,
+    normalize_distribution,
+    read_project_manifest,
+    read_wheel_metadata,
+    resolve_app_name,
+    stage_project_wheel,
+    wheel_sha256,
+)
 from neurogen.project import Project, resolve_project
-from neurogen.runtime.modal_env import MODAL_WHEEL_ENV_VAR
+from neurogen.runtime.modal_env import (
+    MODAL_APP_NAME_ENV_VAR,
+    MODAL_DEPENDENCY_WHEELS_ENV_VAR,
+    MODAL_EXTERNAL_DEPENDENCIES_ENV_VAR,
+    MODAL_PROJECT_NAME_ENV_VAR,
+    MODAL_PROJECT_SHA256_ENV_VAR,
+    MODAL_PROJECT_VERSION_ENV_VAR,
+    MODAL_PROJECT_WHEEL_ENV_VAR,
+    MODAL_WHEEL_ENV_VAR,
+)
 
 app = typer.Typer(pretty_exceptions_enable=False)
 
 #: Shim app filename. Gitignored in the neurogen checkout and by
 #: ``neurogen init``; rewritten on every deploy.
 SHIM_NAME = "_neurogen_app.py"
-#: Distribution the deployed wheel must provide.
-_DISTRIBUTION = "neurogen"
 #: ``modal token`` subcommands that report the active token. ``current`` is the
 #: spelling section 8 was written against; Modal 1.6 renamed it to ``info``, so
 #: both are tried and only "no such command" falls through to the next.
@@ -51,90 +69,80 @@ def shim_path(project: Project | None) -> Path:
     """Return the absolute path of the generated shim app.
 
     Rooted in the resolved project when there is one, so the shim lands beside
-    the code being deployed and the project ``.gitignore`` covers it. A
-    directory with no project falls back to the working directory.
+    the code being deployed and the project ``.gitignore`` covers it.
     """
     root = project.root if project is not None else Path.cwd()
     return (root / SHIM_NAME).resolve()
 
 
-def render_shim(wheel: Path) -> str:
-    """Return the shim source that pins ``wheel`` and re-exports the app.
+def _assignment(name: str, value: str) -> str:
+    """Return one deterministic ``os.environ`` assignment line."""
+    return f"os.environ[{name!r}] = {value!r}\n"
 
-    The environment assignment must precede the import: the image is
-    constructed at module import, so the environment is the only point where an
-    absolute wheel path can enter it. ``modal deploy`` then imports this file
-    and looks up the module-level ``app`` object.
+
+def render_shim(
+    wheel: Path,
+    *,
+    project_wheel: Path | None = None,
+    dependency_wheels: tuple[Path, ...] = (),
+    external_dependencies: tuple[str, ...] = (),
+    project_name: str = "",
+    project_version: str = "",
+    project_sha256: str = "",
+    app_name: str = "",
+) -> str:
+    """Return the shim source that pins the deployment and re-exports the app.
+
+    The environment assignments must precede the import: the image is
+    constructed at module import, so the environment is the only point where
+    absolute wheel paths and identity values can enter it. ``modal deploy``
+    then imports this file and looks up the module-level ``app`` object.
     """
-    return (
-        '"""Modal app shim generated by `neurogen deploy`; do not edit.\n'
-        "\n"
-        "Gitignored and rewritten on every deploy. It pins the locally built\n"
-        "neurogen wheel into the Modal image and re-exports the app defined in\n"
-        "``neurogen.runtime.modal_runtime``, so ``modal deploy`` deploys the\n"
-        "fixed app name that ``modal.Function.from_name`` dispatch looks up.\n"
-        '"""\n'
-        "\n"
-        "import os\n"
-        "\n"
-        f"os.environ[{MODAL_WHEEL_ENV_VAR!r}] = {str(wheel)!r}\n"
-        "\n"
+    lines = [
+        '"""Modal app shim generated by `neurogen deploy`; do not edit.\n',
+        "\n",
+        "Gitignored and rewritten on every deploy. It pins the framework and\n",
+        "project wheels and the deployment identity into the Modal image, then\n",
+        "re-exports the app defined in ``neurogen.runtime.modal_runtime``.\n",
+        '"""\n',
+        "\n",
+        "import json\n",
+        "import os\n",
+        "\n",
+        _assignment(MODAL_WHEEL_ENV_VAR, str(wheel)),
+    ]
+    if project_wheel is not None:
+        lines.extend(
+            [
+                _assignment(MODAL_PROJECT_WHEEL_ENV_VAR, str(project_wheel)),
+                _assignment(
+                    MODAL_DEPENDENCY_WHEELS_ENV_VAR,
+                    json.dumps([str(path) for path in dependency_wheels]),
+                ),
+                _assignment(
+                    MODAL_EXTERNAL_DEPENDENCIES_ENV_VAR,
+                    json.dumps(list(external_dependencies)),
+                ),
+                _assignment(MODAL_PROJECT_NAME_ENV_VAR, project_name),
+                _assignment(MODAL_PROJECT_VERSION_ENV_VAR, project_version),
+                _assignment(MODAL_PROJECT_SHA256_ENV_VAR, project_sha256),
+                _assignment(MODAL_APP_NAME_ENV_VAR, app_name),
+            ]
+        )
+    lines.append("\n")
+    lines.append(
         "from neurogen.runtime.modal_runtime import app  # noqa: E402,F401\n"
     )
+    return "".join(lines)
 
 
 def wheel_version(wheel: Path) -> str:
-    """Return the version recorded in a wheel's core metadata."""
-    with zipfile.ZipFile(wheel) as archive:
-        names = [
-            name
-            for name in archive.namelist()
-            if name.endswith(".dist-info/METADATA")
-        ]
-        if len(names) != 1:
-            raise typer.BadParameter(f"{wheel} is not a well-formed wheel")
-        metadata = Parser().parsestr(archive.read(names[0]).decode("utf-8"))
-    version = metadata["Version"]
-    if not version:
-        raise typer.BadParameter(f"{wheel} carries no version in its metadata")
-    return version
+    """Return the version recorded in a wheel's core metadata.
 
-
-def distribution_source_root() -> Path | None:
-    """Return the source checkout of the running neurogen, or ``None``.
-
-    A pip-installed distribution has no buildable source next to it, so
-    ``neurogen deploy`` then needs an explicit ``--wheel``. The checkout is
-    derived from the installed package's location, never from the working
-    directory, so the command works from anywhere.
+    Kept as a thin compatibility wrapper; wheel inspection lives in
+    :mod:`neurogen.image.wheels` for 0.10.0.
     """
-    import neurogen
-
-    package_dir = Path(neurogen.__file__).resolve().parent
-    for candidate in (package_dir.parent, package_dir.parent.parent):
-        pyproject = candidate / "pyproject.toml"
-        if pyproject.is_file() and _project_name(pyproject) == _DISTRIBUTION:
-            return candidate
-    return None
-
-
-def build_wheel(source_root: Path, out_dir: Path) -> Path:
-    """Build ``source_root``'s wheel into ``out_dir`` and return it."""
-    _require(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(out_dir)],
-        cwd=source_root,
-        error=(
-            f"Could not build the neurogen wheel from {source_root}. Install "
-            "the build frontend (`pip install build`, or `uv sync --group "
-            "release`) or pass --wheel with a prebuilt wheel."
-        ),
-    )
-    wheels = sorted(out_dir.glob("*.whl"))
-    if len(wheels) != 1:
-        raise typer.BadParameter(
-            f"expected one wheel in {out_dir}, found {len(wheels)}"
-        )
-    return wheels[0]
+    return read_wheel_metadata(wheel).version
 
 
 def token_env() -> dict[str, str]:
@@ -179,21 +187,6 @@ def active_token(binary: str, env: dict[str, str]) -> str:
     )
 
 
-def _project_name(pyproject: Path) -> str:
-    """Return ``[project].name`` from a pyproject file, or ``""``."""
-    try:
-        data: dict[str, Any] = tomllib.loads(
-            pyproject.read_text(encoding="utf-8")
-        )
-    except (OSError, tomllib.TOMLDecodeError):
-        return ""
-    project: dict[str, Any] | None = data.get("project")
-    if not isinstance(project, dict):
-        return ""
-    name = project.get("name")
-    return name if isinstance(name, str) else ""
-
-
 def _modal_env() -> dict[str, str]:
     """Return the process environment plus any ``.env`` Modal token.
 
@@ -224,19 +217,80 @@ def _invoke(
     )
 
 
-def _require(
-    command: list[str],
-    *,
-    cwd: Path | None = None,
-    env: dict[str, str] | None = None,
-    error: str,
-) -> subprocess.CompletedProcess[str]:
-    """Run ``command`` and raise a CLI error when it exits non-zero."""
-    result = _invoke(command, cwd=cwd, env=env)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise typer.BadParameter(f"{error}\n{detail}" if detail else error)
-    return result
+def _configured_app_name() -> str | None:
+    """Return ``[runtime.modal].app_name`` from the project config, if set."""
+    raw: dict[str, Any] = load_modal_runtime_section(missing_ok=True)
+    value = raw.get("app_name")
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _build_framework_wheel(
+    wheel: Path | None, tmp: Path
+) -> Path:
+    """Return the framework wheel and check it matches the client version."""
+    if wheel is not None:
+        built = wheel.expanduser().resolve()
+        if not built.is_file():
+            raise typer.BadParameter(f"Wheel not found: {built}")
+    else:
+        source_root = distribution_source_root()
+        if source_root is None:
+            raise typer.BadParameter(
+                "This neurogen install has no source checkout to build a wheel "
+                "from. Pass --wheel with a prebuilt neurogen wheel."
+            )
+        typer.echo(f"Building the neurogen wheel from {source_root}")
+        try:
+            built = build_wheel(source_root, tmp)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+    metadata = read_wheel_metadata(built)
+    if metadata.version != __version__:
+        raise typer.BadParameter(
+            f"Wheel {built.name} is neurogen {metadata.version} but this "
+            f"client is {__version__}; the deployed container must run the "
+            "client version. Build the wheel from the installed checkout, or "
+            "install the matching neurogen client."
+        )
+    return built
+
+
+def _project_wheels(
+    project: Project, project_wheel: Path | None
+) -> ProjectWheels:
+    """Return the canonical project and local dependency wheels."""
+    if project_wheel is not None:
+        try:
+            canonical = stage_project_wheel(project, project_wheel)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        _local, external = discover_dependency_closure(project)
+        return ProjectWheels(project=canonical, external=external)
+    try:
+        return build_project_wheels(project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+def _check_project_metadata(
+    wheel: Path, *, expected_name: str, expected_version: str
+) -> None:
+    """Check the built/staged wheel against the static project manifest."""
+    metadata = read_wheel_metadata(wheel)
+    if metadata.version != expected_version:
+        raise typer.BadParameter(
+            f"Project wheel {wheel.name} is version {metadata.version!r} but "
+            f"the project pyproject.toml declares {expected_version!r}. Bump "
+            "the manifest version before deploying."
+        )
+    if normalize_distribution(metadata.name) != normalize_distribution(
+        expected_name
+    ):
+        raise typer.BadParameter(
+            f"Project wheel {wheel.name} provides {metadata.name!r}, not the "
+            f"project distribution {expected_name!r}."
+        )
 
 
 @app.command()
@@ -246,6 +300,12 @@ def main(
         "--wheel",
         help="Install this prebuilt neurogen wheel instead of building one "
         "from the running checkout",
+    ),
+    project_wheel: Path | None = typer.Option(
+        None,
+        "--project-wheel",
+        help="Install this prebuilt project wheel instead of building one "
+        "from the resolved project root",
     ),
     env: str | None = typer.Option(
         None,
@@ -263,7 +323,26 @@ def main(
         help="Modal deployment strategy (rolling or recreate)",
     ),
 ) -> None:
-    """Build the neurogen wheel and deploy the builtin-only Modal app."""
+    """Build the framework and project wheels and deploy the Modal app.
+
+    The project is auto-detected from the working directory or the root
+    ``--project`` option. There is no builtin-only deploy: the image always
+    contains the resolved project.
+    """
+    project = resolve_project()
+    if project is None:
+        raise typer.BadParameter(
+            "neurogen deploy requires a project. Run it inside a project "
+            "(one with neurogen.toml or a [tool.neurogen] pyproject table), "
+            "or pass the root --project option."
+        )
+    try:
+        manifest = read_project_manifest(project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    configured_app_name = _configured_app_name()
+    app_name = resolve_app_name(configured_app_name, project.distribution_name)
+
     binary = shutil.which("modal")
     if binary is None:
         raise typer.BadParameter(
@@ -274,42 +353,47 @@ def main(
     modal_env = _modal_env()
     active_token(binary, modal_env)
 
-    source_root = None if wheel is not None else distribution_source_root()
-    if wheel is None and source_root is None:
-        raise typer.BadParameter(
-            "This neurogen install has no source checkout to build a wheel "
-            "from. Pass --wheel with a prebuilt neurogen wheel."
+    with tempfile.TemporaryDirectory(prefix="neurogen-deploy-") as tmp:
+        framework_wheel = _build_framework_wheel(wheel, Path(tmp))
+        wheels = _project_wheels(project, project_wheel)
+        _check_project_metadata(
+            wheels.project,
+            expected_name=manifest.name,
+            expected_version=manifest.version,
+        )
+        project_metadata = read_wheel_metadata(wheels.project)
+        project_sha256 = wheel_sha256(wheels.project)
+
+        shim = shim_path(project)
+        shim.write_text(
+            render_shim(
+                framework_wheel,
+                project_wheel=wheels.project,
+                dependency_wheels=wheels.local,
+                external_dependencies=wheels.external,
+                project_name=manifest.name,
+                project_version=project_metadata.version,
+                project_sha256=project_sha256,
+                app_name=app_name,
+            ),
+            encoding="utf-8",
         )
 
-    with tempfile.TemporaryDirectory(prefix="neurogen-deploy-") as tmp:
-        if wheel is not None:
-            built = wheel.expanduser().resolve()
-            if not built.is_file():
-                raise typer.BadParameter(f"Wheel not found: {built}")
-        else:
-            assert source_root is not None
-            typer.echo(f"Building the neurogen wheel from {source_root}")
-            built = build_wheel(source_root, Path(tmp))
-
-        version = wheel_version(built)
-        if version != __version__:
-            raise typer.BadParameter(
-                f"Wheel {built.name} is neurogen {version} but this client is "
-                f"{__version__}; the deployed container must run the client "
-                "version. Build the wheel from the installed checkout, or "
-                "install the matching neurogen client."
-            )
-
-        shim = shim_path(resolve_project())
-        shim.write_text(render_shim(built), encoding="utf-8")
-
+        typer.echo(
+            "Deploying to Modal app "
+            f"{app_name!r}: framework={framework_wheel.name}, "
+            f"project={wheels.project.name} "
+            f"({manifest.name} {project_metadata.version}, "
+            f"sha256={project_sha256[:12]}), "
+            f"local_dependencies={len(wheels.local)}, "
+            f"external_dependencies={len(wheels.external)}"
+        )
         command = [binary, "deploy", str(shim), "--strategy", strategy]
         if env:
             command += ["--env", env]
         if tag:
             command += ["--tag", tag]
 
-        typer.echo(f"Deploying {built.name} from {shim}")
         result = _invoke(command, env=modal_env, capture=False)
         if result.returncode != 0:
             raise typer.Exit(code=result.returncode)
