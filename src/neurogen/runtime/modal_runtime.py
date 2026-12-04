@@ -28,7 +28,10 @@ from neurogen.config.env import (
     modal_runtime_config,
     modal_runtime_config_from_section,
 )
-from neurogen.config.loader import read_experiment_name
+from neurogen.config.loader import (
+    read_experiment_name,
+    read_experiment_name_from_source,
+)
 from neurogen.config.source import run_provenance_tags
 from neurogen.data.preprocess.embed_registry import EMBEDDERS, EmbedderConfig
 from neurogen.data.preprocess.model_ref import parse_model_ref
@@ -56,6 +59,7 @@ from neurogen.runtime.modal_env import (
     assert_no_paths,
     assert_project_identity,
     container_env,
+    installed_project_version,
     remote_tracking_uri,
     restore_env,
     wire_env,
@@ -716,13 +720,19 @@ def _project_identity_from_disk(
         logger.warning("Eval could not read the local project wheel: %s", exc)
         return None
     if wheel is None:
-        message = (
-            f"No project wheel for {manifest.name!r} in {project.root / 'dist'}. "
-            "Run `neurogen deploy` before dispatching a project job."
-        )
         if strict:
-            raise RuntimeError(message)
-        logger.warning("Eval %s", message)
+            raise RuntimeError(
+                f"No project wheel for {manifest.name!r} in "
+                f"{project.root / 'dist'}; run `neurogen deploy` before "
+                "dispatching a project job."
+            )
+        logger.warning(
+            "Eval has no project wheel for %r in %s. Run `neurogen deploy` "
+            "before dispatching a project job; continuing with the job "
+            "identity.",
+            manifest.name,
+            project.root / "dist",
+        )
         return None
     metadata = read_wheel_metadata(wheel)
     if metadata.version != manifest.version:
@@ -783,6 +793,14 @@ def _training_run_project_identity(
         )
         return None
     return identity
+
+
+def _modal_cls_instance(app_name: str, name: str) -> Any:
+    """Return a deployed Modal class handle, ready for method access."""
+    cls = modal.Cls.from_name(app_name, name)
+    # ``Cls.from_name`` returns a callable class handle. A test double may
+    # return an already-instantiated handle instead.
+    return cls() if callable(cls) else cls
 
 
 class ModalRuntime:
@@ -868,9 +886,18 @@ class ModalRuntime:
             else _project_identity_from_disk(resolve_project(), strict=True)
         ) or ProjectIdentity()
 
-        experiment_name = read_experiment_name(
-            job.experiment_name, config_source=job.config_override
-        )
+        if job.experiment_source:
+            experiment_name = read_experiment_name_from_source(
+                job.experiment_source,
+                job.config_override,
+                config_module=job.config_module,
+            )
+        elif job.builtin:
+            experiment_name = read_experiment_name(
+                job.experiment_name, config_source=job.config_override
+            )
+        else:
+            experiment_name = job.experiment_name
         provisional_name = job.run_name or job.run_suffix or "train"
         tags = run_provenance_tags(
             "train", job.config_source, job.config_sha256
@@ -905,8 +932,8 @@ class ModalRuntime:
             # Look up the deployed class by name: a local handle created at
             # import time is never hydrated (the app is not running in the CLI
             # process), so .spawn() would raise before reaching Modal.
-            cls = modal.Cls.from_name(self._app_name, "ModalTrainGPU")
-            call = cls().train.spawn(container_job)
+            modal_cls = _modal_cls_instance(self._app_name, "ModalTrainGPU")
+            call = modal_cls.train.spawn(container_job)
         logger.info(
             "ModalRuntime.run_train: spawned run=%r function_call_id=%r",
             run_id,
@@ -990,8 +1017,8 @@ class ModalRuntime:
             _EVAL_GPU,
         )
         with modal.enable_output():
-            cls = modal.Cls.from_name(self._app_name, "ModalEvalGPU")
-            call = cls().eval.spawn(container_job)
+            modal_cls = _modal_cls_instance(self._app_name, "ModalEvalGPU")
+            call = modal_cls.eval.spawn(container_job)
         logger.info(
             "ModalRuntime.run_eval: spawned eval_run=%r function_call_id=%r",
             eval_run_id,
