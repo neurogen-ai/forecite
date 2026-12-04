@@ -384,7 +384,7 @@ def main(
             f"{app_name!r}: framework={framework_wheel.name}, "
             f"project={wheels.project.name} "
             f"({manifest.name} {project_metadata.version}, "
-            f"sha256={project_sha256[:12]}), "
+            f"sha256={project_sha256}), "
             f"local_dependencies={len(wheels.local)}, "
             f"external_dependencies={len(wheels.external)}"
         )
