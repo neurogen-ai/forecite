@@ -1,0 +1,51 @@
+"""Shared wheel and project-image helpers for ``neurogen deploy``.
+
+Import-light: the standard library only at module import. Building a wheel
+shells out to ``python -m build`` and building a dependency closure reads
+project manifests; neither imports the Modal SDK or the training stack.
+"""
+
+from neurogen.image.build import (
+    ProjectWheels,
+    build_project_wheels,
+    clean_project_wheels,
+    find_project_wheel,
+    stage_project_wheel,
+)
+from neurogen.image.dependencies import (
+    LocalDependency,
+    discover_dependency_closure,
+    discover_local_dependencies,
+    normalize_distribution,
+    requirement_name,
+)
+from neurogen.image.manifest import ProjectManifest, read_project_manifest
+from neurogen.image.wheels import (
+    WheelMetadata,
+    build_wheel,
+    distribution_source_root,
+    read_wheel_metadata,
+    wheel_contains_package,
+    wheel_sha256,
+)
+
+__all__ = [
+    "LocalDependency",
+    "ProjectManifest",
+    "ProjectWheels",
+    "WheelMetadata",
+    "build_project_wheels",
+    "build_wheel",
+    "clean_project_wheels",
+    "discover_dependency_closure",
+    "discover_local_dependencies",
+    "distribution_source_root",
+    "find_project_wheel",
+    "normalize_distribution",
+    "read_project_manifest",
+    "read_wheel_metadata",
+    "requirement_name",
+    "stage_project_wheel",
+    "wheel_contains_package",
+    "wheel_sha256",
+]
