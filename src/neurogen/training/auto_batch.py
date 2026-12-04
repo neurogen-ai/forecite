@@ -117,6 +117,19 @@ def _first_batch(
     return default_collate(items)  # type: ignore[return-value]
 
 
+def _host_copy(value: Any) -> Any:
+    """Recursively clone optimizer state, moving tensors to the host."""
+    if isinstance(value, torch.Tensor):
+        return value.detach().to("cpu", copy=True)
+    if isinstance(value, dict):
+        return {key: _host_copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_host_copy(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_host_copy(item) for item in value)
+    return copy.deepcopy(value)
+
+
 def _snapshot(strategy: _ProbeStrategy) -> _ProbeState:
     """Copy the state a probe step mutates, keeping tensors on the host.
 
@@ -129,12 +142,10 @@ def _snapshot(strategy: _ProbeStrategy) -> _ProbeState:
             name: tensor.detach().to("cpu", copy=True)
             for name, tensor in strategy.model.state_dict().items()
         },
-        optimizer=copy.deepcopy(strategy.optimizer.state_dict()),
+        optimizer=_host_copy(strategy.optimizer.state_dict()),
         rng=torch.get_rng_state(),
         cuda_rng=(
-            torch.cuda.get_rng_state_all()
-            if torch.cuda.is_available()
-            else None
+            torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
         ),
         training=strategy.model.training,
     )
