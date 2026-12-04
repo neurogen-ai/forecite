@@ -5,6 +5,45 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.11.1
+
+Auto batch probe hardening.
+
+- **Expected memory failures**: CUDA OOM, `MemoryError`, and allocation
+  failures such as `CUBLAS_STATUS_ALLOC_FAILED` are logged quietly and the
+  resolver tries the next smaller divisor.
+- **Unexpected probe failures**: other exceptions log their tracebacks, are
+  summarised once, and no longer abort batch resolution before a smaller
+  candidate is tried.
+- **Probe state and memory**: RNG is snapshotted before dataset indexing or
+  collation, device memory is cleared before every attempt and after selection,
+  and restore failures abort the search instead of leaving dirty state.
+- **Headroom and failure reporting**: the first fitting candidate sets the
+  upper bound and the next smaller divisor is selected for headroom. If the
+  smallest candidate fails, its original exception is re-raised with earlier
+  unexpected failures attached as notes.
+- **Validation cleanup**: duplicate candidate validation and the unreachable
+  post-loop assertion were removed.
+
+### Behavior changes
+
+- Auto mode may select one divisor below the first fitting candidate, reducing
+  the resolved batch size and increasing the derived accumulation steps while
+  keeping the effective batch exact.
+- There are no configuration or API breaking changes.
+
+### Known limits
+
+- The probe still uses only the first `n` examples and clamps a candidate to
+  `len(dataset)`.
+- Headroom is exactly one divisor step, which can leave usable memory unused.
+  The step-down candidate is not re-probed.
+- The probe runs eagerly; a compiled run can allocate differently. Compiled
+  probing is deferred.
+
+Record:
+[plans/releases/archive/0.11.1.md](plans/releases/archive/0.11.1.md)
+
 ## 0.11.0
 
 Runtime batch sizing and epoch timing.
