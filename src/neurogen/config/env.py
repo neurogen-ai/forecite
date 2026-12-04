@@ -13,10 +13,46 @@ import tomllib
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from neurogen.config.credentials import load_dotenv_if_present
 from neurogen.project import project_config_path, resolve_project
+
+
+@dataclass(frozen=True, kw_only=True)
+class GpuConfig:
+    """Typed view of ``[runtime.modal.gpu]``.
+
+    ``default`` applies to every remote GPU workload. Each optional key
+    overrides it for one workload. ``preprocess`` controls the embedding
+    container; the preprocess pipeline itself runs on CPU.
+    """
+
+    default: str = "L4"
+    preprocess: str | None = None
+    train: str | None = None
+    eval: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("default", "preprocess", "train", "eval"):
+            value = getattr(self, name)
+            if name == "default":
+                if not isinstance(value, str) or not value:
+                    raise ValueError(
+                        "[runtime.modal.gpu].default must be a non-empty string"
+                    )
+            elif value is not None and (
+                not isinstance(value, str) or not value
+            ):
+                raise ValueError(
+                    f"[runtime.modal.gpu].{name} must be a non-empty string "
+                    "or omitted"
+                )
+
+    def resolve(self, workload: Literal["preprocess", "train", "eval"]) -> str:
+        """Return the GPU for ``workload``, falling back to ``default``."""
+        override = getattr(self, workload)
+        return override if override is not None else self.default
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -29,8 +65,7 @@ class ModalRuntimeConfig:
     """
 
     project: str = "forecite"
-    gpu: str = "L4"
-    train_gpu: str = "A10G"
+    gpu: GpuConfig = field(default_factory=GpuConfig)
     # Modal app name: config, then project distribution, then "neurogen".
     app_name: str | None = None
     # Image torch pin and its index. A locally tagged build such as +cu124
@@ -135,27 +170,38 @@ def load_env(
     )
 
 
-def modal_runtime_config(
-    env: Env, *, require_checkpoint_volume: bool = False
+def _gpu_config(raw: Any) -> GpuConfig:
+    """Build a typed :class:`GpuConfig` from the nested GPU table."""
+    if not isinstance(raw, dict):
+        raise ValueError("[runtime.modal].gpu must be a table in config.toml")
+    known = {f.name for f in dataclasses.fields(GpuConfig)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"Unknown keys in [runtime.modal.gpu]: {unknown}")
+    return GpuConfig(**raw)
+
+
+def modal_runtime_config_from_section(
+    raw: dict[str, Any], *, require_checkpoint_volume: bool = False
 ) -> ModalRuntimeConfig:
-    """Build a typed :class:`ModalRuntimeConfig` from ``env.runtime["modal"]``.
+    """Build a typed config from the raw ``[runtime.modal]`` table.
 
-    Set ``require_checkpoint_volume`` for train/eval dispatch paths: without a
-    checkpoint volume there is nowhere to stage checkpoint scratch inside the
-    container, so the call fails fast with the key to set.
+    Import-time Modal decorators use this directly so the client and the
+    container re-import share one parser and one set of defaults.
     """
-
-    raw = env.runtime.get("modal", {})
     if not isinstance(raw, dict):
         raise ValueError("[runtime.modal] must be a table in config.toml")
 
     known: dict[str, Any] = {}
     for f in dataclasses.fields(ModalRuntimeConfig):
+        if f.name == "gpu":
+            continue
         if f.name in raw:
             known[f.name] = raw[f.name]
     unknown = sorted(set(raw) - {f.name for f in dataclasses.fields(ModalRuntimeConfig)})
     if unknown:
         raise ValueError(f"Unknown keys in [runtime.modal]: {unknown}")
+    known["gpu"] = _gpu_config(raw.get("gpu", {}))
 
     cfg = ModalRuntimeConfig(**known)
     if not isinstance(cfg.torch_version, str) or not cfg.torch_version:
@@ -184,6 +230,21 @@ def modal_runtime_config(
             "train/eval. Add it to config.toml under [runtime.modal]."
         )
     return cfg
+
+
+def modal_runtime_config(
+    env: Env, *, require_checkpoint_volume: bool = False
+) -> ModalRuntimeConfig:
+    """Build a typed :class:`ModalRuntimeConfig` from ``env.runtime["modal"]``.
+
+    Set ``require_checkpoint_volume`` for train/eval dispatch paths: without a
+    checkpoint volume there is nowhere to stage checkpoint scratch inside the
+    container, so the call fails fast with the key to set.
+    """
+    raw = env.runtime.get("modal", {})
+    return modal_runtime_config_from_section(
+        raw, require_checkpoint_volume=require_checkpoint_volume
+    )
 
 
 def assert_staged_volume_matches_source(env: Env) -> None:

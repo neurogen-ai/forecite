@@ -6,6 +6,7 @@ import pytest
 
 from neurogen.config.env import (
     Env,
+    GpuConfig,
     Path,
     assert_staged_volume_matches_source,
     modal_runtime_config,
@@ -23,9 +24,11 @@ def _env(modal: dict) -> Env:
 def test_defaults_when_section_missing() -> None:
     cfg = modal_runtime_config(_env_modal_absent())
     assert cfg.project == "forecite"
-    assert cfg.gpu == "L4"
+    assert cfg.gpu == GpuConfig()
+    assert cfg.gpu.resolve("preprocess") == "L4"
+    assert cfg.gpu.resolve("train") == "L4"
+    assert cfg.gpu.resolve("eval") == "L4"
     assert cfg.python_version == "3.12"
-    assert cfg.train_gpu == "A10G"
     assert cfg.app_name is None
     assert cfg.torch_version == "2.6.0+cu124"
     assert cfg.torch_index_url == "https://download.pytorch.org/whl/cu124"
@@ -47,7 +50,7 @@ def test_values_read_from_config() -> None:
     env = _env(
         {
             "project": "myproj",
-            "train_gpu": "L4",
+            "gpu": {"default": "L4", "train": "B200"},
             "checkpoint_volume": "ckpts",
             "timeout": 3600,
             "tracking_uri": "https://mlflow.example.com",
@@ -55,10 +58,51 @@ def test_values_read_from_config() -> None:
     )
     cfg = modal_runtime_config(env)
     assert cfg.project == "myproj"
-    assert cfg.train_gpu == "L4"
+    assert cfg.gpu.resolve("train") == "B200"
+    assert cfg.gpu.resolve("eval") == "L4"
     assert cfg.checkpoint_volume == "ckpts"
     assert cfg.timeout == 3600
     assert cfg.tracking_uri == "https://mlflow.example.com"
+
+
+def test_gpu_default_applies_to_every_workload() -> None:
+    cfg = modal_runtime_config(_env({"gpu": {"default": "A100"}}))
+    assert cfg.gpu.resolve("preprocess") == "A100"
+    assert cfg.gpu.resolve("train") == "A100"
+    assert cfg.gpu.resolve("eval") == "A100"
+
+
+def test_gpu_overrides_are_independent() -> None:
+    cfg = modal_runtime_config(
+        _env(
+            {
+                "gpu": {
+                    "default": "L4",
+                    "preprocess": "T4",
+                    "train": "B200",
+                    "eval": "L40S",
+                }
+            }
+        )
+    )
+    assert cfg.gpu.resolve("preprocess") == "T4"
+    assert cfg.gpu.resolve("train") == "B200"
+    assert cfg.gpu.resolve("eval") == "L40S"
+
+
+def test_gpu_must_be_a_table() -> None:
+    with pytest.raises(ValueError, match=r"\[runtime\.modal\]\.gpu must be a table"):
+        modal_runtime_config(_env({"gpu": "L4"}))
+
+
+def test_unknown_gpu_key_rejected() -> None:
+    with pytest.raises(ValueError, match=r"Unknown keys in \[runtime\.modal\.gpu\]"):
+        modal_runtime_config(_env({"gpu": {"gpus": "8"}}))
+
+
+def test_empty_gpu_override_rejected() -> None:
+    with pytest.raises(ValueError, match=r"\[runtime\.modal\.gpu\]\.train"):
+        modal_runtime_config(_env({"gpu": {"train": ""}}))
 
 
 def test_missing_checkpoint_volume_allowed_by_default() -> None:
@@ -193,9 +237,12 @@ class TestLoadModalRuntimeSection:
         import neurogen.config.env as env_mod
 
         path = tmp_path / "config.toml"
-        path.write_text('[runtime.modal]\nproject = "probe"\ntrain_gpu = "L4"\n')
+        path.write_text(
+            '[runtime.modal]\nproject = "probe"\n\n'
+            '[runtime.modal.gpu]\ndefault = "L4"\ntrain = "B200"\n'
+        )
         monkeypatch.setattr(env_mod, "_config_toml_path", lambda: path)
         assert env_mod.load_modal_runtime_section(missing_ok=True) == {
             "project": "probe",
-            "train_gpu": "L4",
+            "gpu": {"default": "L4", "train": "B200"},
         }
