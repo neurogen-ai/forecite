@@ -8,10 +8,13 @@ apps.
 
 from __future__ import annotations
 
+from itertools import chain
 from logging import getLogger
+from time import perf_counter
 from typing import Protocol, TypeVar
 
 import mlflow
+import torch
 from rich.progress import Progress
 from torch import Tensor
 from torch.utils.data import DataLoader
@@ -153,8 +156,30 @@ class Engine[T_Batch: _HasBatchSize]:
         if callable(set_epoch):
             set_epoch(epoch)
 
-    def train_epoch(self, epoch: int) -> None:
-        """Run one training epoch and advance the train progress bar."""
+    def _sync_device(self) -> None:
+        """Wait for queued accelerator work before reading the clock.
+
+        Without this, CUDA kernel launches return before the work completes, so
+        a timed epoch can finish while GPU work is still queued and the cost
+        shows up in a later epoch instead. CPU runs need no barrier.
+        """
+        device = getattr(self.runtime, "device", None)
+        if device is None:
+            return
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        elif device.type == "mps":
+            torch.mps.synchronize()
+
+    def train_epoch(self, epoch: int) -> float | None:
+        """Run one training epoch and return its timed batch-loop seconds.
+
+        The timer excludes loader iterator setup and the wait for the first
+        batch, so worker startup does not appear as an epoch-1 spike. It also
+        stops before ``flush_metrics``: this measures training work, not metric
+        draining or reporting. Returns ``None`` when the loader yields no
+        batches.
+        """
         strategy = self.experiment.strategy
         strategy.start_epoch(epoch=epoch)
         self._set_dataset_epoch(self.experiment.train_loader, epoch)
@@ -166,7 +191,18 @@ class Engine[T_Batch: _HasBatchSize]:
             total=self._total_examples(self.experiment.train_loader),
         )
 
-        for batch in self.experiment.train_loader:
+        iterator = iter(self.experiment.train_loader)
+        try:
+            first_batch = next(iterator)
+        except StopIteration:
+            # Empty loader: still drain metric work, but there is no training
+            # interval to time.
+            strategy.flush_metrics()
+            return None
+
+        self._sync_device()
+        t0 = perf_counter()
+        for batch in chain((first_batch,), iterator):
             loss = strategy.training_step(batch)
             if not self._step0_logged:
                 # First optimizer-visible batch of this process; its loss is
@@ -177,9 +213,12 @@ class Engine[T_Batch: _HasBatchSize]:
                 mlflow.set_tag("step0_train_loss", f"{loss:.10f}")
                 self._step0_logged = True
             self._advance(0, advance=self._batch_size(batch))
+        self._sync_device()
+        t1 = perf_counter()
 
         # Drain any background metric work before the epoch is reported.
         strategy.flush_metrics()
+        return t1 - t0
 
     def eval_epoch(
         self,
@@ -246,7 +285,8 @@ class Engine[T_Batch: _HasBatchSize]:
 
         for epoch in range(start_epoch, self.experiment.epochs + 1):
             log_lrs(strategy.scheduler, epoch)
-            self.train_epoch(epoch)
+            train_seconds = self.train_epoch(epoch)
+            self._log_train_s_per_example(epoch, train_seconds)
             strategy.scheduler_step()
 
             # Checkpoint after the optimizer and scheduler step and before the
@@ -333,6 +373,27 @@ class Engine[T_Batch: _HasBatchSize]:
         strategy.close()
         self._log_best_tags()
         return last_metrics
+
+    def _log_train_s_per_example(
+        self, epoch: int, train_seconds: float | None
+    ) -> None:
+        """Log per-epoch training seconds per example to MLflow.
+
+        The denominator is the training sampler length, not a per-batch sum:
+        experiments keep batches aligned with the sampler (including virtual
+        epochs), and counting inside the hot loop is not worth the cost.
+        """
+        if train_seconds is None:
+            return
+        examples = self._total_examples(self.experiment.train_loader)
+        if examples <= 0:
+            return
+        mlflow.log_metric(
+            "train_s_per_example",
+            train_seconds / examples,
+            step=epoch,
+            synchronous=False,
+        )
 
     def _log_best(self, metrics: dict[str, float], epoch: int) -> None:
         """Update best-so-far and write ``top.*`` tags on change (v2.6b).
