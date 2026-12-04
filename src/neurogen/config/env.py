@@ -31,6 +31,12 @@ class ModalRuntimeConfig:
     project: str = "forecite"
     gpu: str = "L4"
     train_gpu: str = "A10G"
+    # Modal app name: config, then project distribution, then "neurogen".
+    app_name: str | None = None
+    # Image torch pin and its index. A locally tagged build such as +cu124
+    # needs an explicit index URL because PyPI has no local-tag wheels.
+    torch_version: str = "2.6.0+cu124"
+    torch_index_url: str | None = "https://download.pytorch.org/whl/cu124"
     embedder_batch_size: int = 64
     # The image Python is independent of the client interpreter. The train/eval
     # payload is kept free of ``pathlib`` objects so a 3.13 client can dispatch
@@ -152,6 +158,20 @@ def modal_runtime_config(
         raise ValueError(f"Unknown keys in [runtime.modal]: {unknown}")
 
     cfg = ModalRuntimeConfig(**known)
+    if not isinstance(cfg.torch_version, str) or not cfg.torch_version:
+        raise ValueError("[runtime.modal].torch_version must be a non-empty string")
+    if cfg.torch_index_url is not None and not isinstance(cfg.torch_index_url, str):
+        raise ValueError("[runtime.modal].torch_index_url must be a string or omitted")
+    if cfg.app_name is not None and not isinstance(cfg.app_name, str):
+        raise ValueError("[runtime.modal].app_name must be a string or omitted")
+    if "+" in cfg.torch_version and not cfg.torch_index_url:
+        raise ValueError(
+            "[runtime.modal].torch_version "
+            f"{cfg.torch_version!r} carries a local tag, so pip cannot resolve "
+            "it from its default index. Set [runtime.modal].torch_index_url "
+            "(for example https://download.pytorch.org/whl/cu124) or use a "
+            "PyPI version without a '+' tag."
+        )
     if not isinstance(cfg.secrets, list) or any(
         not isinstance(s, str) for s in cfg.secrets
     ):
