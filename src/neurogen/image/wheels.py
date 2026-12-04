@@ -26,6 +26,16 @@ class WheelMetadata:
     packages: tuple[str, ...]
     filename: str
 
+    @property
+    def top_level(self) -> tuple[str, ...]:
+        """Alias for the wheel's top-level packages."""
+        return self.packages
+
+    @property
+    def distribution(self) -> str:
+        """Alias for the core-metadata distribution name."""
+        return self.name
+
 
 def _metadata_names(archive: zipfile.ZipFile) -> list[str]:
     return [

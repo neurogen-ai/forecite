@@ -37,7 +37,15 @@ class ProjectWheels:
         return self.local
 
     @property
+    def local_wheels(self) -> tuple[Path, ...]:
+        return self.local
+
+    @property
     def external_dependencies(self) -> tuple[str, ...]:
+        return self.external
+
+    @property
+    def external_deps(self) -> tuple[str, ...]:
         return self.external
 
 
@@ -109,6 +117,40 @@ def _move_into(target: Path, wheel: Path) -> Path:
     except OSError:
         shutil.copy2(wheel, target)
     return target
+
+
+def build_local_dependency_wheels(
+    project: Project | str | Path, *, out_dir: Path | None = None
+) -> tuple[tuple[Path, ...], tuple[str, ...]]:
+    """Build only the project's local dependency wheels into ``dist/``.
+
+    ``--project-wheel`` supplies an already-built project wheel, but its local
+    dependencies still need wheels for the image. This shares the same
+    recursion, cleanup, and canonical path rules as the combined builder.
+    """
+    resolved = _project(project)
+    read_project_manifest(resolved)  # validate the root manifest first
+    directory = _out_dir(resolved, out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    local_deps, external = discover_dependency_closure(resolved)
+    local_wheels: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix="neurogen-local-wheels-") as tmp:
+        tmp_dir = Path(tmp)
+        for index, dependency in enumerate(local_deps):
+            dep_build = tmp_dir / f"local-{index}"
+            dep_build.mkdir()
+            dep_wheel = build_wheel(dependency.root, dep_build)
+            metadata = read_wheel_metadata(dep_wheel)
+            wanted = normalize_distribution(metadata.name)
+            for existing in directory.glob("*.whl"):
+                try:
+                    existing_meta = read_wheel_metadata(existing)
+                except ValueError:
+                    continue
+                if normalize_distribution(existing_meta.name) == wanted:
+                    existing.unlink()
+            local_wheels.append(_move_into(directory / dep_wheel.name, dep_wheel))
+    return tuple(local_wheels), external
 
 
 def build_project_wheels(
@@ -215,6 +257,7 @@ def find_project_wheel(
 
 __all__ = [
     "ProjectWheels",
+    "build_local_dependency_wheels",
     "build_project_wheels",
     "clean_project_wheels",
     "find_project_wheel",

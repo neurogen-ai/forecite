@@ -7,6 +7,7 @@ project manifests; neither imports the Modal SDK or the training stack.
 
 from neurogen.image.build import (
     ProjectWheels,
+    build_local_dependency_wheels,
     build_project_wheels,
     clean_project_wheels,
     find_project_wheel,
@@ -36,6 +37,7 @@ __all__ = [
     "ProjectManifest",
     "ProjectWheels",
     "WheelMetadata",
+    "build_local_dependency_wheels",
     "build_project_wheels",
     "build_wheel",
     "clean_project_wheels",
