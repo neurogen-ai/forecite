@@ -14,8 +14,9 @@ neurogen.cli`` keeps its weight guarantees
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 #: Marker filename written by ``neurogen init``.
 MARKER_NAME = "neurogen.toml"
@@ -36,6 +37,30 @@ class Project:
     package: str
     experiments: str
     marker: Path
+    # Packaging metadata from ``<root>/pyproject.toml``. Populated leniently by
+    # discovery: a marker-only project keeps the empty defaults and strict
+    # validation happens in ``neurogen.image.manifest``.
+    name: str = ""
+    version: str = ""
+    dependencies: tuple[str, ...] = ()
+    build_system_requires: tuple[str, ...] = ()
+    build_backend: str = ""
+    tool_neurogen: dict[str, Any] = field(default_factory=dict, hash=False)
+
+    @property
+    def distribution_name(self) -> str:
+        """The project distribution name: ``[project].name`` or the package."""
+        return self.name or self.package
+
+    @property
+    def project_version(self) -> str:
+        """The static project version, or ``""`` when not declared."""
+        return self.version
+
+    @property
+    def project_dependencies(self) -> tuple[str, ...]:
+        """The base ``[project].dependencies`` requirements."""
+        return self.dependencies
 
 
 def _marker_table(data: dict, marker: Path) -> dict | None:
@@ -49,6 +74,47 @@ def _marker_table(data: dict, marker: Path) -> dict | None:
                 return None
             table = table.get(key)
     return table if isinstance(table, dict) else None
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    """Return the string entries of a TOML list, ignoring anything else."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))
+
+
+def _packaging_metadata(root: Path) -> dict[str, Any]:
+    """Read packaging fields from ``<root>/pyproject.toml`` leniently.
+
+    Discovery must still work for a marker-only project or a malformed
+    ``pyproject.toml``; the deploy path validates the same file strictly in
+    :mod:`neurogen.image.manifest`.
+    """
+    pyproject = root / "pyproject.toml"
+    if not pyproject.is_file():
+        return {}
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    project = data.get("project")
+    project = project if isinstance(project, dict) else {}
+    build = data.get("build-system")
+    build = build if isinstance(build, dict) else {}
+    tool = data.get("tool")
+    tool = tool if isinstance(tool, dict) else {}
+    neurogen = tool.get("neurogen")
+    name = project.get("name")
+    version = project.get("version")
+    backend = build.get("build-backend")
+    return {
+        "name": name if isinstance(name, str) else "",
+        "version": version if isinstance(version, str) else "",
+        "dependencies": _string_tuple(project.get("dependencies")),
+        "build_system_requires": _string_tuple(build.get("requires")),
+        "build_backend": backend if isinstance(backend, str) else "",
+        "tool_neurogen": dict(neurogen) if isinstance(neurogen, dict) else {},
+    }
 
 
 def _parse_marker(marker: Path) -> Project | None:
@@ -67,7 +133,11 @@ def _parse_marker(marker: Path) -> Project | None:
     if not isinstance(experiments, str) or not experiments:
         return None
     return Project(
-        root=marker.parent, package=package, experiments=experiments, marker=marker
+        root=marker.parent,
+        package=package,
+        experiments=experiments,
+        marker=marker,
+        **_packaging_metadata(marker.parent),
     )
 
 
