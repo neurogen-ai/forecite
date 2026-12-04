@@ -265,6 +265,7 @@ def main(
 
     job = TrainJob(
         experiment_name=experiment_name,
+        experiment_module=ref.module,
         experiment_source=ref.source.read_bytes(),
         config_module=ref.config_module,
         builtin=ref.builtin,
