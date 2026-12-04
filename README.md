@@ -290,10 +290,10 @@ or OCI image artifact is planned for 0.12.0.
   the post-0.1 plan.
 - [CHANGELOG.md][changelog]:
   every release, newest first.
-- [plans/releases/0.11.0.md][release-0.11.0]:
-  the current release record.
+- [plans/releases/archive/0.11.0.md][release-0.11.0]:
+  the 0.11.0 release record.
 - [plans/releases/archive/][release-archive]:
-  release records for 0.1.0 through 0.10.0.
+  release records for 0.1.0 through 0.11.0.
 - [plans/legacy/legacy-changelog.md][legacy-changelog]:
   history before 0.1.
 
@@ -321,6 +321,6 @@ or OCI image artifact is planned for 0.12.0.
 [docs-design-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/design/documentation.md
 [roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
 [changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
-[release-0.11.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.11.0.md
+[release-0.11.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/archive/0.11.0.md
 [release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
 [legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
