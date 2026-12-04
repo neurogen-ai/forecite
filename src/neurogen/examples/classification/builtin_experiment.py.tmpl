@@ -27,6 +27,7 @@ from neurogen.data.datasets.text_scalar_dataset import (
 from neurogen.data.datasets.types import TokenBatch, collate_token_batches
 from neurogen.data.sources import build_default_source_backend
 from neurogen.models.transformer_class import TransformerClass
+from neurogen.training.auto_batch import resolve_batch_size
 from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
 from neurogen.training.losses import BinaryCrossEntropyLoss
 from neurogen.training.strategies import ClassificationStrategy, StrategyConfig
@@ -63,18 +64,6 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
         config=_dataset_config(split="val"),
         source=source,
     )
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        collate_fn=collate_token_batches,
-    )
 
     model = TransformerClass(MODEL_CONFIG, device=device, dtype=dtype)
     loss_fn = BinaryCrossEntropyLoss(config=None)
@@ -93,6 +82,33 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
             examples_per_epoch=len(train_dataset),
             numerics=NUMERICS,
         )
+    )
+
+    batch_size_train = resolve_batch_size(
+        configured=BATCH_SIZE,
+        dataset=train_dataset,
+        strategy=strategy,
+        training=True,
+        collate_fn=collate_token_batches,
+    )
+    batch_size_val = resolve_batch_size(
+        configured=BATCH_SIZE,
+        dataset=val_dataset,
+        strategy=strategy,
+        training=False,
+        collate_fn=collate_token_batches,
+    )
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size_train,
+        shuffle=False,
+        collate_fn=collate_token_batches,
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size_val,
+        shuffle=False,
+        collate_fn=collate_token_batches,
     )
 
     checkpoints = MlflowLocalCheckpointProcessor(

@@ -18,6 +18,7 @@ from neurogen.data.sources import build_default_source_backend
 from neurogen.models.rhae import (
     RHAE,
 )
+from neurogen.training.auto_batch import resolve_batch_size
 from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
 from neurogen.training.losses import SequenceCrossEntropyLoss
 from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
@@ -95,7 +96,12 @@ def build(
 
     train_loader = DataLoader(
         train_dataset,
-        batch_size=BATCH_SIZE_TRAIN,
+        batch_size=resolve_batch_size(
+            configured=BATCH_SIZE_TRAIN,
+            dataset=train_dataset,
+            strategy=strategy,
+            training=True,
+        ),
         num_workers=NUM_WORKERS,
         prefetch_factor=4,
         persistent_workers=True,
@@ -106,7 +112,12 @@ def build(
     )
     val_loader = DataLoader(
         val_dataset,
-        batch_size=BATCH_SIZE_VAL,
+        batch_size=resolve_batch_size(
+            configured=BATCH_SIZE_VAL,
+            dataset=val_dataset,
+            strategy=strategy,
+            training=False,
+        ),
         num_workers=NUM_WORKERS,
         prefetch_factor=4,
         persistent_workers=True,
