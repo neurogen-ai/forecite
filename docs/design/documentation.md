@@ -107,8 +107,8 @@ to install it, a first run, and where to look next. Its sections, in order:
    command.
 10. **Deploy to Modal.** The install and deploy commands, what a train job
     prints, how to wait for it, and the current limits.
-11. **Documentation.** Links to the reference pages, the roadmap, the changelog,
-    and the current release record, pending or archived.
+11. **Documentation.** A link to `docs/index.md` and `CHANGELOG.md`. The index
+    owns the links to the reference pages, design notes, and release history.
 
 Rules for the README:
 
@@ -116,6 +116,8 @@ Rules for the README:
   README tree.
 - Each section ends at a link to its reference page. No section restates a
   reference table in full.
+- The Documentation section links the index and the changelog only. The index
+  owns the list of individual pages.
 - Each section can be read without the others.
 - No `<details>` blocks. PyPI may not render them.
 

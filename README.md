@@ -84,7 +84,8 @@ A project experiment lives in `<package>/experiments/<name>.py`. It provides
 experiment or imported from its config; the generated examples keep it in the
 config so runs can be redirected without editing code. `build` returns the
 run's full object graph: model, datasets, loaders, strategy, tracker, and
-checkpoint processor. The contract is in [docs/experiments.md][experiments-doc].
+checkpoint processor. The contract is in
+[docs/experiments.md](https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md).
 
 Instance settings, such as batch size, learning rate, and the MLflow experiment
 name, live in `<package>/config/<name>.py`. The generated examples import them
@@ -93,7 +94,8 @@ including the MLflow experiment namespace. It accepts a local path, `file://`,
 `http(s)://`, `s3://`, `mlflow://<run_id>/<artifact_path>`, or `-` for standard
 input. `--config-file` is removed in 0.9.0 with no alias. HTTP sources can use
 `NEUROGEN_CONFIG_AUTH_HEADER` and `NEUROGEN_CONFIG_AUTH_VALUE`; S3 and MLflow
-use their native credential chains. See [docs/apps.md][apps-doc].
+use their native credential chains. See
+[docs/apps.md](https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md).
 
 Builtins run with no project:
 
@@ -121,14 +123,16 @@ own.
 
 Builtin components include `TextSequenceDataset`, `TextScalarDataset`,
 `TextSequenceStrategy`, `ClassificationStrategy`, and
-`BinaryCrossEntropyLoss`. [docs/experiments.md][experiments-doc]
+`BinaryCrossEntropyLoss`.
+[docs/experiments.md](https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md)
 shows how they fit together.
 
 ## Machine settings
 
 `config.toml` sits at the project root, next to the marker. The table lists the
 keys that matter most. The generated value is what `init` writes, when it writes
-one. The full list is in [config/config.example.toml][config-example].
+one. The full list is in
+[config/config.example.toml](https://github.com/neurogen-ai/forecite/blob/main/config/config.example.toml).
 
 | Key | Meaning | Generated value |
 |---|---|---|
@@ -145,11 +149,11 @@ one. The full list is in [config/config.example.toml][config-example].
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
 tracking, `/tmp/artifacts` for artifacts, and no Modal section. A Modal run
 therefore needs a project. The Modal keys are in
-[docs/modal-runtime.md][modal-doc].
+[docs/modal-runtime.md](https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md).
 Projects from before 0.1 may keep the file at `config/config.toml`.
 
 For a hosted MLflow server, follow
-[docs/MLflow-Cloud.md][mlflow-cloud].
+[docs/MLflow-Cloud.md](https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md).
 
 ## CLI apps
 
@@ -171,7 +175,8 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | `cache` | List, build, and remove the shared dataset cache |
 | `deploy` | Build the framework and project wheels and deploy the project Modal app |
 
-Every flag and default is in [docs/apps.md][apps-doc].
+Every flag and default is in
+[docs/apps.md](https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md).
 Run `neurogen <app> --help` for the flags in your installed version.
 
 ## Sweeps
@@ -272,55 +277,8 @@ or OCI image artifact is planned for 0.12.0.
 
 ## Documentation
 
-- [docs/index.md][docs]:
-  the documentation index and a first-run walkthrough.
-- [docs/apps.md][apps-doc]:
-  every CLI app, flag, and default.
-- [docs/experiments.md][experiments-doc]:
-  the experiment contract and worked examples.
-- [docs/data-pipeline.md][data-doc]:
-  sources, preprocessing, datasets, and samplers.
-- [docs/training.md][training-doc]:
-  the training loop, numerics, NaN diagnostics, and resume.
-- [docs/early-stopping.md][early-stop-doc]:
-  stop rules, modes, and reference runs.
-- [docs/design/documentation.md][docs-design-doc]:
-  how these docs are written.
-- [ROADMAP.md][roadmap]:
-  the post-0.1 plan.
-- [CHANGELOG.md][changelog]:
-  every release, newest first.
-- [plans/releases/archive/0.11.0.md][release-0.11.0]:
-  the 0.11.0 release record.
-- [plans/releases/archive/][release-archive]:
-  release records for 0.1.0 through 0.11.0.
-- [plans/legacy/legacy-changelog.md][legacy-changelog]:
-  history before 0.1.
-
-<!--
-  Link variables.
-
-  Markdown has no real variables or URL interpolation, so these reference
-  definitions are the closest equivalent: each URL is written once and
-  reused by name above. Absolute URLs are required because PyPI renders this
-  file standalone and cannot resolve relative paths.
-
-  To move the project, edit the repository base URL; each definition below
-  spells out its full path because Markdown cannot append to a base URL.
--->
-
-[experiments-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md
-[config-example]: https://github.com/neurogen-ai/forecite/blob/main/config/config.example.toml
-[modal-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md
-[mlflow-cloud]: https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md
-[apps-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md
-[docs]: https://github.com/neurogen-ai/forecite/blob/main/docs/index.md
-[data-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/data-pipeline.md
-[training-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/training.md
-[early-stop-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/early-stopping.md
-[docs-design-doc]: https://github.com/neurogen-ai/forecite/blob/main/docs/design/documentation.md
-[roadmap]: https://github.com/neurogen-ai/forecite/blob/main/ROADMAP.md
-[changelog]: https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md
-[release-0.11.0]: https://github.com/neurogen-ai/forecite/blob/main/plans/releases/archive/0.11.0.md
-[release-archive]: https://github.com/neurogen-ai/forecite/tree/main/plans/releases/archive/
-[legacy-changelog]: https://github.com/neurogen-ai/forecite/blob/main/plans/legacy/legacy-changelog.md
+Docs can be found at
+[docs/index.md](https://github.com/neurogen-ai/forecite/blob/main/docs/index.md),
+which links each guide and design note. See
+[CHANGELOG.md](https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md)
+for an overview of the project's history, release by release.
