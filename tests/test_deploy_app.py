@@ -556,6 +556,41 @@ def test_project_app_name_falls_back_to_the_distribution(
     assert f"os.environ[{deploy.MODAL_APP_NAME_ENV_VAR!r}] = 'demo'" in source
 
 
+def test_deploy_rejects_a_local_tagged_torch_without_an_index_before_modal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    _add_config(
+        root,
+        "[runtime.modal]\n"
+        'torch_version = "2.6.0+cu124"\n'
+        'torch_index_url = ""\n',
+    )
+    fake = _FakeRun()
+    _install_fake(monkeypatch, fake, modal_binary="/usr/bin/modal")
+
+    result = runner.invoke(cli_app, ["--project", str(root), "deploy"])
+
+    assert result.exit_code != 0
+    assert "torch_index_url" in result.output
+    assert fake.commands == []
+
+
+def test_deploy_rejects_unknown_modal_config_before_modal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    _add_config(root, "[runtime.modal]\ngpus = 8\n")
+    fake = _FakeRun()
+    _install_fake(monkeypatch, fake, modal_binary="/usr/bin/modal")
+
+    result = runner.invoke(cli_app, ["--project", str(root), "deploy"])
+
+    assert result.exit_code != 0
+    assert "Unknown keys" in result.output
+    assert fake.commands == []
+
+
 def test_deploy_fails_without_the_modal_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
