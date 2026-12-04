@@ -126,6 +126,11 @@ target and the derived accumulation steps keep the effective batch exact.
 Candidates are tried largest first and the first one that does not OOM wins.
 The candidate list and the selected size are logged at info level.
 
+`ACCUMULATION_EXAMPLES` must be at least 16 (the default
+`batch_size_auto_base`) and have a divisor at or above that base. The generated
+configs default it to 1, so setting `BATCH_SIZE` to `"auto"` without raising the
+accumulation target fails before training.
+
 There is no throughput tuning and no headroom margin: padded or truncated
 sequences bound memory, so the largest batch that completes a step is the value
 the run keeps.
