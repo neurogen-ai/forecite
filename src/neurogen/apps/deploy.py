@@ -220,27 +220,11 @@ def _configured_app_name() -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _build_framework_wheel(
-    wheel: Path | None, tmp: Path
-) -> Path:
-    """Return the framework wheel and check it matches the client version."""
-    if wheel is not None:
-        built = wheel.expanduser().resolve()
-        if not built.is_file():
-            raise typer.BadParameter(f"Wheel not found: {built}")
-    else:
-        source_root = distribution_source_root()
-        if source_root is None:
-            raise typer.BadParameter(
-                "This neurogen install has no source checkout to build a wheel "
-                "from. Pass --wheel with a prebuilt neurogen wheel."
-            )
-        typer.echo(f"Building the neurogen wheel from {source_root}")
-        try:
-            built = build_wheel(source_root, tmp)
-        except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
-
+def _check_framework_wheel(built: Path) -> Path:
+    """Validate a framework wheel and return its resolved path."""
+    built = built.expanduser().resolve()
+    if not built.is_file():
+        raise typer.BadParameter(f"Wheel not found: {built}")
     metadata = read_wheel_metadata(built)
     if normalize_distribution(metadata.name) != "neurogen":
         raise typer.BadParameter(
@@ -256,6 +240,28 @@ def _build_framework_wheel(
             "checkout, or install the matching neurogen client."
         )
     return built
+
+
+def _build_framework_wheel(
+    wheel: Path | None, tmp: Path
+) -> Path:
+    """Return the framework wheel and check it matches the client version."""
+    if wheel is not None:
+        return _check_framework_wheel(wheel)
+
+    source_root = distribution_source_root()
+    if source_root is None:
+        raise typer.BadParameter(
+            "This neurogen install has no source checkout to build a wheel "
+            "from. Pass --wheel with a prebuilt neurogen wheel."
+        )
+    typer.echo(f"Building the neurogen wheel from {source_root}")
+    try:
+        built = build_wheel(source_root, tmp)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    return _check_framework_wheel(built)
 
 
 def _project_wheels(
@@ -357,6 +363,10 @@ def main(
         )
 
     modal_env = _modal_env()
+    if wheel is not None:
+        # Validate a supplied framework wheel before any Modal CLI call, so a
+        # project wheel passed by mistake fails without touching auth.
+        _check_framework_wheel(wheel)
     active_token(binary, modal_env)
 
     with tempfile.TemporaryDirectory(prefix="neurogen-deploy-") as tmp:
