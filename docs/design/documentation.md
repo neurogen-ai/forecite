@@ -163,8 +163,9 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
 
 ### Rules
 
-- **Newest first.** Unreleased work goes in an `## Unreleased` section at the top
-  and is renamed when the release is cut.
+- **Newest first, released versions only.** The CHANGELOG has no `## Unreleased`
+  section and does not track ongoing work. Add an entry only when a version is
+  being cut, and include only the details that belong to that release.
 - **One lead line.** One sentence after the version heading. It names the
   release's theme.
 - **Bullets with bold titles.** The title is short, in sentence case, and ends
@@ -191,8 +192,7 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
   have a corresponding line here. A release with none of either omits both
   headings.
 - **Record link.** Each released entry ends with a link to
-  `plans/releases/archive/<version>.md`. An `## Unreleased` entry links
-  `plans/releases/<version>.md`.
+  `plans/releases/archive/<version>.md`.
 - **The record wins.** If the CHANGELOG and the record disagree, fix the record
   first, then update the summary.
 
