@@ -500,3 +500,147 @@ def test_init_sanitises_a_non_identifier_name(
     assert 'package = "my_proj"' in marker
     gitignore = (tmp_path / "my-proj" / ".gitignore").read_text(encoding="utf-8")
     assert "my_proj/config/*.py" in gitignore
+
+
+class _ScaffoldDataset:
+    def __init__(self, config: object, source: object) -> None:
+        self.config = config
+        self.source = source
+
+    def __len__(self) -> int:
+        return 4
+
+
+class _ScaffoldStrategy:
+    def set_batch_size(self, size: int) -> None:
+        pass
+
+
+class _ScaffoldLoader:
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("module_name", "dataset_attr", "model_attr", "strategy_attr"),
+    [
+        (
+            "demo.experiments.builtin_example",
+            "TextScalarDataset",
+            "TransformerClass",
+            "ClassificationStrategy",
+        ),
+        (
+            "demo.experiments.local_example",
+            "MyTextScalarDataset",
+            "MyTransformerClass",
+            "MyClassificationStrategy",
+        ),
+    ],
+)
+@pytest.mark.parametrize("loc", ["example", "s3://bucket/prefix"])
+def test_generated_experiment_resolves_its_configured_dataset_loc(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module_name: str,
+    dataset_attr: str,
+    model_attr: str,
+    strategy_attr: str,
+    loc: str,
+) -> None:
+    """A generated experiment sends ``base_dataset_kwargs['loc']`` to the resolver."""
+    from types import SimpleNamespace
+
+    from neurogen.config.env import Env
+    from neurogen.data.sources import LocalDataSource
+    from neurogen.data.sources.s3 import S3SourceBackend
+
+    _init(tmp_path, "demo", monkeypatch=monkeypatch)
+    root = tmp_path / "demo"
+    _clean_demo_modules()
+    monkeypatch.syspath_prepend(str(root))
+    sentinel = object()
+    s3_names: list[str] = []
+
+    def fake_s3_get_source(self: S3SourceBackend, name: str) -> object:
+        s3_names.append(name)
+        return sentinel
+
+    monkeypatch.setattr(S3SourceBackend, "get_source", fake_s3_get_source)
+    try:
+        importlib.import_module("demo")
+        experiment = importlib.import_module(module_name)
+        real_resolver = experiment.resolve_dataset_source
+        calls: list[tuple[str, dict[str, object]]] = []
+
+        def recording_resolver(
+            requested: str, env: Env, **kwargs: object
+        ) -> object:
+            calls.append((requested, kwargs))
+            return real_resolver(requested, env, **kwargs)
+
+        monkeypatch.setattr(experiment, "resolve_dataset_source", recording_resolver)
+        dataset_sources: list[object] = []
+
+        def fake_dataset(config: object, source: object) -> _ScaffoldDataset:
+            dataset_sources.append(source)
+            return _ScaffoldDataset(config, source)
+
+        monkeypatch.setattr(experiment, dataset_attr, fake_dataset)
+        monkeypatch.setattr(experiment, model_attr, lambda *args, **kwargs: object())
+        monkeypatch.setattr(
+            experiment, "BinaryCrossEntropyLoss", lambda **kwargs: object()
+        )
+        monkeypatch.setattr(
+            experiment, "BinaryClassificationTracker", lambda **kwargs: object()
+        )
+        monkeypatch.setattr(experiment, "StrategyConfig", lambda **kwargs: kwargs)
+        monkeypatch.setattr(
+            experiment, strategy_attr, lambda **kwargs: _ScaffoldStrategy()
+        )
+        monkeypatch.setattr(
+            experiment, "resolve_batch_size", lambda **kwargs: 2
+        )
+        monkeypatch.setattr(experiment, "DataLoader", _ScaffoldLoader)
+        monkeypatch.setattr(
+            experiment, "_build_checkpoints", lambda env, name: object()
+        )
+        monkeypatch.setattr(experiment, "Experiment", lambda **kwargs: kwargs)
+        experiment.base_dataset_kwargs["loc"] = loc
+        env = Env(
+            tracking_uri="sqlite:///mlflow.db",
+            artifact_uri="mlflow://",
+            source={
+                "default": "local",
+                "local": {"base_dir": str(root / "data")},
+                "s3": {"endpoint_url": "https://objects.example.invalid"},
+            },
+        )
+
+        experiment.build(SimpleNamespace(device="cpu"), env)
+
+        assert calls == [
+            (
+                loc,
+                {
+                    "max_workers": 4,
+                    "retries": 3,
+                    "disk_reserve": "10 GiB",
+                },
+            )
+        ]
+        assert experiment.STAGING_MAX_WORKERS == 4
+        assert experiment.STAGING_RETRIES == 3
+        assert experiment.STAGING_DISK_RESERVE == "10 GiB"
+        assert len(dataset_sources) == 2
+        if loc.startswith("s3://"):
+            assert s3_names == [loc]
+            assert dataset_sources == [sentinel, sentinel]
+        else:
+            assert s3_names == []
+            # The bare name stays local under ``[source.local].base_dir``.
+            for source in dataset_sources:
+                assert isinstance(source, LocalDataSource)
+                assert source.resolve() == root / "data" / "example"
+    finally:
+        _clean_demo_modules()

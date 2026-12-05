@@ -20,7 +20,7 @@ from neurogen.config.env import Env
 from neurogen.config.experiment import Experiment
 from neurogen.config.runtime import RunContext
 from neurogen.data.datasets.types import TokenBatch, collate_token_batches
-from neurogen.data.sources import build_default_source_backend
+from neurogen.data.sources import resolve_dataset_source
 from neurogen.training.auto_batch import resolve_batch_size
 from neurogen.training.checkpointing import (
     ArtifactProcessor,
@@ -105,7 +105,13 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
     """Build the local-import classification experiment."""
     device = runtime.device
     dtype = NUMERICS.torch_dtype
-    source = build_default_source_backend(env).get_source(SOURCE_NAME)
+    source = resolve_dataset_source(
+        str(base_dataset_kwargs["loc"]),
+        env,
+        max_workers=STAGING_MAX_WORKERS,
+        retries=STAGING_RETRIES,
+        disk_reserve=STAGING_DISK_RESERVE,
+    )
 
     train_dataset = MyTextScalarDataset(
         config=_dataset_config(split="train"),

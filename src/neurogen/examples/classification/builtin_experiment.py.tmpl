@@ -25,7 +25,7 @@ from neurogen.data.datasets.text_scalar_dataset import (
     TextScalarDatasetConfig,
 )
 from neurogen.data.datasets.types import TokenBatch, collate_token_batches
-from neurogen.data.sources import build_default_source_backend
+from neurogen.data.sources import resolve_dataset_source
 from neurogen.models.transformer_class import TransformerClass
 from neurogen.training.auto_batch import resolve_batch_size
 from neurogen.training.checkpointing import (
@@ -105,7 +105,13 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
     """Build the builtin-only classification experiment."""
     device = runtime.device
     dtype = NUMERICS.torch_dtype
-    source = build_default_source_backend(env).get_source(SOURCE_NAME)
+    source = resolve_dataset_source(
+        str(base_dataset_kwargs["loc"]),
+        env,
+        max_workers=STAGING_MAX_WORKERS,
+        retries=STAGING_RETRIES,
+        disk_reserve=STAGING_DISK_RESERVE,
+    )
 
     train_dataset = TextScalarDataset(
         config=_dataset_config(split="train"),

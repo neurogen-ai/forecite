@@ -20,9 +20,17 @@ from neurogen.models.transformer_class import ModelConfig
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
 
-# The source backend resolves this name under ``[source.local].base_dir``.
-# ``neurogen init`` writes ``data/example/data.parquet``.
+# Dataset location the source resolver receives. A bare name and ``local:``
+# resolve locally under ``[source.local].base_dir``; an
+# ``s3://<bucket>/<prefix>`` location stages remotely. ``neurogen init`` writes
+# ``data/example/data.parquet``.
 SOURCE_NAME = "example"
+# Per-run S3 staging tuning. These are run parameters, so they are logged with
+# the run rather than kept in machine settings. ``disk_reserve`` is the free
+# space kept after staging and is parsed to bytes at the source constructor.
+STAGING_MAX_WORKERS = 4
+STAGING_RETRIES = 3
+STAGING_DISK_RESERVE = "10 GiB"
 
 # MLflow experiment namespace. The experiment imports this name from the
 # config, so changing it redirects every run without editing the experiment.
