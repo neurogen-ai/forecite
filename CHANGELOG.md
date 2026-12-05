@@ -5,6 +5,30 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.12.1
+
+Dataset IPC caches now survive experiment-file changes when the cached frame is
+unchanged.
+
+- **Shared cache fingerprint**: the requesting experiment is recorded as
+  manifest metadata but is no longer part of cache validity. The dataset class,
+  its cache-shaping settings, the source identity, and local/S3 stamps still
+  decide whether a cached frame is reused.
+- **Existing caches**: manifests written before 0.12.1 are compatible. A cache
+  created by one experiment is reused by another when the remaining
+  fingerprint matches.
+- **Documentation**: `docs/data-pipeline.md` describes the fingerprint and the
+  experiment metadata field.
+
+### Known limits
+
+- A reused cache reports the experiment that created it. `cache list --experiment`
+  and `cache remove --experiment` select by that creator, not every experiment
+  that has reused the cache.
+
+Record:
+[plans/releases/archive/0.12.1.md](plans/releases/archive/0.12.1.md)
+
 ## 0.12.0
 
 S3-compatible artifact transport and staged S3 dataset sources.
