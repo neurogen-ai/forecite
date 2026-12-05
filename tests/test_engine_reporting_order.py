@@ -153,7 +153,7 @@ def test_train_metrics_logged_before_eval(monkeypatch: pytest.MonkeyPatch) -> No
     engine = Engine(
         experiment=_make_experiment(events), runtime=None, progress=None
     )
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     train_log = next(
         i for i, event in enumerate(events) if event.startswith("log:train")
@@ -184,7 +184,7 @@ def test_train_examples_per_second_logged_from_batch_loop(
     # The denominator is the sampler length, even when it differs from the
     # fake loader's dataset length.
     engine.experiment.train_loader.sampler = range(8)
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     # Eight sampler examples; 0.4 s of timed training work.
     assert logged == [
@@ -210,7 +210,7 @@ def test_train_examples_per_second_skips_zero_duration(
     engine = Engine(
         experiment=_make_experiment(events), runtime=None, progress=None
     )
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert logged == []
 
@@ -228,7 +228,7 @@ def test_early_stop_sees_train_and_val_metrics(
         progress=None,
         early_stopper=stopper,
     )
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert stopper.seen == [{"train_entropy": 0.1, "val_entropy": 0.1}]
 
@@ -248,7 +248,7 @@ def test_best_tags_include_val_metrics_on_eval_epoch(
     engine = Engine(
         experiment=_make_experiment(events), runtime=None, progress=None
     )
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     # _log_best runs on the union, so a val metric updates its top.* tag.
     assert tags["top.train_entropy"] == 0.1
@@ -265,7 +265,7 @@ def test_epoch_progress_uses_absolute_completed_epochs() -> None:
         progress=(epoch_bar, example_bar, example_bar),
     )
 
-    engine.fit(start_epoch=3, run_id="r")
+    engine.fit(start_epoch=3, run_id="r", experiment_id="exp-1")
 
     assert epoch_bar.tasks == [("Epochs", {"total": 5})]
     assert epoch_bar.updates == [{"task_id": 0, "completed": 2}]

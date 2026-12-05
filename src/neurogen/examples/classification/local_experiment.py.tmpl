@@ -22,7 +22,7 @@ from neurogen.config.runtime import RunContext
 from neurogen.data.datasets.types import TokenBatch, collate_token_batches
 from neurogen.data.sources import build_default_source_backend
 from neurogen.training.auto_batch import resolve_batch_size
-from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
+from neurogen.training.checkpointing import MlflowLocalArtifactProcessor
 from neurogen.training.losses import BinaryCrossEntropyLoss
 from neurogen.training.strategies import StrategyConfig
 from neurogen.training.tracking import BinaryClassificationTracker
@@ -114,7 +114,7 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
         collate_fn=collate_token_batches,
     )
 
-    checkpoints = MlflowLocalCheckpointProcessor(
+    checkpoints = MlflowLocalArtifactProcessor(
         artifact_loc=env.artifact_loc,
         tracking_uri=env.tracking_uri,
         experiment_name=experiment_name,

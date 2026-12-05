@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 from logging import getLogger
 
 import mlflow
@@ -22,7 +23,6 @@ from neurogen.training.checkpointing import (
     CheckpointRef,
     restore_rng_state,
 )
-from neurogen.training.checkpointing.base import ExperimentFileStore
 from neurogen.training.engine import Engine, ProgressBars
 from neurogen.training.tracking.best_metrics import seed_best_from_history
 from neurogen.training.pipeline._common import (
@@ -558,19 +558,45 @@ def run_train_pipeline(
                 final_name = f"{model_name}-{job.run_suffix}"
             set_run_name(job.run_id, final_name)
 
-            if isinstance(exp.checkpoints, ExperimentFileStore):
-                exp.checkpoints.save_experiment_file(path=path)
+            # Resolve the run identity once: checkpoint and small-artifact
+            # writes carry the explicit experiment id so every processor in a
+            # composite can key its layout without a second server lookup.
+            client = MlflowClient()
+            run = client.get_run(job.run_id)
+            experiment_id = run.info.experiment_id
+
+            # Small resume-critical artifacts mirror through every accepting
+            # processor: S3 keeps the ground truth, MLflow receives the same
+            # objects when they are under its byte limit.
+            _ = exp.checkpoints.save_artifact(
+                path=path,
+                name="experiment.py",
+                run_id=job.run_id,
+                experiment_id=experiment_id,
+            )
 
             model_file = model_source_file(exp.model)
             if model_file is not None and model_file.exists():
-                mlflow.log_artifact(str(model_file))
+                _ = exp.checkpoints.save_artifact(
+                    path=model_file,
+                    name=model_file.name,
+                    run_id=job.run_id,
+                    experiment_id=experiment_id,
+                )
 
             if job.config_override is not None:
-                # The instance-config bytes that produced this run, logged at
-                # artifact root next to experiment.py (v2.6a branch A).
-                mlflow.log_text(
-                    job.config_override.decode(), "config_override.py"
-                )
+                # The instance-config bytes that produced this run, saved at
+                # artifact root next to experiment.py (v2.6a branch A). The
+                # processor wants a path, so stage the bytes in a temp file.
+                with tempfile.TemporaryDirectory() as override_dir:
+                    override_path = Path(override_dir) / "config_override.py"
+                    override_path.write_bytes(job.config_override)
+                    _ = exp.checkpoints.save_artifact(
+                        path=override_path,
+                        name="config_override.py",
+                        run_id=job.run_id,
+                        experiment_id=experiment_id,
+                    )
 
             log_params_guarded(
                 resolve_keys(
@@ -590,17 +616,15 @@ def run_train_pipeline(
 
             early_stopper = None
             if job.early_stop is not None and job.early_stop.rules:
-                _client = MlflowClient()
-                _run = _client.get_run(job.run_id)
                 effective = _effective_early_stop_config(
-                    job.early_stop, dict(_run.data.tags)
+                    job.early_stop, dict(run.data.tags)
                 )
                 early_stopper = EarlyStopper(
                     config=effective,
-                    client=_client,
-                    experiment_id=_run.info.experiment_id,
+                    client=client,
+                    experiment_id=experiment_id,
                     current_run_id=job.run_id,
-                    current_params=dict(_run.data.params),
+                    current_params=dict(run.data.params),
                 )
                 _log_early_stop_params(effective)
                 mlflow.set_tag(
@@ -625,7 +649,9 @@ def run_train_pipeline(
                 early_stopper=early_stopper,
             )
             metrics = engine.fit(
-                start_epoch=_resolve_start_epoch(job), run_id=job.run_id
+                start_epoch=_resolve_start_epoch(job),
+                run_id=job.run_id,
+                experiment_id=experiment_id,
             )
 
             mlflow.set_tag(

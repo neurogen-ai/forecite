@@ -46,7 +46,9 @@ _TRUNCATION_MARKER = "[truncated]"
 # are dropped by the walker itself (AD9). ``showcase`` is pruned for the same
 # reason: it is harness config whose bare ``offset``/``seed`` fields collide
 # with the dataset offset and experiment seed and would raise at run start.
-_NEVER_LOG_KEYS = frozenset({"tracking_uri", "artifact_loc", "showcase"})
+_NEVER_LOG_KEYS = frozenset(
+    {"tracking_uri", "artifact_loc", "artifact_uri", "showcase"}
+)
 
 # Unset NumericsConfig precision fields mean "leave torch's defaults in
 # place". They render as TORCH DEFAULT rather than None so a run's numeric

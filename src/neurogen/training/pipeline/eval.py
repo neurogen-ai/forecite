@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 import mlflow
 import torch
+from mlflow.tracking import MlflowClient
 from torch.utils.data import DataLoader
 
 from neurogen.config.env import Env
@@ -29,7 +30,7 @@ from neurogen.runtime.mlflow_auth import check_tracking_access
 from neurogen.runtime.run_lifecycle import set_run_name
 from neurogen.config.loader import read_experiment_name
 from neurogen.training.checkpointing import CheckpointRef
-from neurogen.training.checkpointing.mlflow_store import MlflowCheckpointProcessor
+from neurogen.training.checkpointing.mlflow_store import MLflowArtifactProcessor
 from neurogen.training.engine import Engine, ProgressBars
 from neurogen.training.pipeline._common import build_run_context
 
@@ -292,19 +293,30 @@ def run_eval_pipeline(
     checkpoint_dir = temp_root / job.run_id / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    processor = MlflowCheckpointProcessor(
-        artifact_loc=job.env.artifact_loc,
+    processor = MLflowArtifactProcessor(
         tracking_uri=job.env.tracking_uri,
         experiment_name=training_experiment or mlflow_experiment,
+        staging_dir=checkpoint_dir,
     )
+    # The explicit experiment id keys the artifact layout. Construction above
+    # installed the tracking URI and Cloudflare Access auth, so this client
+    # call uses the run's own server.
+    experiment_id = MlflowClient().get_run(job.run_id).info.experiment_id
 
-    if not processor.experiment_file_exists(run_id=job.run_id):
+    if not processor.artifact_exists(
+        name="experiment.py",
+        run_id=job.run_id,
+        experiment_id=experiment_id,
+    ):
         raise ValueError(f"No experiment file found for run {job.run_id}")
 
     runtime = build_run_context(gpu=job.gpu)
 
-    experiment_file_path = processor.download_experiment_file(
-        run_id=job.run_id, dest=checkpoint_dir
+    experiment_file_path = processor.download_artifact(
+        name="experiment.py",
+        run_id=job.run_id,
+        experiment_id=experiment_id,
+        dest=checkpoint_dir,
     )
     # Install the trigger-carried instance config so the downloaded experiment
     # file's hardcoded config-module import resolves in-container (the image

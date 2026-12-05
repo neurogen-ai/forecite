@@ -87,7 +87,7 @@ def test_api_frozen_surface_names() -> None:
     expected = {
         "AdamWSpec",
         "Checkpoint",
-        "CheckpointProcessor",
+        "ArtifactProcessor",
         "CheckpointRef",
         "DataSource",
         "Env",

@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from torch import nn
     from torch.utils.data import DataLoader
 
-    from neurogen.training.checkpointing import CheckpointProcessor
+    from neurogen.training.checkpointing import ArtifactProcessor
     from neurogen.training.strategies import Strategy
     from neurogen.training.tracking.base import MetricTracker
 
@@ -31,7 +31,7 @@ class Experiment[T_Batch]:
     tracker: MetricTracker
     train_loader: DataLoader[T_Batch]
     val_loader: DataLoader[T_Batch]
-    checkpoints: CheckpointProcessor
+    checkpoints: ArtifactProcessor
     epochs: int
     eval_interval: int
     checkpoint_interval: int

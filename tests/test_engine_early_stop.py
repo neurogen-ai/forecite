@@ -44,7 +44,7 @@ class _FakeCheckpoints:
     def __init__(self) -> None:
         self.saved_epochs: list[int] = []
 
-    def save(self, *, state: Any, run_id: str) -> str:
+    def save(self, *, state: Any, run_id: str, experiment_id: str) -> str:
         self.saved_epochs.append(state.epoch)
         return "checkpoint"
 
@@ -129,7 +129,7 @@ def test_stopping_epoch_still_writes_checkpoint() -> None:
         early_stopper=stopper,
     )
 
-    _ = engine.fit(start_epoch=1, run_id="r")
+    _ = engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert engine.stopped_early is True
     assert engine.stop_reason == "threshold"
@@ -148,7 +148,7 @@ def test_baseline_moved_reason_is_surfaced() -> None:
         early_stopper=stopper,
     )
 
-    _ = engine.fit(start_epoch=1, run_id="r")
+    _ = engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert engine.stopped_early is True
     assert engine.stop_reason == "baseline_moved"
@@ -164,7 +164,7 @@ def test_epochs_before_the_stop_still_checkpoint() -> None:
         early_stopper=stopper,
     )
 
-    _ = engine.fit(start_epoch=1, run_id="r")
+    _ = engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert engine.stopped_early is True
     # Epoch 1 completed normally; epoch 2 triggered the stop but was still
@@ -182,7 +182,7 @@ def test_unstopped_run_checkpoints_on_interval_epochs() -> None:
         early_stopper=stopper,
     )
 
-    _ = engine.fit(start_epoch=1, run_id="r")
+    _ = engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     assert engine.stopped_early is False
     assert experiment.checkpoints.saved_epochs == [2, 4]

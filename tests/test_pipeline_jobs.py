@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -147,9 +148,19 @@ class TestHelpers:
 
 
 class TestEvalFailFast:
+    @pytest.fixture(autouse=True)
+    def _stub_run_lookup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Eval resolves the explicit experiment id from the run record."""
+        monkeypatch.setattr(
+            "neurogen.training.pipeline.eval.MlflowClient.get_run",
+            lambda self, run_id: SimpleNamespace(
+                info=SimpleNamespace(experiment_id="0")
+            ),
+        )
+
     def test_missing_eval_run_id_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
             "__post_init__",
             lambda self: None,
         )
@@ -159,14 +170,14 @@ class TestEvalFailFast:
 
     def test_no_experiment_file_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
             "__post_init__",
             lambda self: None,
         )
         monkeypatch.setattr(
-            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
-            "experiment_file_exists",
-            lambda self, *, run_id: False,
+            "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
+            "artifact_exists",
+            lambda self, *, name, run_id, experiment_id: False,
         )
         job = replace(_eval_job(), eval_run_id="eval-run-1")
         with pytest.raises(ValueError, match="No experiment file found"):
@@ -183,18 +194,20 @@ class TestEvalFailFast:
         monkeypatch.setenv(EXPERIMENT_ENV_VAR, "")
         recorded: list[str] = []
         monkeypatch.setattr(
-            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
+            "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
             "__post_init__",
             lambda self: None,
         )
 
-        def fake_exists(self: object, *, run_id: str) -> bool:
+        def fake_exists(
+            self: object, *, name: str, run_id: str, experiment_id: str
+        ) -> bool:
             recorded.append(self.experiment_name)  # type: ignore[attr-defined]
             return False
 
         monkeypatch.setattr(
-            "neurogen.training.checkpointing.mlflow_store.MlflowCheckpointProcessor."
-            "experiment_file_exists",
+            "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
+            "artifact_exists",
             fake_exists,
         )
         return recorded

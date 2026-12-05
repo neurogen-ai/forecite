@@ -256,7 +256,9 @@ class Engine[T_Batch: _HasBatchSize]:
         strategy.flush_metrics()
         self.experiment.tracker.calc_metrics(prefix="val", step=epoch)
 
-    def fit(self, *, start_epoch: int, run_id: str) -> dict[str, float] | None:
+    def fit(
+        self, *, start_epoch: int, run_id: str, experiment_id: str
+    ) -> dict[str, float] | None:
         """Run the full training schedule.
 
         The loop mirrors the historical ``neurogen/apps/train.py`` flow lifted here in
@@ -303,7 +305,11 @@ class Engine[T_Batch: _HasBatchSize]:
                     epoch=epoch,
                     rng=capture_rng_state(),
                 )
-                _ = self.experiment.checkpoints.save(state=state, run_id=run_id)
+                _ = self.experiment.checkpoints.save(
+                    state=state,
+                    run_id=run_id,
+                    experiment_id=experiment_id,
+                )
 
             self.experiment.tracker.calc_metrics(prefix="train", step=epoch)
             train_metrics = self.experiment.tracker.report(

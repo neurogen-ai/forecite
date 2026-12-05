@@ -42,8 +42,8 @@ if TYPE_CHECKING:
     from neurogen.data.formaters.base import Formater
     from neurogen.data.sources.base import DataSource
     from neurogen.training.checkpointing.base import (
+        ArtifactProcessor,
         Checkpoint,
-        CheckpointProcessor,
         CheckpointRef,
     )
     from neurogen.training.optimizers.specs import AdamWSpec, OptimizerSpec
@@ -62,9 +62,9 @@ if TYPE_CHECKING:
 _SYMBOLS: dict[str, tuple[str, str]] = {
     "AdamWSpec": ("neurogen.training.optimizers.specs", "AdamWSpec"),
     "Checkpoint": ("neurogen.training.checkpointing.base", "Checkpoint"),
-    "CheckpointProcessor": (
+    "ArtifactProcessor": (
         "neurogen.training.checkpointing.base",
-        "CheckpointProcessor",
+        "ArtifactProcessor",
     ),
     "CheckpointRef": ("neurogen.training.checkpointing.base", "CheckpointRef"),
     "DataSource": ("neurogen.data.sources.base", "DataSource"),

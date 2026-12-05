@@ -1,19 +1,25 @@
-from .base import Checkpoint, CheckpointProcessor, CheckpointRef, get_filesize
-from .local import LocalCheckpointProcessor
-from .mlflow_local import MlflowLocalCheckpointProcessor
-from .mlflow_store import MlflowCheckpointProcessor
+from .base import (
+    ArtifactNotFoundError,
+    ArtifactProcessor,
+    Checkpoint,
+    CheckpointRef,
+    get_filesize,
+)
+from .local import LocalArtifactProcessor
+from .mlflow_local import MlflowLocalArtifactProcessor
+from .mlflow_store import DEFAULT_MAX_OBJECT_BYTES, MLflowArtifactProcessor
 from .rng import capture_rng_state, restore_rng_state
-from .s3 import S3CheckpointProcessor
 
 __all__ = [
+    "ArtifactNotFoundError",
+    "ArtifactProcessor",
     "Checkpoint",
-    "CheckpointProcessor",
     "CheckpointRef",
+    "DEFAULT_MAX_OBJECT_BYTES",
     "get_filesize",
-    "LocalCheckpointProcessor",
-    "MlflowCheckpointProcessor",
-    "MlflowLocalCheckpointProcessor",
-    "S3CheckpointProcessor",
+    "LocalArtifactProcessor",
+    "MLflowArtifactProcessor",
+    "MlflowLocalArtifactProcessor",
     "capture_rng_state",
     "restore_rng_state",
 ]

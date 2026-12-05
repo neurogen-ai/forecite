@@ -118,7 +118,7 @@ class _CapturingCheckpoints:
     def __init__(self) -> None:
         self.rng_by_epoch: dict[int, dict[str, Any]] = {}
 
-    def save(self, *, state: Any, run_id: str) -> str:
+    def save(self, *, state: Any, run_id: str, experiment_id: str) -> str:
         self.rng_by_epoch[state.epoch] = state.rng
         return "checkpoint"
 
@@ -177,7 +177,7 @@ def test_resume_reproduces_post_checkpoint_batches() -> None:
         log=reference_log,
     )
     _ = Engine(experiment=reference, runtime=None, progress=None).fit(
-        start_epoch=1, run_id="reference"
+        start_epoch=1, run_id="reference", experiment_id="exp-1"
     )
     rng = reference.checkpoints.rng_by_epoch[resume_from]
 
@@ -191,7 +191,7 @@ def test_resume_reproduces_post_checkpoint_batches() -> None:
     )
     restore_rng_state(rng)
     _ = Engine(experiment=resumed, runtime=None, progress=None).fit(
-        start_epoch=resume_from + 1, run_id="resumed"
+        start_epoch=resume_from + 1, run_id="resumed", experiment_id="exp-1"
     )
 
     expected_tail = [row for row in reference_log if row[0] > resume_from]
@@ -209,7 +209,7 @@ def test_epochs_is_the_absolute_final_epoch() -> None:
     )
 
     _ = Engine(experiment=experiment, runtime=None, progress=None).fit(
-        start_epoch=3, run_id="resumed"
+        start_epoch=3, run_id="resumed", experiment_id="exp-1"
     )
 
     # ``training_step`` logs every batch, so collapse the repeated epoch values

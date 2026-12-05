@@ -9,16 +9,16 @@ import torch
 
 from neurogen.utils.logging import setup_logger
 
-from .base import Checkpoint, CheckpointRef
-from .mlflow_store import MlflowCheckpointProcessor
+from .base import ArtifactNotFoundError, Checkpoint, CheckpointRef
+from .mlflow_store import MLflowArtifactProcessor
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
 
 
 @dataclass(kw_only=True)
-class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
-    """MLflow checkpoint processor that writes checkpoints directly into the
+class MlflowLocalArtifactProcessor(MLflowArtifactProcessor):
+    """MLflow artifact processor that writes checkpoints directly into the
     run's artifact directory on the local filesystem.
 
     Writes
@@ -30,14 +30,18 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
     to the same directory as long as the server is launched with its artifact
     root/destination pointing at ``artifact_loc`` (``--default-artifact-root
     file:<artifact_loc>`` or ``--artifacts-destination <artifact_loc>``).
+    ``artifact_loc`` is therefore an internal MLflow artifact-root path, not
+    the user-facing artifact URI.
 
     The run's ``experiment_id`` is resolved via the tracking server once per
     run and cached; a mismatch between the recorded artifact URI and the
     derived path is logged as a warning.
 
-    Experiment-file artifact I/O is inherited unchanged from
-    :class:`MlflowCheckpointProcessor`.  No separate local cache is kept.
+    Named-artifact I/O is inherited from :class:`MLflowArtifactProcessor`.
+    No separate local cache is kept.
     """
+
+    artifact_loc: Path
 
     _artifact_dirs: dict[str, Path] = field(
         default_factory=dict, init=False, repr=False
@@ -62,16 +66,7 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
         return self._artifact_dirs[run_id]
 
     def _save_state(self, state: Checkpoint) -> dict[str, Any]:
-        slim_state: dict[str, Any] = {
-            "model": state.model,
-            "epoch": state.epoch,
-        }
-        if self.include_optimizer:
-            slim_state["optimizer"] = state.optimizer
-        if self.include_scheduler:
-            slim_state["scheduler"] = state.scheduler
-        slim_state["rng"] = state.rng
-        return slim_state
+        return self._slim_state(state)
 
     def _load_raw(self, path: Path, map_location: torch.device) -> Checkpoint:
         raw = torch.load(path, map_location=map_location, weights_only=False)
@@ -85,7 +80,9 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
             rng=raw.get("rng"),
         )
 
-    def save(self, *, state: Checkpoint, run_id: str) -> str:
+    def save(
+        self, *, state: Checkpoint, run_id: str, experiment_id: str
+    ) -> str:
         slim_state = self._save_state(state)
         artifact_dir = self._run_artifact_dir(run_id)
         path = artifact_dir / f"epoch-{state.epoch}.pt"
@@ -114,5 +111,5 @@ class MlflowLocalCheckpointProcessor(MlflowCheckpointProcessor):
     def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint:
         path = self._run_artifact_dir(ref.run_id) / f"epoch-{ref.epoch}.pt"
         if not path.exists():
-            raise FileNotFoundError(f"Checkpoint not found at {path}")
+            raise ArtifactNotFoundError(f"Checkpoint not found at {path}")
         return self._load_raw(path, map_location)

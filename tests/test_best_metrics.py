@@ -292,7 +292,7 @@ def test_engine_writes_best_tags_incrementally(monkeypatch):
     engine = Engine(
         experiment=_make_experiment(reports), runtime=None, progress=None
     )
-    result = engine.fit(start_epoch=1, run_id="r")
+    result = engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     # the best-metric series is gone: only raw epoch metrics reach log_metrics
     assert logged == [
@@ -340,7 +340,7 @@ def test_engine_initial_best_writes_carried_tags(monkeypatch):
         progress=None,
         initial_best={"val_MAE": (0.6, 2)},
     )
-    engine.fit(start_epoch=1, run_id="r")
+    engine.fit(start_epoch=1, run_id="r", experiment_id="exp-1")
 
     # only the raw epoch metrics are logged; no best-metric series
     assert logged == [({"val_MAE": 0.65}, 1)]

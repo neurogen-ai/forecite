@@ -19,7 +19,7 @@ from neurogen.models.rhlm import (
     RH_LM,
 )
 from neurogen.training.auto_batch import resolve_batch_size
-from neurogen.training.checkpointing import MlflowLocalCheckpointProcessor
+from neurogen.training.checkpointing import MlflowLocalArtifactProcessor
 from neurogen.training.losses import SequenceCrossEntropyLoss
 from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import TextAutoencoderTracker
@@ -126,7 +126,7 @@ def build(
         drop_last=False,
     )
 
-    checkpoints = MlflowLocalCheckpointProcessor(
+    checkpoints = MlflowLocalArtifactProcessor(
         artifact_loc=env.artifact_loc,
         tracking_uri=env.tracking_uri,
         experiment_name=experiment_name,

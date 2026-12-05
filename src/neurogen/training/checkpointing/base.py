@@ -26,40 +26,84 @@ class CheckpointRef(NamedTuple):
     epoch: int
 
 
+class ArtifactNotFoundError(FileNotFoundError):
+    """The requested checkpoint or named artifact does not exist.
+
+    Artifact processors raise this for a genuine missing object only. Backend
+    failures (authentication, transport, server errors) propagate unchanged so
+    a composite reader can distinguish "not here" from "this read failed".
+    """
+
+
 def get_filesize(path: Path) -> int:
     """Return the size in bytes of the checkpoint file at ``path``.
 
-    This is the shared on-disk implementation for local checkpoint
-    processors; each local class assigns it as the ``get_filesize`` method so
-    they all report sizes the same way.  Processors that persist to remote
-    storage (Modal volumes, S3-style object stores, ...) can override the
-    method with logic that fits their backend, because the canonical artifact
-    may not be a local file, may need a network round-trip to measure, or may
-    not expose a byte size at all.
+    This is the shared on-disk implementation for local artifact processors;
+    each local class assigns it as the ``get_filesize`` method so they all
+    report sizes the same way.  Processors that persist to remote storage
+    (Modal volumes, S3-style object stores, ...) can override the method with
+    logic that fits their backend, because the canonical artifact may not be a
+    local file, may need a network round-trip to measure, or may not expose a
+    byte size at all.
     """
     return path.stat().st_size
 
 
 @runtime_checkable
-class CheckpointProcessor(Protocol):
-    """Persistence strategy for :class:`Checkpoint` dicts."""
+class ArtifactProcessor(Protocol):
+    """Persistence strategy for checkpoints and small named artifacts.
 
-    def save(self, *, state: Checkpoint, run_id: str) -> str: ...
+    ``save`` and ``save_artifact`` return the accepting backend's locator, or
+    ``None`` when this processor declines the object (for example an MLflow
+    processor refusing a checkpoint above its byte limit). A composite writer
+    fans a write out to every child that accepts it, so ``None`` is a decline,
+    not an error.
+    """
 
-    def load(self, *, ref: CheckpointRef, map_location: torch.device) -> Checkpoint: ...
-
-    def get_filesize(self, path: Path) -> int:
-        """Return the size in bytes of the checkpoint saved at ``path``."""
+    def save(
+        self, *, state: Checkpoint, run_id: str, experiment_id: str
+    ) -> str | None:
+        """Persist a checkpoint and return its locator, or ``None`` to decline."""
         ...
 
+    def load(
+        self, *, ref: CheckpointRef, map_location: torch.device
+    ) -> Checkpoint:
+        """Load a checkpoint or raise :class:`ArtifactNotFoundError`."""
+        ...
 
-@runtime_checkable
-class ExperimentFileStore(Protocol):
-    """Mixin-like protocol for processors that also handle experiment-file
-    artifacts (B4/E5/J1)."""
+    def save_artifact(
+        self,
+        *,
+        path: Path,
+        name: str,
+        run_id: str,
+        experiment_id: str,
+    ) -> str | None:
+        """Persist ``path`` under the stable artifact ``name``.
 
-    def save_experiment_file(self, *, path: Path) -> None: ...
+        Returns the accepting backend's locator, or ``None`` to decline.
+        """
+        ...
 
-    def experiment_file_exists(self, *, run_id: str) -> bool: ...
+    def artifact_exists(
+        self, *, name: str, run_id: str, experiment_id: str
+    ) -> bool:
+        """True when the named artifact exists for ``run_id``."""
+        ...
 
-    def download_experiment_file(self, *, run_id: str, dest: Path) -> Path: ...
+    def download_artifact(
+        self,
+        *,
+        name: str,
+        run_id: str,
+        experiment_id: str,
+        dest: Path,
+    ) -> Path:
+        """Download a named artifact into ``dest`` or raise
+        :class:`ArtifactNotFoundError`."""
+        ...
+
+    def get_filesize(self, path: Path) -> int:
+        """Return the size in bytes of the artifact saved at ``path``."""
+        ...

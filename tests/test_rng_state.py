@@ -17,7 +17,7 @@ import torch
 from neurogen.training.checkpointing import (
     Checkpoint,
     CheckpointRef,
-    LocalCheckpointProcessor,
+    LocalArtifactProcessor,
 )
 from neurogen.training.checkpointing.rng import (
     capture_rng_state,
@@ -71,7 +71,7 @@ def test_numpy_roundtrip() -> None:
 
 
 def test_local_checkpoint_persists_rng(tmp_path) -> None:
-    processor = LocalCheckpointProcessor(artifact_loc=tmp_path)
+    processor = LocalArtifactProcessor(artifact_loc=tmp_path)
     torch.manual_seed(77)
     rng = capture_rng_state()
     expected = torch.rand(5)
@@ -83,7 +83,7 @@ def test_local_checkpoint_persists_rng(tmp_path) -> None:
         epoch=3,
         rng=rng,
     )
-    processor.save(state=state, run_id="run-1")
+    processor.save(state=state, run_id="run-1", experiment_id="exp-1")
 
     loaded = processor.load(
         ref=CheckpointRef(run_id="run-1", epoch=3),

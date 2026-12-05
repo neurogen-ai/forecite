@@ -186,7 +186,7 @@ def test_train_run_logs_config_override_artifact(
     # build + artifact-logging path.
     monkeypatch.setattr(
         "neurogen.training.engine.Engine.fit",
-        lambda self, *, start_epoch, run_id: {},
+        lambda self, *, start_epoch, run_id, experiment_id: {},
     )
 
     tracking_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
