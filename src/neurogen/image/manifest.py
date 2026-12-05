@@ -58,7 +58,7 @@ def read_project_manifest(project: Project | str | Path) -> ProjectManifest:
         # CLI errors at the terminal width, and a path-prefixed message can
         # split "no pyproject.toml" across lines in deploy output.
         raise ValueError(
-            f"no pyproject.toml in project {root}; a deploy or image build "
+            f"no pyproject.toml in project {root}; a deploy or image export "
             "needs a buildable Python package with a [project] table."
         )
     try:
@@ -73,7 +73,7 @@ def read_project_manifest(project: Project | str | Path) -> ProjectManifest:
     dynamic = _string_list(table.get("dynamic"), key="[project].dynamic")
     if "version" in dynamic:
         raise ValueError(
-            f"dynamic version in {pyproject}: deploy and image build need a "
+            f"dynamic version in {pyproject}: deploy and image export need a "
             "static [project].version so the wheel version can be checked."
         )
     if "dependencies" in dynamic:

@@ -1,4 +1,4 @@
-"""Write the image build context and its manifest for ``neurogen image build``.
+"""Write the image build context and its manifest for ``neurogen image export``.
 
 The output root holds ``image.manifest.json`` next to a ``context/`` directory
 with the ``Dockerfile``, the fixed ``.dockerignore``, the wheels, and the

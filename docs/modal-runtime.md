@@ -81,11 +81,11 @@ with it, so a rented container does not need a project file on disk.
 `--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved before an `mlflow://`
 settings source; without one the command fails before any fetch.
 
-`[image]` holds the build-context inputs for `neurogen image build`, and it is
-independent of `[runtime.modal]`: a build does not fall back to the Modal torch
-pin or base image, so the same document can carry a different torch build for
-the image than for the Modal container. A build needs its own `[image]` section
-whenever it runs against this document. The keys are in
+`[image]` holds the build-context inputs for `neurogen image export`, and it is
+independent of `[runtime.modal]`: an export does not fall back to the Modal
+torch pin or base image, so the same document can carry a different torch build
+for the image than for the Modal container. An export needs its own `[image]`
+section whenever it runs against this document. The keys are in
 [apps.md](apps.md#image-settings).
 
 `[env].artifact_uri` selects the artifact destination. `mlflow://` uses the

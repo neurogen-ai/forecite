@@ -1,5 +1,5 @@
 """Shared wheel and project-image helpers for ``neurogen deploy`` and the
-provider-neutral ``neurogen image build`` plan.
+provider-neutral ``neurogen image export`` plan.
 
 Import-light: the standard library only at module import. Building a wheel
 shells out to ``python -m build`` and building a dependency closure reads

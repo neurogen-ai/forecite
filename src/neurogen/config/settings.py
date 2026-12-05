@@ -7,7 +7,7 @@ document *replaces* the project ``config.toml``; it never merges with it.
 
 The document carries the ``[env]``, ``[models]``, ``[runtime]``, ``[source]``,
 and ``[image]`` tables; ``[image]`` holds the machine-specific build inputs
-for ``neurogen image build`` and is independent of ``[runtime.modal]``.
+for ``neurogen image export`` and is independent of ``[runtime.modal]``.
 
 Module scope stays standard-library plus :mod:`neurogen.config.source` so
 ``import neurogen.config.settings`` keeps the CLI import-weight guarantee.

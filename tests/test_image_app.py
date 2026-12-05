@@ -1,4 +1,4 @@
-"""``neurogen image build`` CLI tests (0.13.0).
+"""``neurogen image export`` CLI tests (0.13.0).
 
 The resolver and context writer are faked so these tests pin the CLI surface:
 project discovery, the ``[image]`` settings preamble, every option, the
@@ -36,7 +36,7 @@ PROJECT_NAME = "demo"
 PROJECT_VERSION = "0.1.0"
 
 MISSING_PROJECT = (
-    "neurogen image build requires a project. Run it inside a project (one "
+    "neurogen image export requires a project. Run it inside a project (one "
     "with neurogen.toml or a [tool.neurogen] pyproject table), or pass the "
     "root --project option."
 )
@@ -164,7 +164,7 @@ def _install_fakes(
 
 
 def _invoke(*args: str) -> Result:
-    return runner.invoke(cli_app, ["image", "build", *args])
+    return runner.invoke(cli_app, ["image", "export", *args])
 
 
 # --- registration ----------------------------------------------------------
@@ -179,7 +179,7 @@ def test_image_command_is_registered() -> None:
 def test_bare_image_prints_help() -> None:
     result = runner.invoke(cli_app, ["image"])
     assert "Usage" in result.output
-    assert "build" in result.output
+    assert "export" in result.output
 
 
 # --- project and settings preamble ----------------------------------------
@@ -528,7 +528,7 @@ def test_success_echoes_the_reference_and_build_line(
 
 
 def test_help_documents_the_tag_forms() -> None:
-    result = runner.invoke(cli_app, ["image", "build", "--help"])
+    result = runner.invoke(cli_app, ["image", "export", "--help"])
 
     assert result.exit_code == 0, result.output
     for option in (

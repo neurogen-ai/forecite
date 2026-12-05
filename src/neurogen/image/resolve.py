@@ -53,7 +53,7 @@ from neurogen.project import Project
 
 #: Project discovery failure shared with the CLI app.
 MISSING_PROJECT = (
-    "neurogen image build requires a project. Run it inside a project (one "
+    "neurogen image export requires a project. Run it inside a project (one "
     "with neurogen.toml or a [tool.neurogen] pyproject table), or pass the "
     "root --project option."
 )

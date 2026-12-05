@@ -66,9 +66,9 @@ preprocess = "T4"
 train = "A10G"
 eval = "A10G"
 
-# Image build context for `neurogen image build`. This section is independent
+# Image build context for `neurogen image export`. This section is independent
 # of [runtime.modal]: the image inherits no torch pin and no base image from
-# there. A build needs this section, and the root --settings document supplies
+# there. An export needs this section, and the root --settings document supplies
 # it the same way it supplies [runtime.modal].
 [image]
 base_image = "python:3.12-slim"

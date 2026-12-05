@@ -1,6 +1,6 @@
 # Image deployment
 
-`neurogen image build` writes a Docker build context and a manifest. Building
+`neurogen image export` writes a Docker build context and a manifest. Building
 and pushing the image, and running it on a provider, are operator steps. The
 image module stays provider-neutral: it does not talk to a provider API, it
 does not create an instance, and it does not handle registry credentials.
@@ -16,7 +16,7 @@ context exists.
 Build from the `context/` directory, not from the output root:
 
 ```console
-neurogen image build --output dist/app-image
+neurogen image export --output dist/app-image
 docker build -t <image> dist/app-image/context
 docker login <registry>
 docker push <image>
@@ -74,7 +74,7 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
    `base_image` and `python_version` is enough:
 
    ```console
-   neurogen image build --output dist/app-image \
+   neurogen image export --output dist/app-image \
      --python 3.12 \
      --torch 2.6.0+cu124 \
      --torch-index-url https://download.pytorch.org/whl/cu124

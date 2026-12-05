@@ -212,7 +212,7 @@ def load_env(
     flags can override ``tracking_uri``/``artifact_uri`` via ``overrides`` and
     source-backend options via ``source_overrides``. ``[models]`` is the local
     model registry consumed by the ``local:`` embedder scheme. ``[image]`` is
-    the ``neurogen image build`` section, passed through raw.
+    the ``neurogen image export`` section, passed through raw.
 
     ``settings`` is the parsed root ``--settings`` document. When supplied it
     *replaces* the project ``config.toml`` instead of merging with it, so a

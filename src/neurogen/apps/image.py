@@ -1,4 +1,4 @@
-"""``neurogen image build``: write a portable Docker build context.
+"""``neurogen image export``: write a portable Docker build context.
 
 The command resolves the project (or the root ``--project``), reads the
 ``[image]`` machine-settings section, applies the CLI overrides, and renders
@@ -101,7 +101,7 @@ def _apply_overrides(
 
 
 def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
-    """Return the build summary lines echoed after a successful write.
+    """Return the export summary lines echoed after a successful write.
 
     One ``key: value`` line per resolved input, then the output paths and the
     exact ``docker build`` line the context is meant for.
@@ -135,8 +135,8 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
     ]
 
 
-@app.command(name="build")
-def build(
+@app.command(name="export")
+def export(
     ctx: typer.Context,
     output: Path = typer.Option(
         ...,
@@ -228,7 +228,7 @@ def build(
         help="Replace a non-empty output root",
     ),
 ) -> None:
-    """Write a Docker build context and manifest for the resolved project."""
+    """Export a Docker build context and manifest for the resolved project."""
     project = resolve_project()
     if project is None:
         raise typer.BadParameter(MISSING_PROJECT)

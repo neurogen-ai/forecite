@@ -1,4 +1,4 @@
-"""Provider-neutral image plan for ``neurogen image build``.
+"""Provider-neutral image plan for ``neurogen image export``.
 
 The plan is the single description the build context, the generated
 ``Dockerfile``, and the manifest all render from. It carries values only:
@@ -38,7 +38,7 @@ _CREDENTIAL_SUFFIXES = ("_TOKEN", "_SECRET", "_PASSWORD", "_KEY")
 _AWS_PREFIX = "AWS_"
 
 _MISSING_SECTION = (
-    "neurogen image build requires an [image] section in the machine settings "
+    "neurogen image export requires an [image] section in the machine settings "
     "document; add [image] with base_image and python_version (or pass "
     "--settings)"
 )

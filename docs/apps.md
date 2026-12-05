@@ -576,15 +576,16 @@ Code: src/neurogen/apps/deploy.py, src/neurogen/image/
 
 ## image
 
-`neurogen image build` writes a portable Docker build context for the project,
+`neurogen image export` writes a portable Docker build context for the project,
 plus a manifest that records every input. It builds the framework and project
-wheels and renders files. No builder runs, nothing is pushed to a registry, and
-no provider job or instance is created. The context is meant for
+wheels and renders files. The subcommand is `export`, not `build`, because no
+builder runs. Nothing is pushed to a registry, and no provider job or instance
+is created. The context is meant for
 `docker build` or a provider build service. See
 [image-deployment.md](image-deployment.md) for the build, push, and provider handoff, with Vast as a worked example.
 
-A build needs a project, discovered from `neurogen.toml`, a `[tool.neurogen]`
-table in `pyproject.toml`, or the root `--project` option. Building outside a
+An export needs a project, discovered from `neurogen.toml`, a `[tool.neurogen]`
+table in `pyproject.toml`, or the root `--project` option. Exporting outside a
 project fails with the same project discovery error as `deploy`. The project
 `pyproject.toml` is validated as for `deploy`: a static `[project].name`, a
 static `[project].version`, a non-dynamic `[project].dependencies` list, and
@@ -593,7 +594,7 @@ static `[project].version`, a non-dynamic `[project].dependencies` list, and
 Image settings come from the `[image]` section of the machine settings
 document, or of the `--settings` document. `[image]` is independent of
 `[runtime.modal]`: it does not fall back to the Modal torch pin or base image,
-and a missing section fails the build even when the flags supply every value.
+and a missing section fails the export even when the flags supply every value.
 
 ### Image flags
 
@@ -620,7 +621,7 @@ repeated `--env` or `--label` key uses the last occurrence.
 
 ### Image settings
 
-`[image]` is required for a build. An unknown key is rejected with the key
+`[image]` is required for an export. An unknown key is rejected with the key
 name in the message.
 
 | Key | Default | Meaning |
@@ -661,10 +662,10 @@ apt_packages = ["git"]
 `--output` is the exact output root, and one invocation writes one image
 variant. A non-empty root is refused unless `--force` is passed. The tree is
 staged in a temporary directory beside the root and renamed into place, so a
-failed build leaves any previous root unchanged. The project wheel build runs
+failed export leaves any previous root unchanged. The project wheel build runs
 with the project root as its source, so keep the output root outside the
 project or under a directory the build backend ignores, such as `dist/`.
-Otherwise a later build can fail with multiple top-level packages discovered.
+Otherwise a later export can fail with multiple top-level packages discovered.
 
 ```text
 OUT/
@@ -696,7 +697,7 @@ local dependency wheels with `--no-deps`, and the project wheel with
 is `ENTRYPOINT ["neurogen"]` with `CMD ["--help"]`, so a provider command
 supplies the subcommand. Experiments remain baked into the image.
 
-A successful build echoes one line per resolved input, then the reference, the
+A successful export echoes one line per resolved input, then the reference, the
 platform, the secret check result, the output root, the manifest path, and the
 `docker build` line:
 
@@ -838,7 +839,7 @@ message is quoted from the code that writes it.
 | `Unknown model scheme` or `Unknown tokeniser scheme` | The reference uses a scheme outside the valid set. | Use `hf`, `local`, or `tf` for a model, and `hf`, `local`, or `builtin` for a tokeniser. |
 | `Model reference <ref> is missing a name after scheme` | The reference has a scheme and nothing after the colon. | Add the model or tokeniser name after the colon. |
 | `Unexpected ':' in model name` or `Unexpected ':' in tokeniser name` | The reference holds more than one colon. | Keep one `<scheme>:<name>` separator. |
-| `neurogen image build requires an [image] section in the machine settings document` | The resolved settings document has no `[image]` table, so the image inputs are unresolved. | Add `[image]` with `base_image` and `python_version` to `config.toml`, or point `--settings` at a document that carries the section. |
+| `neurogen image export requires an [image] section in the machine settings document` | The resolved settings document has no `[image]` table, so the image inputs are unresolved. | Add `[image]` with `base_image` and `python_version` to `config.toml`, or point `--settings` at a document that carries the section. |
 | `output root <path> is not empty; pass --force to replace it` | `--output` names a directory that already holds files. | Pass `--force`, or use an empty or new output root. |
 | `the image must install the client version: framework wheel <wheel> is neurogen <version> but this client is <version>` | An explicit or checkout framework wheel was built by a different `neurogen` version than the running client. | Rebuild the wheel from the installed checkout, or install the matching `neurogen` client. |
 | `requirements entry <entry> is a local path; image builds need index requirements such as 'polars==1.38.1'` | A requirements source carries a local path, an editable install, a direct reference, or a git revision without a full commit SHA. | Pin the entry to an index version. Local dependency wheels are built from `pyproject.toml` and installed separately. |

@@ -207,7 +207,7 @@ class TestMachineSettingsIsImportLight:
 
 
 class TestImageCliIsImportLight:
-    def test_image_build_help_loads_no_builder_modules(self) -> None:
+    def test_image_export_help_loads_no_builder_modules(self) -> None:
         """``neurogen image`` renders a build context itself; it must not
         import a container builder, a provider SDK, or the training stack at
         CLI import/help time."""
@@ -216,7 +216,7 @@ class TestImageCliIsImportLight:
             "from typer.testing import CliRunner\n"
             "import neurogen.cli as main\n"
             "result = CliRunner().invoke(\n"
-            "    main.app, ['image', 'build', '--help']\n"
+            "    main.app, ['image', 'export', '--help']\n"
             ")\n"
             "assert result.exit_code == 0, result.output\n"
             "forbidden = {\n"
