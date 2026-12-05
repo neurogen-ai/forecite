@@ -71,12 +71,18 @@ version of the installed torch wheel. The builder does not inspect the base
 image or the driver, so this compatibility is yours to check.
 
 When the host driver is older than the torch wheel's CUDA build, the instance
-fails at torch import rather than at image build. Two fixes exist: pin a torch
-build for an older CUDA version and give its index, for example
-`--torch 2.6.0+cu121 --torch-index-url https://download.pytorch.org/whl/cu121`,
-or install a CUDA base image whose runtime matches the host driver and install
-torch from that runtime's index. A rebuild is needed either way, because
-`[image]` is fixed at context time and not at run time.
+fails at torch import rather than at image build. The torch wheel sets the
+driver requirement; a base image does not. Rebuild with a torch build for an
+older CUDA version and give its index, for example
+`--torch 2.6.0+cu121 --torch-index-url https://download.pytorch.org/whl/cu121`.
+That is the only lever that lowers the requirement, and it needs a rebuild
+because `[image]` is fixed at context time and not at run time.
+
+A CUDA base image supplies user space libraries for that base image's runtime.
+It is the right choice when you install torch against the base image, for
+example from distribution packages or conda. It does not relax the driver
+requirement of a pip torch wheel, because that wheel carries its own CUDA
+runtime.
 
 ## Limits
 
