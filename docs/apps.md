@@ -581,7 +581,7 @@ plus a manifest that records every input. It builds the framework and project
 wheels and renders files. No builder runs, nothing is pushed to a registry, and
 no provider job or instance is created. The context is meant for
 `docker build` or a provider build service. See
-[vast-deployment.md](vast-deployment.md) for one operator path.
+[image-deployment.md](image-deployment.md) for the build, push, and provider handoff, with Vast as a worked example.
 
 A build needs a project, discovered from `neurogen.toml`, a `[tool.neurogen]`
 table in `pyproject.toml`, or the root `--project` option. Building outside a

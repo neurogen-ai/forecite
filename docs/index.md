@@ -120,7 +120,7 @@ experiment module at that dataset name. See
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
 - [modal-runtime.md](modal-runtime.md) - Modal settings, dispatch, and volumes
-- [vast-deployment.md](vast-deployment.md) - build, push, and run the image on a Vast instance
+- [image-deployment.md](image-deployment.md) - build, push, and run the built image on a provider, with a Vast example
 - [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
 
 **Design notes**
