@@ -84,7 +84,7 @@ A project experiment lives in `<package>/experiments/<name>.py`. It provides
 experiment or imported from its config; the generated examples keep it in the
 config so runs can be redirected without editing code. `build` returns the
 run's full object graph: model, datasets, loaders, strategy, tracker, and
-checkpoint processor. The contract is in
+artifact processor. The contract is in
 [docs/experiments.md](https://github.com/neurogen-ai/forecite/blob/main/docs/experiments.md).
 
 Instance settings, such as batch size, learning rate, and the MLflow experiment
@@ -138,16 +138,18 @@ one. The full list is in
 |---|---|---|
 | `experiment` | Experiment to use when `--experiment` is omitted | none |
 | `[env].tracking_uri` | MLflow store: a SQLite path or an HTTP server URL | `sqlite:///mlflow.db` |
-| `[env].artifact_loc` | Where MLflow writes artifacts and checkpoints | `./artifacts` |
+| `[env].artifact_uri` | Artifact destination: `mlflow://` or `s3://<bucket>[/<prefix>]`. `mlflow://` uses `tracking_uri` for the server | `mlflow://` |
 | `[source].default` | Dataset backend when `--source-backend` is omitted: `local` or `modal` | `local` |
 | `[source.local].base_dir` | Directory that local dataset names resolve under | `./data` |
+| `[source.s3]` | S3-compatible `endpoint_url`, `region`, `path_style`, and dataset `staging_dir` for `s3://` artifacts and datasets | none |
 | `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
+| `--settings` (root option) | Machine settings document: a path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. It replaces the project `config.toml` | project `config.toml` |
 
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
-tracking, `/tmp/artifacts` for artifacts, and no Modal section. A Modal run
+tracking, `mlflow://` for artifacts, and no Modal section. A Modal run
 therefore needs a project. The Modal keys are in
 [docs/modal-runtime.md](https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md).
 Projects from before 0.1 may keep the file at `config/config.toml`.
@@ -280,4 +282,6 @@ Docs can be found at
 [docs/index.md](https://github.com/neurogen-ai/forecite/blob/main/docs/index.md),
 which links each guide and design note. See
 [CHANGELOG.md](https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md)
-for an overview of the project's history, release by release.
+for an overview of the project's history, release by release. The open record
+for the current release cycle is
+[plans/releases/0.12.0.md](https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.12.0.md).
