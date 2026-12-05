@@ -661,7 +661,10 @@ apt_packages = ["git"]
 `--output` is the exact output root, and one invocation writes one image
 variant. A non-empty root is refused unless `--force` is passed. The tree is
 staged in a temporary directory beside the root and renamed into place, so a
-failed build leaves any previous root unchanged.
+failed build leaves any previous root unchanged. The project wheel build runs
+with the project root as its source, so keep the output root outside the
+project or under a directory the build backend ignores, such as `dist/`.
+Otherwise a later build can fail with multiple top-level packages discovered.
 
 ```text
 OUT/
