@@ -61,7 +61,13 @@ def main(
         None, "--tracking-uri", help="Override MLflow tracking URI"
     ),
     artifact_uri: str | None = typer.Option(
-        None, "--artifact-uri", help="Override artifact URI (mlflow:// or an s3://bucket/prefix URL)"
+        None,
+        "--artifact-uri",
+        help=(
+            "Artifact URI override (mlflow:// or s3://bucket/prefix) for the "
+            "experiment file and checkpoint; omit to use the URI the run's "
+            "config artifact records"
+        ),
     ),
     temp_dir: Path = typer.Option(
         "./.temp/", "--temp-dir", help="Folder to store temp data in"
@@ -164,6 +170,7 @@ def main(
         builtin=ref.builtin,
         experiment_name=experiment,
         dry_run=dry_run,
+        artifact_uri=artifact_uri or "",
         gpu=gpu,
         temp_dir=str(temp_dir),
         clean_up=clean_up,

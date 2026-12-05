@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from logging import getLogger
 from pathlib import Path
@@ -29,10 +29,20 @@ from neurogen.runtime.base import RunResult
 from neurogen.runtime.mlflow_auth import check_tracking_access
 from neurogen.runtime.run_lifecycle import set_run_name
 from neurogen.config.loader import read_experiment_name
-from neurogen.training.checkpointing import CheckpointRef
+from neurogen.training.checkpointing import (
+    ArtifactNotFoundError,
+    ArtifactProcessor,
+    CheckpointRef,
+    CompositeArtifactProcessor,
+    S3ArtifactProcessor,
+)
 from neurogen.training.checkpointing.mlflow_store import MLflowArtifactProcessor
 from neurogen.training.engine import Engine, ProgressBars
 from neurogen.training.pipeline._common import build_run_context
+from neurogen.training.pipeline.train import (
+    ARTIFACT_URI_VAR,
+    CONFIG_ARTIFACT_NAME,
+)
 
 
 logger = getLogger(__name__)
@@ -94,6 +104,10 @@ class EvalJob:
     experiment_name: str | None = None  # override for the eval MLflow experiment
     eval_run_id: str = ""
     dry_run: bool = False
+    # Explicit ``--artifact-uri`` override for both the experiment file and the
+    # checkpoint. Empty means "use the URI the run's config artifact records";
+    # eval fails when neither is available instead of defaulting to MLflow.
+    artifact_uri: str = ""
     gpu: bool = True
     progress: bool = True
     temp_dir: str = "./.temp/"
@@ -243,6 +257,119 @@ def _apply_store_bounds(
         )
 
 
+def read_artifact_uri(path: Path) -> str | None:
+    """Recover the artifact URI an uploaded config artifact records.
+
+    The artifact is parsed, never executed: it carries the run's instance
+    config, and resolving a storage location must not run that code. The last
+    module-level ``ARTIFACT_URI`` assignment wins, matching module-execution
+    order and the trailing line train appends when it writes the artifact.
+    Returns ``None`` when the file declares no recoverable string.
+    """
+    import ast
+
+    value: ast.expr | None = None
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign):
+            targets, assigned = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets, assigned = [node.target], node.value
+        else:
+            continue
+        if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+            continue
+        if targets[0].id != ARTIFACT_URI_VAR:
+            continue
+        value = assigned
+    if value is None:
+        return None
+    try:
+        literal = ast.literal_eval(value)
+    except (TypeError, ValueError):
+        return None
+    return literal if isinstance(literal, str) and literal else None
+
+
+def resolve_artifact_uri(
+    *,
+    explicit: str,
+    run_id: str,
+    experiment_id: str,
+    config_reader: ArtifactProcessor,
+    dest: Path,
+) -> str:
+    """Resolve where a run's artifacts live: explicit, then recorded, else fail.
+
+    ``config_reader`` is the MLflow reader addressed by the configured
+    tracking URI. Reading the run's config artifact through MLflow is metadata
+    bootstrap: the value it yields, not MLflow, decides the artifact backend.
+    A run with no config artifact or no recorded URI fails here rather than
+    silently falling back to MLflow.
+    """
+    if explicit:
+        return explicit
+    missing = (
+        f"No artifact URI recorded for run {run_id} and none supplied. Pass "
+        "--artifact-uri (mlflow:// or s3://<bucket>[/<prefix>]) to name where "
+        "the run's artifacts live."
+    )
+    try:
+        config_path = config_reader.download_artifact(
+            name=CONFIG_ARTIFACT_NAME,
+            run_id=run_id,
+            experiment_id=experiment_id,
+            dest=dest,
+        )
+    except ArtifactNotFoundError:
+        raise ValueError(
+            f"Run {run_id} has no {CONFIG_ARTIFACT_NAME!r} artifact (a run "
+            f"written before 0.12.0). {missing}"
+        ) from None
+    artifact_uri = read_artifact_uri(config_path)
+    if artifact_uri is None:
+        raise ValueError(
+            f"The {CONFIG_ARTIFACT_NAME!r} artifact of run {run_id} records no "
+            f"{ARTIFACT_URI_VAR} assignment. {missing}"
+        )
+    return artifact_uri
+
+
+def build_read_processor(
+    *, artifact_uri: str, env: Env, mlflow_reader: ArtifactProcessor
+) -> ArtifactProcessor:
+    """Build the read stack for a resolved artifact URI.
+
+    An ``s3://`` run reads S3 first and falls back to its MLflow mirror for
+    objects written before this release; ``mlflow://`` reads MLflow alone.
+    ``mlflow_reader`` is the reader already addressed by the tracking URI, so
+    both stacks share one client.
+    """
+    if artifact_uri == "mlflow://":
+        return mlflow_reader
+    if not artifact_uri.startswith("s3://"):
+        raise ValueError(
+            f"Unsupported artifact URI {artifact_uri!r}; use mlflow:// or "
+            "s3://<bucket>[/<prefix>]"
+        )
+    source = env.source.get("s3", {})
+    if not isinstance(source, dict) or not source.get("endpoint_url"):
+        raise ValueError(
+            f"Artifact URI {artifact_uri!r} requires [source.s3].endpoint_url "
+            "in machine settings"
+        )
+    return CompositeArtifactProcessor(
+        processors=(
+            S3ArtifactProcessor(
+                artifact_uri=artifact_uri,
+                endpoint_url=source["endpoint_url"],
+                region=source.get("region", "auto"),
+                path_style=source.get("path_style", True),
+            ),
+            mlflow_reader,
+        )
+    )
+
+
 def run_eval_pipeline(
     job: EvalJob,
     *,
@@ -303,6 +430,20 @@ def run_eval_pipeline(
     # call uses the run's own server.
     experiment_id = MlflowClient().get_run(job.run_id).info.experiment_id
 
+    artifact_uri = resolve_artifact_uri(
+        explicit=job.artifact_uri,
+        run_id=job.run_id,
+        experiment_id=experiment_id,
+        config_reader=processor,
+        dest=checkpoint_dir,
+    )
+    # The downloaded experiment file builds its own processors from ``env``,
+    # so the resolved location is the one its graph sees too.
+    env = replace(job.env, artifact_uri=artifact_uri)
+    processor = build_read_processor(
+        artifact_uri=artifact_uri, env=env, mlflow_reader=processor
+    )
+
     if not processor.artifact_exists(
         name="experiment.py",
         run_id=job.run_id,
@@ -343,7 +484,7 @@ def run_eval_pipeline(
         exp = load_experiment_from_path(
             experiment_file_path,
             runtime,
-            env=job.env,
+            env=env,
             module_name=project_module or None,
         )
 

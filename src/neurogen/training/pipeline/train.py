@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tempfile
 from logging import getLogger
@@ -45,6 +46,35 @@ from typing import Any
 from neurogen.config.override import config_override
 
 logger = getLogger(__name__)
+
+#: Stable artifact name of the per-run config artifact. It carries the
+#: instance-config bytes that produced the run (nothing when the run has no
+#: override) plus the run's recorded artifact URI.
+CONFIG_ARTIFACT_NAME = "config_override.py"
+
+#: Module-level constant the config artifact records. It is deliberately not
+#: part of the executed config bytes: eval parses it out of the uploaded copy,
+#: and a constant in the live config module would be harvested into the
+#: hyperparameter log.
+ARTIFACT_URI_VAR = "ARTIFACT_URI"
+
+
+def config_artifact_bytes(
+    override: bytes | None, artifact_uri: str
+) -> bytes:
+    """Build the uploaded config artifact for one run.
+
+    The instance-config bytes (``None`` for a run without an override) are
+    preserved verbatim, followed by exactly one module-level
+    ``ARTIFACT_URI = "<uri>"`` assignment. The line is always last, so a
+    reader that takes the last module-level assignment agrees with module
+    execution order even if the override bytes happened to assign the name.
+    The bytes executed by the run are untouched; only this copy is uploaded.
+    """
+    source = override or b""
+    separator = b"" if not source or source.endswith(b"\n") else b"\n"
+    line = f"{ARTIFACT_URI_VAR} = {json.dumps(artifact_uri)}\n".encode()
+    return source + separator + line
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -584,19 +614,22 @@ def run_train_pipeline(
                     experiment_id=experiment_id,
                 )
 
-            if job.config_override is not None:
-                # The instance-config bytes that produced this run, saved at
-                # artifact root next to experiment.py (v2.6a branch A). The
-                # processor wants a path, so stage the bytes in a temp file.
-                with tempfile.TemporaryDirectory() as override_dir:
-                    override_path = Path(override_dir) / "config_override.py"
-                    override_path.write_bytes(job.config_override)
-                    _ = exp.checkpoints.save_artifact(
-                        path=override_path,
-                        name="config_override.py",
-                        run_id=job.run_id,
-                        experiment_id=experiment_id,
-                    )
+            # The config artifact is uploaded on every run, with an override
+            # or without one: it is where the run records the artifact URI
+            # eval reads back. The processor wants a path, so stage the bytes
+            # in a temp file.
+            config_bytes = config_artifact_bytes(
+                job.config_override, job.env.artifact_uri
+            )
+            with tempfile.TemporaryDirectory() as config_dir:
+                config_path = Path(config_dir) / CONFIG_ARTIFACT_NAME
+                config_path.write_bytes(config_bytes)
+                _ = exp.checkpoints.save_artifact(
+                    path=config_path,
+                    name=CONFIG_ARTIFACT_NAME,
+                    run_id=job.run_id,
+                    experiment_id=experiment_id,
+                )
 
             log_params_guarded(
                 resolve_keys(

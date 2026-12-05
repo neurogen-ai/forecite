@@ -171,11 +171,15 @@ def test_builtin_build_succeeds_with_one_overridden_config_value(
     assert EPOCHS == 1
 
 
-def test_train_run_logs_config_override_artifact(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A train run carrying config_override bytes logs ``config_override.py``
-    at artifact root, next to ``experiment.py``."""
+def _train_run(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    experiment: str,
+    config_override: bytes | None,
+    config_module: str | None,
+) -> tuple[bytes, dict[str, str], list[str]]:
+    """Run one real train job; return its config artifact, params, artifacts."""
     import mlflow
     from mlflow.tracking import MlflowClient
 
@@ -191,7 +195,7 @@ def test_train_run_logs_config_override_artifact(
 
     tracking_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
     mlflow.set_tracking_uri(tracking_uri)
-    experiment_id = mlflow.create_experiment("config-override-artifact")
+    experiment_id = mlflow.create_experiment(experiment)
     run = MlflowClient().create_run(experiment_id)
 
     source_root = tmp_path / "corpus"
@@ -205,16 +209,80 @@ def test_train_run_logs_config_override_artifact(
     job = TrainJob(
         experiment_name=_BUILTIN_STEM,
         experiment_source=_BUILTIN_EXPERIMENT.read_bytes(),
-        run_name="config-override-artifact-probe",
+        run_name=experiment,
         env=env,
         gpu=False,
-        config_override=_overridden_config(),
-        config_module=_BUILTIN_CONFIG_MODULE,
+        config_override=config_override,
+        config_module=config_module,
         run_id=run.info.run_id,
     )
     result = run_train_pipeline(job)
-
     assert result.status == "completed"
-    artifacts = [a.path for a in MlflowClient().list_artifacts(run.info.run_id)]
+
+    client = MlflowClient()
+    artifacts = [a.path for a in client.list_artifacts(run.info.run_id)]
+    config_path = Path(
+        client.download_artifacts(
+            run.info.run_id, "config_override.py", str(tmp_path / "download")
+        )
+    )
+    params = dict(client.get_run(run.info.run_id).data.params)
+    return config_path.read_bytes(), params, artifacts
+
+
+def test_train_run_logs_config_override_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A train run carrying config_override bytes logs ``config_override.py``
+    at artifact root, next to ``experiment.py``, with the run's artifact URI."""
+    override = _overridden_config()
+
+    artifact, params, artifacts = _train_run(
+        monkeypatch,
+        tmp_path,
+        experiment="config-override-artifact",
+        config_override=override,
+        config_module=_BUILTIN_CONFIG_MODULE,
+    )
+
     assert "config_override.py" in artifacts
     assert "experiment.py" in artifacts
+    # Original override bytes survive verbatim; exactly one ARTIFACT_URI line
+    # is appended so eval can resolve where this run wrote its artifacts.
+    assert artifact == override + b'ARTIFACT_URI = "mlflow://"\n'
+    assert b"\nEPOCHS = 2\n" in artifact
+    assert artifact.count(b"ARTIFACT_URI") == 1
+    # The artifact URI itself is machine settings, never a logged param.
+    assert not [key for key in params if "artifact_uri" in key.lower()]
+
+
+def test_train_without_an_override_still_records_the_artifact_uri(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every run uploads a config artifact, override or not."""
+    artifact, params, artifacts = _train_run(
+        monkeypatch,
+        tmp_path,
+        experiment="config-artifact-without-override",
+        config_override=None,
+        config_module=None,
+    )
+
+    assert "config_override.py" in artifacts
+    assert artifact == b'ARTIFACT_URI = "mlflow://"\n'
+    assert not [key for key in params if "artifact_uri" in key.lower()]
+
+
+def test_config_artifact_bytes_appends_one_uri_line() -> None:
+    from neurogen.training.pipeline.train import config_artifact_bytes
+
+    assert config_artifact_bytes(None, "s3://bucket/prefix") == (
+        b'ARTIFACT_URI = "s3://bucket/prefix"\n'
+    )
+    assert config_artifact_bytes(b"EPOCHS = 2\n", "mlflow://") == (
+        b'EPOCHS = 2\nARTIFACT_URI = "mlflow://"\n'
+    )
+    # A source without a trailing newline does not get a mangled last line.
+    assert config_artifact_bytes(b"EPOCHS = 2", "mlflow://") == (
+        b'EPOCHS = 2\nARTIFACT_URI = "mlflow://"\n'
+    )

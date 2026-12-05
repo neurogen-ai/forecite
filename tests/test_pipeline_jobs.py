@@ -100,6 +100,8 @@ class TestEvalJob:
         assert job.config_override is None
         assert job.config_source == ""
         assert job.config_sha256 == ""
+        # Empty means "use the URI the run's config artifact records".
+        assert job.artifact_uri == ""
 
 
 class TestRunResult:
@@ -179,7 +181,11 @@ class TestEvalFailFast:
             "artifact_exists",
             lambda self, *, name, run_id, experiment_id: False,
         )
-        job = replace(_eval_job(), eval_run_id="eval-run-1")
+        job = replace(
+            _eval_job(),
+            eval_run_id="eval-run-1",
+            artifact_uri="mlflow://",
+        )
         with pytest.raises(ValueError, match="No experiment file found"):
             run_eval_pipeline(job)
 
@@ -219,6 +225,7 @@ class TestEvalFailFast:
         job = replace(
             _eval_job(),
             eval_run_id="eval-run-1",
+            artifact_uri="mlflow://",
             module_name="rhae",
             builtin=True,
         )
@@ -234,6 +241,7 @@ class TestEvalFailFast:
         job = replace(
             _eval_job(),
             eval_run_id="eval-run-1",
+            artifact_uri="mlflow://",
             module_name="example",
             builtin=False,
         )
