@@ -386,8 +386,12 @@ keyword-only semantics can be evaluated.
 
 Columnar datasets share one IPC cache module. Each dataset writes one Arrow IPC
 file per column under `<cache_root>/hot/<name>/` (streamed with `sink_ipc`),
-reuses them when the recorded manifest matches and `auto_remove=False`, and
-otherwise rebuilds them.
+reuses them when the recorded cache fingerprint matches and `auto_remove=False`,
+and otherwise rebuilds them. The fingerprint covers the dataset class, its
+cache-shaping config, and the source identity. `manifest.json` also records the
+requesting experiment for `cache list` and `cache remove`, but the experiment
+name is not part of the fingerprint: different experiment files share a cache
+when their dataset class, config, and source identity match.
 
 Code: src/neurogen/data/datasets/types.py,
 src/neurogen/data/datasets/text_sequence_dataset.py,
