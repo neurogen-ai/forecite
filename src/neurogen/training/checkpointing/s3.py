@@ -82,6 +82,10 @@ def _is_missing_object(exc: BaseException) -> bool:
         code = str(error.get("Code", ""))
     metadata = response.get("ResponseMetadata")
     status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+    if code == "NoSuchBucket":
+        # A bucket-level 404 is a configuration/transport failure, not a
+        # missing object: falling through would silently mask a bad URI.
+        return False
     return code in {"404", "NoSuchKey", "NotFound"} or status == 404
 
 
@@ -300,11 +304,21 @@ class S3ArtifactProcessor(ArtifactProcessor):
         return sorted(marked, key=lambda item: (item[0], item[1].name))
 
     def _cache_size(self, run_id: str) -> int:
+        """Bytes of managed checkpoint data (``*.pt``) in the run cache.
+
+        The retention budget accounts for checkpoint files only. Uploaded
+        markers and abandoned temp/download debris are not checkpoint data,
+        so they neither consume the budget nor cause pruning decisions to
+        delete a good checkpoint. Unmarked ``*.pt`` files still count toward
+        the budget; only marked files are eligible for deletion.
+        """
         cache_dir = self._run_cache_dir(run_id)
         if not cache_dir.is_dir():
             return 0
         return sum(
-            path.stat().st_size for path in cache_dir.iterdir() if path.is_file()
+            path.stat().st_size
+            for path in cache_dir.glob("*.pt")
+            if path.is_file()
         )
 
     def _prune_local_cache(
@@ -359,7 +373,9 @@ class S3ArtifactProcessor(ArtifactProcessor):
             path=local, key=key, expected_size=size, run_id=run_id
         )
         self._mark_uploaded(local)
-        logger.info(f"Checkpoint uploaded to {self._uri(key)} ({size:,} bytes)")
+        logger.info(
+            "Checkpoint uploaded to %s (%d bytes)", self._uri(key), size
+        )
         self._prune_local_cache(run_id, experiment_id)
         return self._uri(key)
 
@@ -426,7 +442,7 @@ class S3ArtifactProcessor(ArtifactProcessor):
                 tmp_path.unlink()
             except OSError:
                 pass
-        logger.info(f"Artifact {name!r} uploaded to {self._uri(key)}")
+        logger.info("Artifact %r uploaded to %s", name, self._uri(key))
         return self._uri(key)
 
     def artifact_exists(

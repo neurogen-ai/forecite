@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -96,6 +97,31 @@ def test_mlflow_save_above_limit_is_declined(
     assert locator is None
     assert logged == []
     assert not (tmp_path / "staging" / "run-1" / "epoch-1.pt").exists()
+
+
+def test_mlflow_byte_limit_boundary_is_exact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    buffer = io.BytesIO()
+    torch.save(_checkpoint()._asdict(), buffer)
+    serialized_bytes = len(buffer.getvalue())
+    logged: list[str] = []
+    monkeypatch.setattr(
+        mlflow,
+        "log_artifact",
+        lambda path, artifact_path="", run_id=None: logged.append(path),
+    )
+
+    at_limit = _processor(tmp_path, limit=serialized_bytes).save(
+        state=_checkpoint(), run_id="run-at-limit", experiment_id="7"
+    )
+    above_limit = _processor(tmp_path, limit=serialized_bytes - 1).save(
+        state=_checkpoint(), run_id="run-above-limit", experiment_id="7"
+    )
+
+    assert at_limit is not None
+    assert above_limit is None
+    assert [Path(path).name for path in logged] == ["epoch-1.pt"]
 
 
 def test_named_artifact_mirrors_the_same_bytes_to_local_and_mlflow(
@@ -497,6 +523,26 @@ def test_s3_auth_and_connectivity_errors_are_fatal(
         )
 
 
+def test_s3_nosuch_bucket_is_not_a_missing_object(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeS3Client()
+    processor = _s3_processor(tmp_path, monkeypatch, client)
+    client.head_error = _FakeClientError("NoSuchBucket", 404)
+
+    with pytest.raises(_FakeClientError, match="NoSuchBucket"):
+        processor.artifact_exists(
+            name="experiment.py", run_id="run-abc", experiment_id="42"
+        )
+    with pytest.raises(_FakeClientError, match="NoSuchBucket"):
+        processor.download_artifact(
+            name="experiment.py",
+            run_id="run-abc",
+            experiment_id="42",
+            dest=tmp_path / "download",
+        )
+
+
 def test_s3_bounded_upload_retries_then_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -598,6 +644,31 @@ def test_s3_prunes_only_marked_checkpoints_over_budget(
     assert ("bucket", "artifacts/42/run-abc/epoch-1.pt") in client.objects
 
 
+def test_s3_temp_debris_does_not_prune_the_only_marked_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeS3Client()
+    processor = _s3_processor(
+        tmp_path, monkeypatch, client, local_cache_bytes=1000
+    )
+    cache_dir = processor._run_cache_dir("run-abc")
+    cache_dir.mkdir(parents=True)
+    marked = cache_dir / "epoch-1.pt"
+    marked.write_bytes(b"c" * 100)
+    processor._marker_path(marked).write_text("", encoding="utf-8")
+    temp_debris = cache_dir / "epoch-2-abc.pt.tmp"
+    temp_debris.write_bytes(b"d" * 5000)
+    download_debris = cache_dir / "epoch-3-abc.pt.download"
+    download_debris.write_bytes(b"e" * 5000)
+
+    processor._prune_local_cache("run-abc", "42")
+
+    assert marked.is_file()
+    assert processor._marker_path(marked).is_file()
+    assert temp_debris.is_file()
+    assert download_debris.is_file()
+
+
 def test_s3_pruning_never_deletes_unmarked_or_unconfirmed_large_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -649,6 +720,7 @@ class _StubProcessor:
         self.load_error = load_error
         self.exists = exists
         self.save_calls = 0
+        self.artifact_calls: list[str] = []
         self.load_calls = 0
         self.download_calls = 0
 
@@ -666,6 +738,7 @@ class _StubProcessor:
     def save_artifact(
         self, *, path: Path, name: str, run_id: str, experiment_id: str
     ) -> str | None:
+        self.artifact_calls.append(name)
         return self.artifact_locator
 
     def artifact_exists(self, *, name: str, run_id: str, experiment_id: str) -> bool:
@@ -700,6 +773,27 @@ def test_composite_fans_out_writes_and_returns_first_accepting_locator(
     assert locator == "s3://bucket/key"
     assert declining.save_calls == 1
     assert accepting.save_calls == 1
+
+
+def test_composite_save_artifact_fans_out_in_order_and_returns_first_locator(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "experiment.py"
+    source.write_text("EXPERIMENT = None\n", encoding="utf-8")
+    declining = _StubProcessor(name="declining", artifact_locator=None)
+    accepting = _StubProcessor(name="accepting", artifact_locator="s3://bucket/key")
+    composite = CompositeArtifactProcessor(processors=(declining, accepting))
+
+    locator = composite.save_artifact(
+        path=source,
+        name="experiment.py",
+        run_id="run-abc",
+        experiment_id="42",
+    )
+
+    assert locator == "s3://bucket/key"
+    assert declining.artifact_calls == ["experiment.py"]
+    assert accepting.artifact_calls == ["experiment.py"]
 
 
 def test_composite_load_stops_at_first_hit_and_logs_the_serving_child(
@@ -743,6 +837,32 @@ def test_composite_propagates_non_missing_errors_without_falling_through(
             map_location=torch.device("cpu"),
         )
     assert second.load_calls == 0
+
+
+def test_composite_does_not_fall_through_on_bucket_level_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _FakeS3Client()
+    client.head_error = _FakeClientError("NoSuchBucket", 404)
+    s3_processor = _s3_processor(tmp_path, monkeypatch, client)
+    fallback = _StubProcessor(name="mlflow", checkpoint=_checkpoint(), exists=True)
+    composite = CompositeArtifactProcessor(processors=(s3_processor, fallback))
+
+    with pytest.raises(_FakeClientError, match="NoSuchBucket"):
+        composite.load(
+            ref=CheckpointRef(run_id="run-abc", epoch=1),
+            map_location=torch.device("cpu"),
+        )
+    with pytest.raises(_FakeClientError, match="NoSuchBucket"):
+        composite.download_artifact(
+            name="experiment.py",
+            run_id="run-abc",
+            experiment_id="42",
+            dest=tmp_path / "download",
+        )
+
+    assert fallback.load_calls == 0
+    assert fallback.download_calls == 0
 
 
 def test_composite_artifact_reads_fall_through_on_missing_only(
@@ -810,6 +930,10 @@ def test_composite_s3_first_read_falls_back_to_real_mlflow_and_logs(
 
     assert checkpoint.epoch == 2
     assert s3_client.download_calls == []
+    assert (
+        "bucket",
+        f"artifacts/{experiment_id}/{created.info.run_id}/epoch-2.pt",
+    ) in s3_client.head_calls
     assert any(
         "MLflowArtifactProcessor" in message and "served" in message
         for message in messages
