@@ -439,20 +439,17 @@ def compose_train_params(
     if checkpoints is not None:
         # tracking_uri and artifact_uri are machine-level values the walker
         # never logs (AD9); only the run-wiring scalars land here.
-        roots.append(
-            (
-                "checkpoints",
-                {
-                    "experiment_name": getattr(checkpoints, "experiment_name", None),
-                    "include_optimizer": getattr(
-                        checkpoints, "include_optimizer", None
-                    ),
-                    "include_scheduler": getattr(
-                        checkpoints, "include_scheduler", None
-                    ),
-                },
-            )
-        )
+        # experiment_name is logged from the experiment root. A composite
+        # processor has no single experiment_name (and may have no MLflow
+        # child at all), so looking it up here would log None and collide
+        # with the experiment's value. The same holds for processor knobs a
+        # composite does not expose: omit them rather than logging None.
+        checkpoint_params: dict[str, object] = {}
+        for name in ("include_optimizer", "include_scheduler"):
+            value = getattr(checkpoints, name, None)
+            if value is not None:
+                checkpoint_params[name] = value
+        roots.append(("checkpoints", checkpoint_params))
     if param_counts := getattr(exp, "param_counts", None):
         # Counts captured at experiment build (utils.param_count), logged
         # as params so they match what the experiment printed.

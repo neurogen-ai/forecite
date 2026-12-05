@@ -263,6 +263,25 @@ def test_legacy_four_keys_fold_into_new_scheme():
     assert "model.class" not in keys
 
 
+def test_composite_checkpoints_do_not_collide_on_experiment_name():
+    # A composite has no single experiment_name (and an S3-only stack has no
+    # MLflow child), so the checkpoint root must not log a second None value
+    # under the bare experiment_name key.
+    from neurogen.training.checkpointing import CompositeArtifactProcessor
+
+    exp = _make_exp(ModelWithConfig())
+    exp.checkpoints = CompositeArtifactProcessor(processors=())
+
+    resolved = resolve_keys(
+        collect_scalars(*compose_train_params(exp, RunContextStub()))
+    )
+
+    assert resolved["experiment_name"] == "graph_embed_class"
+    assert resolved["checkpoints_class"] == "CompositeArtifactProcessor"
+    assert "include_optimizer" not in resolved
+    assert "include_scheduler" not in resolved
+
+
 def test_param_count_root_emits_captured_counts():
     # Counts captured at experiment build ride the param_count root as
     # bare leaves; the experiment owns resolution (e.g. embedder_attr).
