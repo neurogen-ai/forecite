@@ -208,6 +208,13 @@ URI, not MLflow, decides the backend. Eval then reads `experiment.py` and the
 checkpoint through the resolved stack, so an `s3://` run reads S3 first and
 falls back to its MLflow mirror.
 
+The MLflow fallback is storage compatibility only. Eval executes the frozen
+experiment snapshot with the current framework. A historical or custom snapshot
+that imports a retired processor class or reads `Env.artifact_loc` must be
+migrated to `ArtifactProcessor` and `artifact_uri`, or evaluated with the
+framework version it was written for. No compatibility alias or deprecated
+`Env.artifact_loc` is provided.
+
 ```console
 neurogen eval --run-id <run-id> --epoch 8 --start-date 2020-01-01 --interval 1
 neurogen eval --run-id <run-id> --epoch 8 --artifact-uri s3://my-bucket/runs

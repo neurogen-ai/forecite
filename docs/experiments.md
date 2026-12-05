@@ -233,10 +233,16 @@ and loads it with `load_experiment_from_path`, rebuilding the exact
 configuration used at training time. Train also records the run's artifact URI
 in `config_override.py`. Eval uses `--artifact-uri` when supplied, otherwise the
 recorded URI, and fails when neither exists. It never silently defaults to
-MLflow. Consequence: after changing an experiment module mid-project, old runs
-still evaluate correctly against their original config, but new fields read by
-old files must keep working. Keep modules backward compatible or accept that
-eval of old runs uses their frozen copy.
+MLflow. Consequence: eval runs the frozen experiment snapshot against the
+current framework. The S3 read stack still falls back to MLflow for artifact
+objects written before 0.12.0, so storage from older runs remains readable.
+That fallback is storage compatibility only: a historical or custom experiment
+that imports retired processor classes or reads `Env.artifact_loc` must be
+migrated to `ArtifactProcessor` and `artifact_uri`, or evaluated with the
+framework version it was written for. No compatibility alias or deprecated
+`Env.artifact_loc` is provided. After changing an experiment module
+mid-project, new fields read by old files must keep working, or old runs need
+their original framework version.
 
 Code: src/neurogen/config/loader.py, src/neurogen/training/pipeline/eval.py
 

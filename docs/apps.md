@@ -578,9 +578,10 @@ message is quoted from the code that writes it.
 | --- | --- | --- |
 | `No experiment selected. Use --experiment/-e or set 'experiment' in the project config.toml` | No `-e` flag was passed and `config.toml` sets no `experiment` key. | Pass `-e`, or set `experiment` in `config.toml`. |
 | `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. |
-| `[env].artifact_loc was removed; use [env].artifact_uri` | The project config still sets the retired artifact key. | Rename the key to `artifact_uri` and set `mlflow://` or `s3://<bucket>[/<prefix>]`. |
+| `[env].artifact_loc was removed; use [env].artifact_uri with mlflow:// or s3://<bucket>[/<prefix>]` | The project config still sets the retired artifact key. | Rename the key to `artifact_uri` and set `mlflow://` or `s3://<bucket>[/<prefix>]`. |
 | `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
-| `Artifact URI 's3://...' requires [source.s3].endpoint_url in machine settings` | An S3 artifact URI was selected without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
+| `Artifact URI '<uri>' requires [source.s3].endpoint_url in machine settings` | Eval resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
+| `s3:// artifact_uri requires [source.s3].endpoint_url in machine settings` | A builtin experiment resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
 | `S3 dataset source requires [source.s3].endpoint_url in machine settings` | A dataset `loc` uses `s3://` without the S3 transport section. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
 | `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |

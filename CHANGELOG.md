@@ -9,39 +9,32 @@ migration detail. Pre-0.1 history is in
 
 S3-compatible artifact transport and staged S3 dataset sources.
 
-- **Artifact processors**: `ArtifactProcessor` now covers checkpoints and named
+- **Artifact processors**: `ArtifactProcessor` covers checkpoints and named
   small artifacts. `S3ArtifactProcessor`, `MLflowArtifactProcessor`,
   `MlflowLocalArtifactProcessor`, `LocalArtifactProcessor`, and
-  `CompositeArtifactProcessor` implement it. A composite writes to every child
-  that accepts an object and reads children in order.
+  `CompositeArtifactProcessor` implement it; a composite writes to every
+  accepting child and reads in order.
 - **Artifact URI**: `[env].artifact_uri` replaces `[env].artifact_loc` and
-  accepts `mlflow://` or `s3://<bucket>[/<prefix>]`. `mlflow://` uses
-  `tracking_uri` for the server address; a bare `http(s)://` artifact URI is
-  rejected with guidance to use `--tracking-uri`.
+  accepts `mlflow://` or `s3://<bucket>[/<prefix>]`. A bare `http(s)://` URI is
+  rejected with `--tracking-uri` guidance.
 - **Explicit composition**: experiments build their processor stack in
-  `build()`. S3 checkpoints go to
-  `s3://<prefix>/<experiment-id>/<run-id>/<name>`, and runs read S3 first with a
-  logged fallback to the MLflow mirror.
+  `build()`. S3 writes `s3://<prefix>/<experiment-id>/<run-id>/<name>`, and
+  reads try S3 before the MLflow mirror.
 - **MLflow byte limit**: `MLflowArtifactProcessor` accepts small artifacts and
-  refuses checkpoints above `max_object_bytes`, 100 MiB by default. The builtin
-  experiments raise the limit to 512 MiB. Metrics, plots, and exports stay in
-  the metric tracker and MLflow.
-- **S3 datasets**: a dataset `loc` accepts `s3://<bucket>[/<prefix>]`. A staged
-  local copy records object size and ETag in a manifest, skips unchanged
-  objects, and uses that identity for the dataset IPC cache. `[source.s3]`
-  carries the endpoint, region, path style, and staging root.
-- **Remote cache management**: `cache list` reports remote source identity,
-  staged size, and object count; `cache build` stages before building the IPC
-  cache; `cache remove` deletes staged files and the IPC cache but never remote
+  refuses checkpoints above `max_object_bytes`, 100 MiB by default; builtins
+  use 512 MiB. Metrics, plots, and exports stay in the tracker and MLflow.
+- **S3 datasets and cache**: a dataset `loc` accepts
+  `s3://<bucket>[/<prefix>]`. Staging records size and ETag in a manifest, skips
+  unchanged objects, and keys the IPC cache by that identity; transport
+  identity comes from `[source.s3]`. `cache list` reports remote identity,
+  staged size, and object count, and `cache remove` never deletes remote
   objects.
-- **Machine settings document**: the root `--settings` option accepts a local
-  path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`
-  and replaces the project `config.toml`. `--tracking-uri` is resolved first,
-  and an `mlflow://` settings source without one fails before any fetch.
-- **Documentation**: the README, data-pipeline, apps, training, experiments,
-  MLflow-Cloud, modal-runtime, and index pages cover artifact processors,
-  `artifact_uri`, the settings document, S3 dataset staging, remote cache
-  reporting, and the eval artifact URI resolution order.
+- **Machine settings document**: `--settings` accepts a local path,
+  `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>` and
+  replaces the project `config.toml`. `--tracking-uri` is resolved first.
+- **Documentation**: README and docs cover artifact processors,
+  `artifact_uri`, settings, S3 staging, remote cache reporting, eval
+  resolution.
 
 ### Breaking changes
 
