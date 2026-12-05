@@ -604,7 +604,7 @@ def test_torch_pin_becomes_a_torch_spec(
 
 
 @pytest.mark.parametrize("key", [IMAGE_FORMAT_ENV, FRAMEWORK_VERSION_ENV])
-def test_config_env_cannot_override_the_fixed_keys(
+def test_config_env_cannot_change_the_fixed_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     project = _demo_project(tmp_path)
@@ -617,6 +617,24 @@ def test_config_env_cannot_override_the_fixed_keys(
             project=project,
             work_dir=tmp_path / "work",
         )
+
+
+def test_config_env_may_restate_a_fixed_key_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The release record's [image.env] example restates the format version.
+    project = _demo_project(tmp_path)
+    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(env={IMAGE_FORMAT_ENV: IMAGE_FORMAT}),
+        project=project,
+        work_dir=tmp_path / "work",
+    )
+
+    assert plan.env[IMAGE_FORMAT_ENV] == IMAGE_FORMAT
+    assert plan.env[FRAMEWORK_VERSION_ENV] == __version__
 
 
 def test_secret_guard_rejects_credential_names(

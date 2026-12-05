@@ -291,13 +291,6 @@ def resolve_image_plan(
         raise ValueError(_MISSING_WORK_DIR)
     work_dir = Path(work_dir)
 
-    for key in config.env:
-        if key in _FIXED_ENV:
-            raise ValueError(
-                f"image env key {key!r} is fixed by the image format and "
-                "cannot be overridden"
-            )
-
     log = logger if logger is not None else logging.getLogger(__name__)
 
     manifest = read_project_manifest(project)
@@ -362,9 +355,18 @@ def resolve_image_plan(
         env={},
         labels={},
     )
+    fixed_env = image_env(plan)
+    for key, value in config.env.items():
+        if key in fixed_env and value != fixed_env[key]:
+            raise ValueError(
+                f"image env key {key!r} is fixed by the image format and "
+                f"cannot be overridden with {value!r}; omit it or use "
+                f"{fixed_env[key]!r}"
+            )
+
     plan = replace(
         plan,
-        env={**image_env(plan), **config.env},
+        env={**fixed_env, **config.env},
         labels={
             "org.opencontainers.image.title": manifest.name,
             "org.opencontainers.image.version": manifest.version,
