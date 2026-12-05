@@ -19,12 +19,83 @@ Two protocols define the interface:
   `/modal/<volume>/<name>` inside a container.
 - `SourceBackend` - a named factory for data sources, built from a config dict.
 
-Backends register themselves via `@register_source_backend("local" | "modal")`.
-The CLI selects one with `--source-backend`; see [apps.md](apps.md) for the
-flags. Adding a backend means implementing both classes and registering them.
+Backends register themselves via
+`@register_source_backend("local" | "modal" | "s3")`. The CLI selects one with
+`--source-backend`; see [apps.md](apps.md) for the flags. Adding a backend means
+implementing both classes and registering them. Dataset `loc` values bypass
+`--source-backend`: their scheme selects the backend, as described below.
 
 Code: src/neurogen/data/sources/base.py, src/neurogen/data/sources/registry.py,
-src/neurogen/data/sources/local.py, src/neurogen/data/sources/modal.py
+src/neurogen/data/sources/local.py, src/neurogen/data/sources/modal.py,
+src/neurogen/data/sources/s3.py
+
+## Dataset locations
+
+`resolve_dataset_source(loc, env, ...)` decides the backend from the dataset
+`loc`, so the location wins over `[source].default`:
+
+| `loc` | Backend |
+| --- | --- |
+| `s3://<bucket>[/<prefix>]` | S3-compatible object storage, staged into a local directory |
+| `local:<name>` | the local backend |
+| `<name>` | the local backend, for backward compatibility |
+
+A URI-looking value with any other scheme raises instead of resolving as a
+dataset name. `[source.local].base_dir` remains local-only.
+
+`[source.s3]` carries the machine transport identity. The bucket and prefix come
+from the dataset `loc`; none of these keys names a secret.
+
+```toml
+[source.s3]
+endpoint_url = "https://<account>.r2.cloudflarestorage.com"
+region = "auto"
+path_style = true
+staging_dir = "/workspace/data-staging"
+```
+
+Credentials come from the standard AWS environment and instance chain.
+Cloudflare R2 is addressed as `s3://` with that endpoint and region, not as a
+separate `r2://` scheme.
+
+Staging tuning is per run, not machine settings. `resolve_dataset_source`
+takes `max_workers` (default 4), `retries` (default 3), and `disk_reserve`
+(default `10 GiB`), and the experiment passes its configured values when it
+constructs the source. `disk_reserve` is parsed to bytes at the constructor
+boundary.
+
+### S3 dataset staging
+
+A stage lists every `*.parquet` object under the prefix, sorts the keys
+deterministically, and downloads missing or changed objects into the configured
+staging directory. An object whose recorded size and ETag still match is
+skipped. Downloads write a temporary file and rename it into place, then
+validate the byte count and, for a single-part ETag, the MD5 digest. A size or
+ETag mismatch fails that object and aborts the stage.
+
+The staging `manifest.json` records the bucket, prefix, stage start and
+completion times, and for each object its key, size, ETag, last-modified time,
+local staged path, complete marker, and per-object start and completion times.
+A failed stage leaves the previous complete files and manifest intact.
+
+Before downloading, a preflight compares the pending byte count plus
+`disk_reserve` with the available space and fails with both numbers and the
+reserve in the message.
+
+The default staging root is `<CACHE_ROOT>/remote/<bucket>/<prefix>/`. Setting
+`[source.s3].staging_dir` replaces `<CACHE_ROOT>/remote` and keeps the bucket and
+prefix path below it. The dataset IPC cache stays under
+`<CACHE_ROOT>/hot/<name>/`.
+
+`source_stamp` in `neurogen.data.datasets.ipc_cache` uses the manifest size and
+ETag rather than the staged file `mtime_ns`. Re-downloading unchanged bytes
+therefore hits the existing IPC cache, while a changed ETag or size misses it.
+
+`cache list` reports the remote source, staged size, and object count.
+`cache build` stages the source before writing the IPC cache. `cache remove`
+deletes the named cache's staging files and IPC cache, keeps staging that a
+remaining cache still references, and never deletes remote objects. See
+[apps.md#cache](apps.md#cache).
 
 ## Preprocess pipeline
 
