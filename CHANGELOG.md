@@ -5,6 +5,87 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## Unreleased
+
+S3-compatible artifact transport and staged S3 dataset sources.
+
+- **Artifact processors**: `ArtifactProcessor` now covers checkpoints and named
+  small artifacts. `S3ArtifactProcessor`, `MLflowArtifactProcessor`,
+  `MlflowLocalArtifactProcessor`, `LocalArtifactProcessor`, and
+  `CompositeArtifactProcessor` implement it. A composite writes to every child
+  that accepts an object and reads children in order.
+- **Artifact URI**: `[env].artifact_uri` replaces `[env].artifact_loc` and
+  accepts `mlflow://` or `s3://<bucket>[/<prefix>]`. `mlflow://` uses
+  `tracking_uri` for the server address; a bare `http(s)://` artifact URI is
+  rejected with guidance to use `--tracking-uri`.
+- **Explicit composition**: experiments build their processor stack in
+  `build()`. S3 checkpoints go to
+  `s3://<prefix>/<experiment-id>/<run-id>/<name>`, and runs read S3 first with a
+  logged fallback to the MLflow mirror.
+- **MLflow byte limit**: `MLflowArtifactProcessor` accepts small artifacts and
+  refuses checkpoints above `max_object_bytes`, 100 MiB by default. The builtin
+  experiments raise the limit to 512 MiB. Metrics, plots, and exports stay in
+  the metric tracker and MLflow.
+- **S3 datasets**: a dataset `loc` accepts `s3://<bucket>[/<prefix>]`. A staged
+  local copy records object size and ETag in a manifest, skips unchanged
+  objects, and uses that identity for the dataset IPC cache. `[source.s3]`
+  carries the endpoint, region, path style, and staging root.
+- **Remote cache management**: `cache list` reports remote source identity,
+  staged size, and object count; `cache build` stages before building the IPC
+  cache; `cache remove` deletes staged files and the IPC cache but never remote
+  objects.
+- **Machine settings document**: the root `--settings` option accepts a local
+  path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`
+  and replaces the project `config.toml`. `--tracking-uri` is resolved first,
+  and an `mlflow://` settings source without one fails before any fetch.
+- **Documentation**: the README, data-pipeline, apps, training, experiments,
+  MLflow-Cloud, modal-runtime, and index pages cover artifact processors,
+  `artifact_uri`, the settings document, S3 dataset staging, remote cache
+  reporting, and the eval artifact URI resolution order.
+
+### Breaking changes
+
+- `CheckpointProcessor` and `ExperimentFileStore` were retired in favour of
+  `ArtifactProcessor`; custom processors need the new methods and names.
+- Checkpoint classes were renamed: `LocalCheckpointProcessor` is now
+  `LocalArtifactProcessor`, `MlflowCheckpointProcessor` is now
+  `MLflowArtifactProcessor`, `MlflowLocalCheckpointProcessor` is now
+  `MlflowLocalArtifactProcessor`, and `S3CheckpointProcessor` is now
+  `S3ArtifactProcessor`.
+- `[env].artifact_loc` is retired; use `[env].artifact_uri` with `mlflow://` or
+  `s3://<bucket>[/<prefix>]`.
+- The `--artifact-loc` flag was renamed to `--artifact-uri`.
+- Dataset `loc` values may be S3 URLs. Local `base_dir` remains local-only, and
+  bare names still resolve locally.
+- Eval no longer silently defaults to MLflow. It uses `--artifact-uri`, then the
+  artifact URI recorded in the run's config artifact, then fails.
+- The MLflow processor refuses checkpoint-sized objects above its byte limit,
+  so an experiment that wants MLflow checkpoints must raise
+  `max_object_bytes`.
+
+### Known limits
+
+- The whole selected dataset must fit on local disk. Training does not stream
+  rows from S3.
+- Segment-level caching, index translation, and bounded streaming are deferred
+  to 0.15.0.
+- S3 dataset staging assumes `*.parquet` objects. Other file formats are out of
+  scope.
+- Remote write paths for `preprocess` and `engineer` are not part of this
+  release.
+- S3 checkpoint layout depends on an MLflow experiment id, so a run without an
+  MLflow experiment cannot use `S3ArtifactProcessor`.
+- The artifact processor stack is explicit in experiment code. There is no
+  config-only way to switch backends.
+- S3 artifact transport shares `[source.s3]` with dataset staging. A separate
+  artifact endpoint for a different R2 account is deferred.
+- Checkpoint retention uses a per-run local cache. It does not delete S3
+  objects.
+- The generic image, runtime Dockerfile, and Vast deployment are not part of
+  this release.
+
+Record: [plans/releases/0.12.0.md](plans/releases/0.12.0.md)
+
 ## 0.11.2
 
 Readable epoch throughput metric.
