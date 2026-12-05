@@ -46,6 +46,10 @@ CACHE_SUBDIR = "hot"
 MANIFEST_NAME = "manifest.json"
 LAST_READ_NAME = "last_read.txt"
 
+# Remote source stamps carry ``etag:<value>`` as the third element; local
+# stamps carry the file's ``mtime_ns`` integer instead.
+REMOTE_ETAG_PREFIX = "etag:"
+
 # Set by the train/eval pipelines so every manifest records which experiment
 # requested the cache; read once per manifest build in ``config_manifest``.
 EXPERIMENT_ENV_VAR = "FORECITE_EXPERIMENT"
@@ -102,7 +106,7 @@ def source_stamp(
         if identity is not None:
             size = _identity_field(identity, "size")
             etag = _identity_field(identity, "etag")
-            stamp.append([str(file), size, f"etag:{etag}"])
+            stamp.append([str(file), size, f"{REMOTE_ETAG_PREFIX}{etag}"])
             continue
         try:
             stat = file.stat()
@@ -218,6 +222,71 @@ def list_cache_dirs() -> list[Path]:
     )
 
 
+def _read_manifest(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads((path / MANIFEST_NAME).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _remote_source_entries(manifest: Mapping[str, Any]) -> list[list[Any]]:
+    """Source stamp entries that carry a remote ETag identity."""
+    source = manifest.get("source")
+    if not isinstance(source, list):
+        return []
+    return [
+        entry
+        for entry in source
+        if isinstance(entry, list)
+        and len(entry) >= 3
+        and isinstance(entry[2], str)
+        and entry[2].startswith(REMOTE_ETAG_PREFIX)
+    ]
+
+
+def _staging_root(file: Path) -> tuple[Path, Any] | None:
+    """The staging directory and manifest that own one staged source file."""
+    from neurogen.data.datasets.staging import (
+        MANIFEST_NAME as STAGING_MANIFEST_NAME,
+        StagingManifest,
+    )
+
+    candidate = file.parent
+    for parent in (candidate, *candidate.parents):
+        manifest = StagingManifest.read(parent / STAGING_MANIFEST_NAME)
+        if manifest is not None:
+            return parent, manifest
+    return None
+
+
+def staging_dirs(path: Path) -> list[Path]:
+    """Staging directories that hold one cache dir's remote source files.
+
+    Only caches whose manifest was written from a remote source stamp have
+    staging dirs; a local-only cache returns an empty list. The staging
+    manifest's own ``manifest.json`` identifies the directory, so a custom
+    ``[source.s3].staging_dir`` is honoured without consulting machine
+    settings.
+    """
+    dirs: list[Path] = []
+    for entry in _remote_source_entries(_read_manifest(path)):
+        found = _staging_root(Path(str(entry[0])))
+        if found is not None and found[0] not in dirs:
+            dirs.append(found[0])
+    return dirs
+
+
+def _remote_source_identity(path: Path) -> dict[str, str] | None:
+    """Bucket and prefix of a cache's staging manifest, when discoverable."""
+    for entry in _remote_source_entries(_read_manifest(path)):
+        found = _staging_root(Path(str(entry[0])))
+        if found is not None:
+            manifest = found[1]
+            return {"bucket": manifest.bucket, "prefix": manifest.prefix}
+    return None
+
+
 def describe_cache(path: Path) -> dict[str, Any]:
     """Read-only summary of one cache dir for the ``cache`` CLI.
 
@@ -225,13 +294,12 @@ def describe_cache(path: Path) -> dict[str, Any]:
     column of the same frame, so the parts agree on a healthy cache and the
     largest count is the frame's. ``experiment`` is ``None`` for a manifest
     written before the experiment key existed.
+
+    A manifest written from a remote source stamp also reports
+    ``remote_source`` (bucket/prefix), ``staged_size`` (bytes), and
+    ``object_count``. Local-only caches keep their existing keys.
     """
-    try:
-        manifest: dict[str, Any] = json.loads(
-            (path / MANIFEST_NAME).read_text(encoding="utf-8")
-        )
-    except (OSError, json.JSONDecodeError):
-        manifest = {}
+    manifest = _read_manifest(path)
     try:
         counts = [_rows_written(file) for file in sorted(path.glob("*.ipc"))]
         rows = max(counts, default=0)
@@ -239,7 +307,7 @@ def describe_cache(path: Path) -> dict[str, Any]:
         # A truncated part must not stop the CLI from listing or removing the
         # cache dir; rows is advisory here.
         rows = 0
-    return {
+    entry: dict[str, Any] = {
         "name": path.name,
         "path": path,
         "experiment": manifest.get("experiment"),
@@ -248,6 +316,16 @@ def describe_cache(path: Path) -> dict[str, Any]:
         "written_at": _written_at(path),
         "last_read": _read_last_read(path),
     }
+    remote_entries = _remote_source_entries(manifest)
+    if remote_entries:
+        entry["remote_source"] = _remote_source_identity(path)
+        entry["staged_size"] = sum(
+            int(stamp[1])
+            for stamp in remote_entries
+            if isinstance(stamp[1], int)
+        )
+        entry["object_count"] = len(remote_entries)
+    return entry
 
 
 def _remove_cache(

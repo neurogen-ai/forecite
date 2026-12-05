@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 from logging import getLogger
+from pathlib import Path
 
 import typer
 
@@ -40,16 +41,48 @@ def _experiment_stem(ctx: typer.Context) -> str:
     return stem
 
 
-def _row(entry: dict[str, object]) -> tuple[str, str, str, str, str, str]:
+def _source_label(entry: dict[str, object]) -> str:
+    """Table label for a remote source, ``-`` for a local-only cache."""
+    source = entry.get("remote_source")
+    if not isinstance(source, dict):
+        return "-"
+    bucket = str(source.get("bucket") or "")
+    prefix = str(source.get("prefix") or "").strip("/")
+    return f"s3://{bucket}/{prefix}" if prefix else f"s3://{bucket}"
+
+
+def _row(entry: dict[str, object]) -> tuple[str, ...]:
     """Render one ``describe_cache`` entry as table cells."""
+    remote = "remote_source" in entry
     return (
         str(entry["name"]),
         str(entry["experiment"] or "-"),
         str(entry["rows"]),
         str(entry["size"]),
+        _source_label(entry),
+        str(entry["staged_size"]) if remote else "-",
+        str(entry["object_count"]) if remote else "-",
         str(entry["written_at"]),
         str(entry["last_read"]),
     )
+
+
+def _entry_json(entry: dict[str, object]) -> dict[str, object]:
+    """JSON form of one cache entry, keeping local-only keys unchanged."""
+    payload: dict[str, object] = {
+        "name": entry["name"],
+        "path": str(entry["path"]),
+        "experiment": entry["experiment"],
+        "rows": entry["rows"],
+        "size": entry["size"],
+        "written_at": entry["written_at"],
+        "last_read": entry["last_read"],
+    }
+    if "remote_source" in entry:
+        payload["remote_source"] = entry["remote_source"]
+        payload["staged_size"] = entry["staged_size"]
+        payload["object_count"] = entry["object_count"]
+    return payload
 
 
 @app.command("list")
@@ -82,18 +115,7 @@ def list_caches(
             json.dumps(
                 {
                     "cache_root": str(root),
-                    "caches": [
-                        {
-                            "name": entry["name"],
-                            "path": str(entry["path"]),
-                            "experiment": entry["experiment"],
-                            "rows": entry["rows"],
-                            "size": entry["size"],
-                            "written_at": entry["written_at"],
-                            "last_read": entry["last_read"],
-                        }
-                        for entry in entries
-                    ],
+                    "caches": [_entry_json(entry) for entry in entries],
                 },
                 indent=2,
                 sort_keys=True,
@@ -106,7 +128,17 @@ def list_caches(
         typer.echo("no caches")
         return
 
-    headers = ("NAME", "EXPERIMENT", "ROWS", "SIZE", "WRITTEN", "LAST READ")
+    headers = (
+        "NAME",
+        "EXPERIMENT",
+        "ROWS",
+        "SIZE",
+        "SOURCE",
+        "STAGED",
+        "OBJECTS",
+        "WRITTEN",
+        "LAST READ",
+    )
     cells = [_row(entry) for entry in entries]
     widths = [
         max(len(header), *(len(cell[index]) for cell in cells))
@@ -129,7 +161,12 @@ def list_caches(
 
 @app.command("build")
 def build_cache(ctx: typer.Context) -> None:
-    """Warm the hot caches for the configured experiment."""
+    """Warm the hot caches for the configured experiment.
+
+    A remote dataset location is staged while the experiment's datasets are
+    constructed; a staging failure aborts the command before that dataset's
+    IPC cache is written.
+    """
     from neurogen.config.env import load_env_for_ctx
     from neurogen.config.loader import (
         experiment_ref,
@@ -176,8 +213,16 @@ def remove_caches(
         False, "--dry-run", help="Show what would be removed"
     ),
 ) -> None:
-    """Remove hot dataset caches selected by name or experiment."""
-    from neurogen.data.datasets.ipc_cache import describe_cache, list_cache_dirs
+    """Remove hot dataset caches selected by name or experiment.
+
+    Staged source files are removed only when no remaining cache references
+    the same staging directory. Remote objects are never touched.
+    """
+    from neurogen.data.datasets.ipc_cache import (
+        describe_cache,
+        list_cache_dirs,
+        staging_dirs,
+    )
 
     if not (all_caches or names or experiments):
         raise typer.BadParameter(
@@ -198,13 +243,31 @@ def remove_caches(
         typer.echo("no caches matched")
         return
 
+    selected_paths = {entry["path"] for entry in selected}
+    kept_staging = {
+        staging
+        for entry in entries
+        if entry["path"] not in selected_paths
+        for staging in staging_dirs(entry["path"])
+    }
+    staged_dirs: list[Path] = []
+    for entry in selected:
+        for staging in staging_dirs(entry["path"]):
+            if staging not in kept_staging and staging not in staged_dirs:
+                staged_dirs.append(staging)
+
     for entry in selected:
         typer.echo(
             f"  {entry['name']} (experiment={entry['experiment'] or '-'}) "
             f"rows={entry['rows']} size={entry['size']}"
         )
     if dry_run:
-        typer.echo(f"dry run: would remove {len(selected)} cache(s)")
+        suffix = (
+            f" and {len(staged_dirs)} staged source(s)" if staged_dirs else ""
+        )
+        typer.echo(
+            f"dry run: would remove {len(selected)} cache(s){suffix}"
+        )
         return
 
     typer.echo(
@@ -215,7 +278,13 @@ def remove_caches(
         typer.confirm(f"Remove {len(selected)} cache(s)?", abort=True)
     for entry in selected:
         shutil.rmtree(entry["path"])
-    typer.echo(f"removed {len(selected)} cache(s)")
+    for staging in staged_dirs:
+        if staging.exists():
+            shutil.rmtree(staging)
+    removed = f"removed {len(selected)} cache(s)"
+    if staged_dirs:
+        removed += f" and {len(staged_dirs)} staged source(s)"
+    typer.echo(removed)
 
 
 if __name__ == "__main__":
