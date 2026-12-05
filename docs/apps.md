@@ -19,7 +19,14 @@ The data-pipeline apps (preprocess, describe, engineer) accept source/env flags:
 - `--source-backend` - `local` (default) or `modal`; defaults to `[source].default`
 - `--source-opt key=value` - backend option overrides, repeatable; dotted keys nest
 - `--source-base-dir` / `--source-volume` - shortcuts for local/modal backends
-- `--tracking-uri`, `--artifact-loc` - override MLflow settings from env
+- `--tracking-uri`, `--artifact-uri` - override MLflow and artifact settings
+
+All commands also take the root `--settings <spec>` option before the
+subcommand. It accepts a local path, `file://`, `http(s)://`, `s3://`, or
+`mlflow://<run_id>/<artifact_path>`, resolves through the same config source
+resolver as `--config`, and replaces the project `config.toml` rather than
+merging with it. `--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved first; an
+`mlflow://` settings source without either fails before any fetch.
 
 `train` and `eval` do not take source flags. Experiments resolve their dataset
 location from `env.source` (`[source].default` plus its config section), so
@@ -33,6 +40,7 @@ Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
 | --- | --- |
 | Source backend | `local` |
 | Runtime | `local` |
+| Artifact URI | `mlflow://` |
 | Compile mode | `max-autotune` |
 | Early-stop threshold | `0.05` |
 | Early-stop patience | `5` |
@@ -210,7 +218,7 @@ experiments have no project-owned spec.
 Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run. The parent is `tune-<experiment>` by default, or `--name`,
 or an existing run attached with `--parent-id`. Launches are sequential.
-`--runtime`, `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-loc` are
+`--runtime`, `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-uri` are
 forwarded to train, and `--compile` is not.
 
 `--config` names the base instance config the sweep reads and splices, using
@@ -265,11 +273,22 @@ exports as `exports/<year>` MLflow artifacts on the eval run. A dateless single
 pass reuses the experiment's own `val_loader` and logs one window as
 `exports/full`.
 
-The experiment file is downloaded from the checkpoint store, so the exact
-training config is reproduced without CLI re-specification. `--config`
-overrides the downloaded experiment's config module for one eval, using the
-same source forms as `train`; without it the base config is used. The dataset
-must satisfy the `WindowedDataset` protocol, which the shipped
+The experiment file and checkpoint are read through artifact processors. The
+experiment file is fetched by its fixed name, so the exact training config is
+reproduced without CLI re-specification.
+
+`--artifact-uri` overrides both the experiment file and checkpoint source for
+one eval, with `mlflow://` or `s3://<bucket>[/<prefix>]`. When it is omitted,
+eval fetches `config_override.py` from MLflow using `--run-id` and the tracking
+URI, parses the `ARTIFACT_URI` it records, and reads artifacts from there. That
+fetch is metadata bootstrap, not a checkpoint-backend fallback. If the run has
+no config artifact or no recorded URI, eval fails and names `--artifact-uri`;
+it never silently defaults to MLflow. An `s3://` read stack tries S3 first and
+falls back to the run's MLflow mirror with a log line.
+
+`--config` overrides the downloaded experiment's config module for one eval,
+using the same source forms as `train`; without it the base config is used. The
+dataset must satisfy the `WindowedDataset` protocol, which the shipped
 `TextSequenceDataset` does. `--no-gpu` forces CPU, and `--clean-up` deletes temp
 files afterwards.
 
@@ -317,7 +336,9 @@ applied inside the pipeline, once the model class is known.
 Dataset subsample is a per-experiment config value (`SUBSAMPLE`), not a CLI
 flag. The experiment module file and model source file are logged as artifacts,
 along with dataset sizes and model class. Checkpoints go through the
-experiment's configured processor: local, MLflow store, or S3.
+experiment's explicitly built artifact processor stack, selected by
+`[env].artifact_uri`: MLflow for `mlflow://`, or S3 plus the MLflow mirror for
+`s3://`.
 
 ### Experiment and config
 
@@ -464,8 +485,9 @@ With `--runtime modal`, `ModalRuntime.run_train` creates the MLflow run
 client-side, maps the job onto the Modal volumes, and spawns a
 `ModalTrainGPU` container running the identical pipeline headless. It
 returns immediately with the MLflow run id and the Modal FunctionCall id.
-Checkpoints written in the container are uploaded as MLflow artifacts, so a
-Modal-trained run resumes locally. The compile mode is forwarded to the
+Checkpoints written in the container go through the experiment's artifact
+processors, so a Modal-trained run resumes locally when the artifact URI is
+reachable from the local process. The compile mode is forwarded to the
 container unchanged, and experiment files are untouched. The job carries the
 framework version and the project name, version, and wheel digest resolved from
 `<project>/dist/`. Train raises before dispatch when the canonical project wheel
@@ -478,12 +500,19 @@ src/neurogen/runtime/modal_runtime.py, src/neurogen/config/experiment_configs/
 
 ## cache
 
-`neurogen cache` manages the shared dataset IPC cache.
+`neurogen cache` manages the shared dataset IPC cache and any staged S3
+dataset sources.
 
-- `cache list` prints the cached datasets, with `--experiment` and `--json`.
-- `cache build` warms the caches for the resolved experiment.
-- `cache remove` deletes them, with `--all`, `--name`, `--experiment`,
-  `--yes/-y`, and `--dry-run`.
+- `cache list` prints the cached datasets, including remote source identity,
+  staged size, and object count for S3-staged caches, with `--experiment` and
+  `--json`.
+- `cache build` warms the caches for the resolved experiment. An S3 dataset is
+  staged while the experiment's datasets are constructed, so a staging failure
+  aborts the command before that dataset's IPC cache is written.
+- `cache remove` deletes staged files and the IPC cache for the selected
+  caches, with `--all`, `--name`, `--experiment`, `--yes/-y`, and `--dry-run`.
+  It keeps staging shared by a remaining cache and never deletes remote
+  objects.
 
 See [data-pipeline.md#datasets](data-pipeline.md#datasets) for the cache
 layout.
@@ -549,6 +578,10 @@ message is quoted from the code that writes it.
 | --- | --- | --- |
 | `No experiment selected. Use --experiment/-e or set 'experiment' in the project config.toml` | No `-e` flag was passed and `config.toml` sets no `experiment` key. | Pass `-e`, or set `experiment` in `config.toml`. |
 | `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. |
+| `[env].artifact_loc was removed; use [env].artifact_uri` | The project config still sets the retired artifact key. | Rename the key to `artifact_uri` and set `mlflow://` or `s3://<bucket>[/<prefix>]`. |
+| `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
+| `Artifact URI 's3://...' requires [source.s3].endpoint_url in machine settings` | An S3 artifact URI was selected without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
+| `S3 dataset source requires [source.s3].endpoint_url in machine settings` | A dataset `loc` uses `s3://` without the S3 transport section. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
 | `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |
 | `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |
