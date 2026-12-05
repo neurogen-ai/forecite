@@ -72,6 +72,11 @@ S3-compatible artifact transport and staged S3 dataset sources.
   config-only way to switch backends.
 - S3 artifact transport shares `[source.s3]` with dataset staging. A separate
   artifact endpoint for a different R2 account is deferred.
+- Dataset staging and artifact transport also share the process-wide AWS
+  credential chain. A read-only dataset key and a read/write checkpoint key
+  cannot be used in one process. Per-role credentials and endpoints are planned
+  in
+  [separate-transport-identities.md](plans/features/separate-transport-identities.md).
 - Checkpoint retention uses a per-run local cache. It does not delete S3
   objects.
 - The generic image, runtime Dockerfile, and Vast deployment are not part of
