@@ -2,7 +2,7 @@
 
 An experiment module is one self-contained Python file. It declares the full
 object graph for a run: datasets, model, loss, optimizer, scheduler, strategy,
-tracker, DataLoaders, and checkpoint processor. There is no hidden
+tracker, DataLoaders, and artifact processor. There is no hidden
 global config. Everything a run needs is built in one place, so `train`, `eval`,
 and MLflow all see the same setup.
 
@@ -45,7 +45,7 @@ Every field is declared on the dataclass:
 | `strategy` | owns the training step: loss, optimizer, scheduler, grad accumulation |
 | `tracker` | computes/logs epoch metrics |
 | `train_loader`, `val_loader` | plain torch DataLoaders over your datasets |
-| `checkpoints` | `CheckpointProcessor` (MLflow store, local, or S3) |
+| `checkpoints` | `ArtifactProcessor` (MLflow alone, or a composite of S3 and MLflow) |
 | `epochs` | absolute final epoch; the loop runs from `start_epoch` through `epochs` inclusive |
 | `eval_interval`, `checkpoint_interval` | cadence against the absolute epoch number |
 
@@ -53,7 +53,8 @@ Runtime concerns stay out of the module where possible. `build()` receives:
 
 - `RunContext` - `device`, `compile_mode`, `fullgraph`, plus a transitional `dtype`
   fallback for experiments not yet on `NumericsConfig`
-- `Env` - tracking URI, artifact location, and source config
+- `Env` - tracking URI, artifact URI (`mlflow://` or
+  `s3://<bucket>[/<prefix>]`), and source config
 
 Dataset location is machine-level and arrives through `env.source`. Call
 `build_default_source_backend(env).get_source(name)` to resolve a staged
@@ -84,9 +85,11 @@ shape:
    stream context (use `nullcontext()` on CPU), accumulation steps,
    `examples_per_epoch=len(train_dataset)`, and `numerics=NUMERICS`.
 7. **DataLoaders.** Plain `torch.utils.data.DataLoader`s.
-8. **Checkpoint processor.** Typically
-   `MlflowCheckpointProcessor(artifact_loc=env.artifact_loc,
-   tracking_uri=env.tracking_uri, experiment_name=experiment_name)`.
+8. **Artifact processor stack.** Build it explicitly in `build()`. Use
+   `MLflowArtifactProcessor` alone when `env.artifact_uri` is `mlflow://`, or a
+   `CompositeArtifactProcessor` of `S3ArtifactProcessor` and
+   `MLflowArtifactProcessor` when it is `s3://`. The S3 endpoint, region, and
+   path style come from `[source.s3]`. There is no TOML backend selector.
 9. Return the `Experiment`.
 
 Code: src/neurogen/experiments/
@@ -105,11 +108,37 @@ experiment_name = "My-experiment-v1"
 # Experiment module: <package>/experiments/my_experiment.py
 from <package>.config.my_experiment import *
 
+from neurogen.training.checkpointing import (
+    CompositeArtifactProcessor,
+    MLflowArtifactProcessor,
+    S3ArtifactProcessor,
+)
+
 NUMERICS = NumericsConfig(
     dtype="bf16",
     # matmul_fp32_precision="tf32",
     # allow_bf16_reduced_precision_reduction=False,
 )
+
+def _checkpoints(env, experiment_name):
+    mlflow = MLflowArtifactProcessor(
+        tracking_uri=env.tracking_uri,
+        experiment_name=experiment_name,
+        max_object_bytes=512 * 1024**2,
+    )
+    if env.artifact_uri == "mlflow://":
+        return mlflow
+    s3 = env.source["s3"]
+    return CompositeArtifactProcessor(processors=(
+        S3ArtifactProcessor(
+            artifact_uri=env.artifact_uri,
+            endpoint_url=s3["endpoint_url"],
+            region=s3.get("region", "auto"),
+            path_style=s3.get("path_style", True),
+            local_cache_bytes=20 * 1024**3,
+        ),
+        mlflow,
+    ))
 
 def build(runtime, env):
     device, dtype = runtime.device, NUMERICS.torch_dtype
@@ -142,14 +171,19 @@ def build(runtime, env):
         tracker=tracker,
         train_loader=DataLoader(train_ds, ...),
         val_loader=DataLoader(val_ds, ...),
-        checkpoints=MlflowCheckpointProcessor(
-            artifact_loc=env.artifact_loc,
-            tracking_uri=env.tracking_uri,
-            experiment_name=experiment_name,
-        ),
+        checkpoints=_checkpoints(env, experiment_name),
         epochs=8, eval_interval=1, checkpoint_interval=2,
     )
 ```
+
+The stack is explicit. The experiment chooses the order and whether MLflow is
+present; machine settings choose the endpoint and credentials. A composite
+write fans out to every processor that accepts the object. A read tries them
+in order and logs which one served it. `MLflowArtifactProcessor` accepts a
+checkpoint only at or below `max_object_bytes`, 512 MiB in this example, and
+always accepts small named artifacts. A run whose checkpoint is larger than
+that limit needs the S3 processor. See
+[training.md#artifact-processors](training.md#artifact-processors).
 
 ## Existing examples
 
@@ -193,13 +227,16 @@ config module; the experiment imports it from there.
 
 ## Eval and experiment files
 
-When you train, the checkpoint store keeps a copy of the experiment module as
-the `experiment.py` artifact. `eval --run-id ...` downloads that file and loads
-it with `load_experiment_from_path`, rebuilding the exact configuration used at
-training time. Consequence: after changing an experiment module mid-project,
-old runs still evaluate correctly against their original config, but new fields
-read by old files must keep working. Keep modules backward compatible or accept
-that eval of old runs uses their frozen copy.
+When you train, the artifact processor stack keeps a copy of the experiment
+module as the `experiment.py` artifact. `eval --run-id ...` downloads that file
+and loads it with `load_experiment_from_path`, rebuilding the exact
+configuration used at training time. Train also records the run's artifact URI
+in `config_override.py`. Eval uses `--artifact-uri` when supplied, otherwise the
+recorded URI, and fails when neither exists. It never silently defaults to
+MLflow. Consequence: after changing an experiment module mid-project, old runs
+still evaluate correctly against their original config, but new fields read by
+old files must keep working. Keep modules backward compatible or accept that
+eval of old runs uses their frozen copy.
 
 Code: src/neurogen/config/loader.py, src/neurogen/training/pipeline/eval.py
 
@@ -210,4 +247,5 @@ Code: src/neurogen/config/loader.py, src/neurogen/training/pipeline/eval.py
 - [ ] `SUBSAMPLE` passed into dataset configs
 - [ ] Pad token id / embedding dims match the preprocessed source
 - [ ] Tracker matches loss and task type
+- [ ] Artifact processor stack built explicitly, with the S3 identity from `[source.s3]`
 - [ ] `examples_per_epoch` set from the actual train dataset length
