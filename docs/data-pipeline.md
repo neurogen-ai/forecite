@@ -97,6 +97,56 @@ deletes the named cache's staging files and IPC cache, keeps staging that a
 remaining cache still references, and never deletes remote objects. See
 [apps.md#cache](apps.md#cache).
 
+### Uploading data to S3
+
+`neurogen` writes artifacts and checkpoints to S3, but it does not write
+datasets. No app uploads a dataset, and `cache remove` never deletes remote
+objects. Upload the parquet files with a separate tool before pointing a
+dataset `loc` at the prefix.
+
+`rclone` suits a large dataset. It uploads many files in parallel, retries a
+failed file, skips files that already arrived, and adjusts the provider-specific
+behaviour from the remote's `provider` setting. Configure a remote with
+`rclone config` as shown in
+[MLflow-Cloud.md](MLflow-Cloud.md#option-b-rclone-sync-recommended-for-automation),
+then copy the parts:
+
+```bash
+rclone copy ./parts r2:bucket/datasets/<name> \
+  --transfers 8 --checkers 16 \
+  --s3-chunk-size 64M --s3-upload-concurrency 8 \
+  --progress
+```
+
+`--s3-chunk-size` sets the multipart part size. S3-compatible stores require at
+least 5 MiB for every part except the last, and 64 MiB is a safe default for R2
+and MinIO.
+
+The AWS CLI reaches the same endpoint:
+
+```bash
+export AWS_ACCESS_KEY_ID=...
+export AWS_SECRET_ACCESS_KEY=...
+aws s3 cp ./parts s3://bucket/datasets/<name>/ --recursive \
+  --endpoint-url https://<account>.r2.cloudflarestorage.com \
+  --region auto
+```
+
+The endpoint and `--region auto` match the `[source.s3]` values, and both tools
+use the same AWS credential chain. Add `--checksum-algorithm CRC32` if the AWS
+CLI reports a checksum error, because some S3-compatible stores reject its newer
+default.
+
+An upload is not atomic. A stage lists every `*.parquet` object under
+the prefix when the run starts, so an interrupted or concurrent upload can be
+staged and read as a complete dataset. Upload into a temporary prefix and copy
+to the final prefix after the last part lands, or keep the dataset `loc` off the
+live prefix until the upload finishes.
+
+Re-uploading a part with different bytes changes its size or ETag. The next
+stage downloads it again, and the dataset IPC cache misses on the changed
+`source_stamp`.
+
 ## Preprocess pipeline
 
 The pipeline is described by an ordered tuple of step specs:
