@@ -3,7 +3,17 @@ from pathlib import Path
 
 import typer
 
-from neurogen.apps import cache, deploy, describe, engineer, eval, init, train, tune
+from neurogen.apps import (
+    cache,
+    deploy,
+    describe,
+    engineer,
+    eval,
+    image,
+    init,
+    train,
+    tune,
+)
 from neurogen.apps.preprocess import main as preprocess_main
 from neurogen.config.loader import resolve_experiment, resolve_experiment_name
 from neurogen.project import ensure_importable, resolve_project, set_project_override
@@ -19,6 +29,7 @@ app.command(name="deploy")(deploy.main)
 app.add_typer(engineer, name="engineer")
 app.add_typer(eval, name="eval")
 app.add_typer(cache, name="cache")
+app.add_typer(image, name="image")
 # app.add_typer(chat, name="chat")
 app.add_typer(train, name="train")
 app.add_typer(tune, name="tune")

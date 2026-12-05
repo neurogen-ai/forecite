@@ -1,0 +1,498 @@
+"""``neurogen image build`` CLI tests (0.13.0).
+
+The resolver and context writer are faked so these tests pin the CLI surface:
+project discovery, the ``[image]`` settings preamble, every option, the
+``--env``/``--label`` merging precedence, tag handling, and the summary the
+command echoes. The real plan, resolver, and context behaviour is covered by
+``tests/test_image_plan.py``, ``tests/test_image_resolve.py``, and
+``tests/test_image_context.py``.
+"""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner, Result
+
+from neurogen import __version__
+from neurogen.cli import app as cli_app
+from neurogen.image.plan import (
+    FrameworkSource,
+    ImagePlan,
+    ProjectSource,
+    RequirementSource,
+    TorchSpec,
+)
+
+runner = CliRunner()
+
+# ``neurogen.apps`` exports the Typer app as ``image``; import the module to
+# reach the resolver and context writer the CLI calls.
+image = importlib.import_module("neurogen.apps.image")
+
+PROJECT_NAME = "demo"
+PROJECT_VERSION = "0.1.0"
+
+MISSING_PROJECT = (
+    "neurogen image build requires a project. Run it inside a project (one "
+    "with neurogen.toml or a [tool.neurogen] pyproject table), or pass the "
+    "root --project option."
+)
+
+PYPROJECT = """\
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "demo"
+version = "0.1.0"
+dependencies = ["requests==2.32.3"]
+
+[tool.neurogen]
+package = "demo"
+experiments = "demo.experiments"
+"""
+
+NEUROGEN_TOML = """\
+[project]
+package = "demo"
+experiments = "demo.experiments"
+"""
+
+CONFIG_WITHOUT_IMAGE = """\
+[env]
+tracking_uri = "sqlite:///mlflow.db"
+"""
+
+CONFIG_WITH_IMAGE = """\
+[image]
+base_image = "python:3.12-slim"
+python_version = "3.12"
+platform = "linux/amd64"
+torch_version = "2.6.0+cu124"
+torch_index_url = "https://download.pytorch.org/whl/cu124"
+apt_packages = ["git"]
+
+[image.env]
+LOG_LEVEL = "info"
+SHARED = "section"
+
+[image.labels]
+"org.opencontainers.image.source" = "https://example.invalid/project"
+SHARED = "section"
+"""
+
+
+def _write_project(root: Path, *, config: str = CONFIG_WITH_IMAGE) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    (root / "neurogen.toml").write_text(NEUROGEN_TOML, encoding="utf-8")
+    package = root / "demo"
+    package.mkdir(exist_ok=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (root / "config.toml").write_text(config, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A minimal project with an ``[image]`` section, as the CLI cwd."""
+    root = _write_project(tmp_path / "demo")
+    monkeypatch.chdir(root)
+    return root
+
+
+def _plan(
+    *, torch: TorchSpec | None = None, platform: str = "linux/amd64"
+) -> ImagePlan:
+    return ImagePlan(
+        framework=FrameworkSource(
+            kind="pypi",
+            version=__version__,
+            requirement=f"neurogen=={__version__}",
+        ),
+        project=ProjectSource(
+            name=PROJECT_NAME,
+            version=PROJECT_VERSION,
+            root=Path("/project"),
+            wheel=Path(f"/wheels/{PROJECT_NAME}-{PROJECT_VERSION}-py3-none-any.whl"),
+        ),
+        python_version="3.12",
+        base_image="python:3.12-slim",
+        platform=platform,
+        torch=torch,
+        requirements=RequirementSource(
+            kind="generated", entries=("requests==2.32.3",)
+        ),
+        env={"NEUROGEN_IMAGE_FORMAT": "1"},
+        labels={"org.opencontainers.image.title": PROJECT_NAME},
+    )
+
+
+def _install_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    plan: ImagePlan | None = None,
+    resolve_calls: list[dict[str, object]] | None = None,
+) -> dict[str, dict[str, object]]:
+    """Fake the resolver and the context writer, recording their arguments."""
+    resolved = plan or _plan()
+    calls: dict[str, dict[str, object]] = {}
+
+    def fake_resolve(config: object, **kwargs: object) -> ImagePlan:
+        calls["resolve"] = {"config": config, **kwargs}
+        if resolve_calls is not None:
+            resolve_calls.append(calls["resolve"])
+        return resolved
+
+    def fake_write(plan_arg: ImagePlan, **kwargs: object) -> Path:
+        calls["write"] = {"plan": plan_arg, **kwargs}
+        return kwargs["output"]  # type: ignore[return-value]
+
+    monkeypatch.setattr(image, "resolve_image_plan", fake_resolve)
+    monkeypatch.setattr(image, "write_image_context", fake_write)
+    return calls
+
+
+def _invoke(*args: str) -> Result:
+    return runner.invoke(cli_app, ["image", "build", *args])
+
+
+# --- registration ----------------------------------------------------------
+
+
+def test_image_command_is_registered() -> None:
+    result = runner.invoke(cli_app, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "image" in result.output
+
+
+def test_bare_image_prints_help() -> None:
+    result = runner.invoke(cli_app, ["image"])
+    assert "Usage" in result.output
+    assert "build" in result.output
+
+
+# --- project and settings preamble ----------------------------------------
+
+
+def test_build_outside_a_project_fails_before_resolving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    resolve_calls: list[dict[str, object]] = []
+    calls = _install_fakes(monkeypatch, resolve_calls=resolve_calls)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code != 0
+    assert "requires a project" in result.output
+    assert not resolve_calls
+    assert "resolve" not in calls
+    assert "write" not in calls
+
+
+def test_build_fails_without_an_image_section(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _write_project(tmp_path / "demo", config=CONFIG_WITHOUT_IMAGE)
+    monkeypatch.chdir(root)
+    resolve_calls: list[dict[str, object]] = []
+    _install_fakes(monkeypatch, resolve_calls=resolve_calls)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code != 0
+    assert "[image]" in result.output
+    assert "resolve_image_plan" not in result.output
+    assert not resolve_calls
+
+
+def test_build_succeeds_with_an_image_section(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+    output = tmp_path / "out"
+
+    result = _invoke("--output", str(output))
+
+    assert result.exit_code == 0, result.output
+    assert calls["resolve"]["config"].base_image == "python:3.12-slim"
+    assert calls["write"]["output"] == output
+
+
+# --- option plumbing -------------------------------------------------------
+
+
+def test_every_flag_reaches_the_resolved_config(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output",
+        str(tmp_path / "out"),
+        "--python",
+        "3.13",
+        "--base-image",
+        "python:3.13-slim",
+        "--torch",
+        "2.7.0+cu128",
+        "--torch-index-url",
+        "https://download.pytorch.org/whl/cu128",
+        "--platform",
+        "linux/arm64",
+        "--apt-package",
+        "build-essential",
+        "--env",
+        "LOG_LEVEL=debug",
+        "--env",
+        "SHARED=cli",
+        "--label",
+        "SHARED=cli-label",
+    )
+
+    assert result.exit_code == 0, result.output
+    config = calls["resolve"]["config"]
+    assert config.python_version == "3.13"
+    assert config.base_image == "python:3.13-slim"
+    assert config.torch_version == "2.7.0+cu128"
+    assert config.torch_index_url == "https://download.pytorch.org/whl/cu128"
+    assert config.platform == "linux/arm64"
+    # --apt-package replaces the section list instead of extending it.
+    assert config.apt_packages == ("build-essential",)
+    # --env/--label merge with the section, the CLI winning on a shared key.
+    assert config.env == {"LOG_LEVEL": "debug", "SHARED": "cli"}
+    assert config.labels == {
+        "org.opencontainers.image.source": "https://example.invalid/project",
+        "SHARED": "cli-label",
+    }
+
+
+def test_section_values_survive_without_overrides(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    config = calls["resolve"]["config"]
+    assert config.python_version == "3.12"
+    assert config.torch_version == "2.6.0+cu124"
+    assert config.apt_packages == ("git",)
+    assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
+
+
+def test_explicit_wheels_and_requirements_are_forwarded(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+    framework_wheel = tmp_path / "wheels" / "neurogen-0.13.0-py3-none-any.whl"
+    project_wheel = tmp_path / "wheels" / "demo-0.1.0-py3-none-any.whl"
+    requirements = tmp_path / "requirements.txt"
+
+    result = _invoke(
+        "--output",
+        str(tmp_path / "out"),
+        "--framework-wheel",
+        str(framework_wheel),
+        "--project-wheel",
+        str(project_wheel),
+        "--requirements",
+        str(requirements),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls["resolve"]["framework_wheel"] == framework_wheel
+    assert calls["resolve"]["project_wheel"] == project_wheel
+    assert calls["resolve"]["requirements"] == requirements
+    assert calls["resolve"]["framework"] == "auto"
+
+
+def test_force_is_forwarded_to_the_context_writer(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    assert _invoke("--output", str(tmp_path / "out")).exit_code == 0
+    assert calls["write"]["force"] is False
+
+    result = _invoke("--output", str(tmp_path / "out"), "--force")
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["force"] is True
+
+
+def test_env_without_an_equals_sign_is_a_usage_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"), "--env", "NOVALUE")
+
+    assert result.exit_code != 0
+    assert "--env expects KEY=VALUE, got 'NOVALUE'" in result.output
+
+
+def test_label_without_an_equals_sign_is_a_usage_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"), "--label", "NOVALUE")
+
+    assert result.exit_code != 0
+    assert "--label expects KEY=VALUE, got 'NOVALUE'" in result.output
+
+
+def test_env_with_an_empty_key_is_a_usage_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"), "--env", "=value")
+
+    assert result.exit_code != 0
+    assert "non-empty KEY" in result.output
+
+
+# --- tags ------------------------------------------------------------------
+
+
+def test_default_tag_uses_the_generated_reference(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    reference = f"{PROJECT_NAME}-image:{__version__}-py3.12"
+    assert calls["write"]["reference"] == reference
+
+
+def test_prefix_tag_keeps_the_generated_tag(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output",
+        str(tmp_path / "out"),
+        "--tag",
+        "registry.example.com/team/demo",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["reference"] == (
+        f"registry.example.com/team/demo/{PROJECT_NAME}-image:"
+        f"{__version__}-py3.12"
+    )
+
+
+def test_exact_tag_is_used_verbatim(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output",
+        str(tmp_path / "out"),
+        "--tag",
+        "registry.example.com/team/demo:custom",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["reference"] == "registry.example.com/team/demo:custom"
+
+
+def test_registry_host_with_a_port_is_an_exact_reference(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output", str(tmp_path / "out"), "--tag", "registry.example.com:5000"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["reference"] == "registry.example.com:5000"
+
+
+def test_torch_tag_carries_the_accelerator(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(
+        monkeypatch,
+        plan=_plan(
+            torch=TorchSpec(
+                "2.6.0+cu124", "https://download.pytorch.org/whl/cu124"
+            )
+        ),
+    )
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["reference"] == (
+        f"{PROJECT_NAME}-image:{__version__}-py3.12-torch2.6.0-cu124"
+    )
+
+
+# --- summary ---------------------------------------------------------------
+
+
+def test_success_echoes_the_reference_and_build_line(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+    output = tmp_path / "out"
+
+    result = _invoke("--output", str(output))
+
+    assert result.exit_code == 0, result.output
+    reference = f"{PROJECT_NAME}-image:{__version__}-py3.12"
+    assert f"image: {reference}" in result.output
+    assert f"docker build -t {reference} {output}/context" in result.output
+    assert "secret check: ok" in result.output
+    assert "framework: source=pypi" in result.output
+    assert f"project: name={PROJECT_NAME} version={PROJECT_VERSION}" in (
+        result.output
+    )
+    assert "requirements: source=generated entries=1" in result.output
+    assert f"manifest: {output}/image.manifest.json" in result.output
+
+
+def test_help_documents_the_tag_forms() -> None:
+    result = runner.invoke(cli_app, ["image", "build", "--help"])
+
+    assert result.exit_code == 0, result.output
+    for option in (
+        "--output",
+        "--framework",
+        "--framework-wheel",
+        "--project-wheel",
+        "--requirements",
+        "--python",
+        "--base-image",
+        "--torch",
+        "--torch-index-url",
+        "--platform",
+        "--apt-package",
+        "--env",
+        "--label",
+        "--tag",
+        "--force",
+    ):
+        assert option in result.output
+    assert "exact reference" in result.output
+
+
+def test_image_sub_app_is_the_package_export() -> None:
+    from neurogen.apps import image as exported
+
+    assert exported is image.app

@@ -52,7 +52,8 @@ from neurogen.image.wheels import (
 )
 from neurogen.project import Project
 
-_MISSING_PROJECT = (
+#: Project discovery failure shared with the CLI app.
+MISSING_PROJECT = (
     "neurogen image build requires a project. Run it inside a project (one "
     "with neurogen.toml or a [tool.neurogen] pyproject table), or pass the "
     "root --project option."
@@ -280,7 +281,7 @@ def resolve_image_plan(
     check that ran; no line carries an env or label value.
     """
     if project is None:
-        raise ValueError(_MISSING_PROJECT)
+        raise ValueError(MISSING_PROJECT)
     if framework != "auto":
         raise ValueError(
             f"--framework expects 'auto', got {framework!r}; pass "
@@ -384,4 +385,4 @@ def resolve_image_plan(
     return plan
 
 
-__all__ = ["resolve_image_plan"]
+__all__ = ["MISSING_PROJECT", "resolve_image_plan"]

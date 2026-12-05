@@ -6,6 +6,18 @@ shells out to ``python -m build`` and building a dependency closure reads
 project manifests; neither imports the Modal SDK or the training stack.
 """
 
+from neurogen.image.context import (
+    CONTEXT_DIR,
+    MANIFEST_NAME,
+    render_manifest,
+    write_image_context,
+)
+from neurogen.image.dockerfile import (
+    DOCKERIGNORE,
+    INSTALL_ORDER,
+    render_dockerfile,
+    render_dockerignore,
+)
 from neurogen.image.build import (
     ProjectWheels,
     build_local_dependency_wheels,
@@ -44,6 +56,7 @@ from neurogen.image.plan import (
     image_tag,
     torch_pin,
 )
+from neurogen.image.resolve import MISSING_PROJECT, resolve_image_plan
 from neurogen.image.wheels import (
     WheelMetadata,
     build_wheel,
@@ -56,14 +69,19 @@ from neurogen.image.wheels import (
 
 __all__ = [
     "BUILTIN_APP_NAME",
+    "CONTEXT_DIR",
     "DEFAULT_PLATFORM",
+    "DOCKERIGNORE",
     "FRAMEWORK_VERSION_ENV",
     "IMAGE_FORMAT",
     "IMAGE_FORMAT_ENV",
+    "INSTALL_ORDER",
     "FrameworkSource",
     "ImageConfig",
     "ImagePlan",
     "LocalDependency",
+    "MANIFEST_NAME",
+    "MISSING_PROJECT",
     "ProjectManifest",
     "ProjectSource",
     "ProjectWheels",
@@ -88,7 +106,11 @@ __all__ = [
     "image_tag",
     "normalize_distribution",
     "read_project_manifest",
+    "render_dockerfile",
+    "render_dockerignore",
+    "render_manifest",
     "resolve_app_name",
+    "resolve_image_plan",
     "read_wheel_metadata",
     "requirement_name",
     "stage_project_wheel",
@@ -96,4 +118,5 @@ __all__ = [
     "wheel_contains_package",
     "wheel_sha256",
     "wheel_version",
+    "write_image_context",
 ]

@@ -1,0 +1,284 @@
+"""``neurogen image build``: write a portable Docker build context.
+
+The command resolves the project (or the root ``--project``), reads the
+``[image]`` machine-settings section, applies the CLI overrides, and renders
+the context and manifest from the resulting plan. It never invokes a builder
+and never pushes: the output root holds everything ``docker build`` needs.
+
+Import-light on purpose: the standard library, typer, and the import-light
+``neurogen.project``, ``neurogen.config.env``, and ``neurogen.image`` modules,
+so ``import neurogen.cli`` stays free of ``modal``, ``docker``, and the
+training stack.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import tempfile
+from logging import getLogger
+from pathlib import Path
+
+import typer
+
+from neurogen.config.env import load_env_for_ctx
+from neurogen.image.context import MANIFEST_NAME, write_image_context
+from neurogen.image.plan import (
+    ImageConfig,
+    ImagePlan,
+    check_image_secrets,
+    image_config_from_section,
+    image_reference,
+)
+from neurogen.image.resolve import MISSING_PROJECT, resolve_image_plan
+from neurogen.project import resolve_project
+
+logger = getLogger(__name__)
+
+app = typer.Typer(
+    pretty_exceptions_enable=False,
+    no_args_is_help=True,
+)
+
+
+def _parse_pairs(name: str, values: list[str]) -> dict[str, str]:
+    """Parse repeatable ``--<name> KEY=VALUE`` options.
+
+    Later occurrences win, so a value passed twice uses the last one. An empty
+    key or a missing ``=`` is a usage error naming the option.
+    """
+    parsed: dict[str, str] = {}
+    for value in values:
+        key, separator, item = value.partition("=")
+        if not separator:
+            raise typer.BadParameter(
+                f"--{name} expects KEY=VALUE, got {value!r}"
+            )
+        if not key:
+            raise typer.BadParameter(
+                f"--{name} expects KEY=VALUE with a non-empty KEY, got "
+                f"{value!r}"
+            )
+        parsed[key] = item
+    return parsed
+
+
+def _apply_overrides(
+    config: ImageConfig,
+    *,
+    python_version: str | None,
+    base_image: str | None,
+    torch_version: str | None,
+    torch_index_url: str | None,
+    platform: str | None,
+    apt_packages: list[str],
+    env: dict[str, str],
+    labels: dict[str, str],
+) -> ImageConfig:
+    """Return ``config`` with the CLI scalars, lists, and tables applied.
+
+    A CLI scalar replaces the section value only when the flag was supplied.
+    ``--apt-package`` replaces the section list when supplied, while ``--env``
+    and ``--label`` merge key by key with the CLI winning.
+    """
+    changes: dict[str, object] = {}
+    if python_version is not None:
+        changes["python_version"] = python_version
+    if base_image is not None:
+        changes["base_image"] = base_image
+    if torch_version is not None:
+        changes["torch_version"] = torch_version
+    if torch_index_url is not None:
+        changes["torch_index_url"] = torch_index_url
+    if platform is not None:
+        changes["platform"] = platform
+    if apt_packages:
+        changes["apt_packages"] = tuple(apt_packages)
+    if env:
+        changes["env"] = {**config.env, **env}
+    if labels:
+        changes["labels"] = {**config.labels, **labels}
+    return dataclasses.replace(config, **changes) if changes else config
+
+
+def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
+    """Return the build summary lines echoed after a successful write.
+
+    One ``key: value`` line per resolved input, then the output paths and the
+    exact ``docker build`` line the context is meant for.
+    """
+    framework = plan.framework
+    project = plan.project
+    requirements = plan.requirements
+    framework_wheel = framework.wheel.name if framework.wheel else "-"
+    project_wheel = project.wheel.name if project.wheel else "-"
+    requirements_detail = (
+        "none"
+        if requirements is None
+        else f"source={requirements.kind} entries={len(requirements.entries)}"
+    )
+    return [
+        (
+            f"framework: source={framework.kind} version={framework.version} "
+            f"wheel={framework_wheel}"
+        ),
+        (
+            f"project: name={project.name} version={project.version} "
+            f"wheel={project_wheel}"
+        ),
+        f"requirements: {requirements_detail}",
+        f"image: {reference}",
+        f"platform: {plan.platform}",
+        "secret check: ok",
+        f"output: {output}",
+        f"manifest: {output / MANIFEST_NAME}",
+        f"docker build -t {reference} {output / 'context'}",
+    ]
+
+
+@app.command(name="build")
+def build(
+    ctx: typer.Context,
+    output: Path = typer.Option(
+        ...,
+        "--output",
+        "-o",
+        help="Output root for the build context and manifest",
+    ),
+    framework: str = typer.Option(
+        "auto",
+        "--framework",
+        help="Framework source: 'auto' builds a local checkout wheel or uses "
+        "the running version from PyPI",
+    ),
+    framework_wheel: Path | None = typer.Option(
+        None,
+        "--framework-wheel",
+        help="Use this prebuilt neurogen wheel instead of --framework auto",
+    ),
+    project_wheel: Path | None = typer.Option(
+        None,
+        "--project-wheel",
+        help="Install this prebuilt project wheel instead of building one "
+        "from the resolved project root",
+    ),
+    requirements: Path | None = typer.Option(
+        None,
+        "--requirements",
+        help="Replace the requirements generated from pyproject.toml with "
+        "this file",
+    ),
+    python_version: str | None = typer.Option(
+        None,
+        "--python",
+        help="Image Python version, for example 3.12 (overrides "
+        "\\[image].python_version)",
+    ),
+    base_image: str | None = typer.Option(
+        None,
+        "--base-image",
+        help="Base image reference (overrides \\[image].base_image)",
+    ),
+    torch_version: str | None = typer.Option(
+        None,
+        "--torch",
+        help="Torch version pin, for example 2.6.0+cu124 (overrides "
+        "\\[image].torch_version)",
+    ),
+    torch_index_url: str | None = typer.Option(
+        None,
+        "--torch-index-url",
+        help="Torch wheel index for the pin (overrides "
+        "\\[image].torch_index_url)",
+    ),
+    platform: str | None = typer.Option(
+        None,
+        "--platform",
+        help="Target platform, for example linux/amd64 or linux/arm64 "
+        "(overrides \\[image].platform)",
+    ),
+    apt_packages: list[str] = typer.Option(
+        [],
+        "--apt-package",
+        help="Extra apt package; repeat to add several. Replaces the "
+        "\\[image].apt_packages list when supplied",
+    ),
+    env: list[str] = typer.Option(
+        [],
+        "--env",
+        help="Image env KEY=VALUE; repeat to add several. Merges with "
+        "\\[image.env] and wins on a shared key",
+    ),
+    labels: list[str] = typer.Option(
+        [],
+        "--label",
+        help="Image label KEY=VALUE; repeat to add several. Merges with "
+        "\\[image.labels] and wins on a shared key",
+    ),
+    tag: str = typer.Option(
+        "",
+        "--tag",
+        help="Repository prefix, or an exact repo:tag reference when the last "
+        "path segment contains ':' (so a registry host with a port and no "
+        "repository is used as the exact reference). Anything else is a "
+        "repository prefix",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Replace a non-empty output root",
+    ),
+) -> None:
+    """Write a Docker build context and manifest for the resolved project."""
+    project = resolve_project()
+    if project is None:
+        raise typer.BadParameter(MISSING_PROJECT)
+
+    try:
+        machine_env = load_env_for_ctx(ctx.find_root().obj)
+        config = image_config_from_section(machine_env.image)
+        config = _apply_overrides(
+            config,
+            python_version=python_version,
+            base_image=base_image,
+            torch_version=torch_version,
+            torch_index_url=torch_index_url,
+            platform=platform,
+            apt_packages=apt_packages,
+            env=_parse_pairs("env", env),
+            labels=_parse_pairs("label", labels),
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    with tempfile.TemporaryDirectory(prefix="neurogen-image-") as tmp:
+        work_dir = Path(tmp)
+        try:
+            plan = resolve_image_plan(
+                config,
+                project=project,
+                framework=framework,
+                framework_wheel=framework_wheel,
+                project_wheel=project_wheel,
+                requirements=requirements,
+                work_dir=work_dir,
+                logger=logger,
+            )
+            reference = image_reference(plan, tag)
+            env_names, label_names = check_image_secrets(plan)
+            output = write_image_context(
+                plan,
+                reference=reference,
+                output=output,
+                force=force,
+                env_names=env_names,
+                label_names=label_names,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+
+        for line in _summary(plan, reference, output):
+            typer.echo(line)
+
+
+if __name__ == "__main__":
+    app()

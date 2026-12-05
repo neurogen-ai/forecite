@@ -206,6 +206,31 @@ class TestMachineSettingsIsImportLight:
         assert result.stdout.strip() == "[]"
 
 
+class TestImageCliIsImportLight:
+    def test_image_build_help_loads_no_builder_modules(self) -> None:
+        """``neurogen image`` renders a build context itself; it must not
+        import a container builder, a provider SDK, or the training stack at
+        CLI import/help time."""
+        probe = (
+            "import sys\n"
+            "from typer.testing import CliRunner\n"
+            "import neurogen.cli as main\n"
+            "result = CliRunner().invoke(\n"
+            "    main.app, ['image', 'build', '--help']\n"
+            ")\n"
+            "assert result.exit_code == 0, result.output\n"
+            "forbidden = {\n"
+            "    'torch', 'transformers', 'mlflow', 'seaborn', 'sklearn',\n"
+            "    'modal', 'docker',\n"
+            "} & set(sys.modules)\n"
+            "print(sorted(forbidden))\n"
+            "assert not forbidden, forbidden\n"
+        )
+        result = _run_probe(probe)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
 class TestGetTypeHintsGuard:
     def test_steps_coerce_resolves_stringified_annotations(self) -> None:
         """The one live get_type_hints call
