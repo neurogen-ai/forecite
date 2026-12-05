@@ -314,17 +314,39 @@ email you allowed in Step 8b, then you should see the MLflow UI.
 
 ## Step 10: Configure neurogen
 
-In your project, edit `config.toml`:
+In your project, edit `config.toml`. The MLflow server keeps metadata on the
+VPS; `artifact_uri` decides where checkpoints and mirrored small artifacts go.
 
 ```toml
 [env]
 tracking_uri = "https://mlflow.yourdomain.com"
-# artifact_loc stays local; Modal runs log to this server and store artifacts in R2
+artifact_uri = "s3://citef-mlflow-artifacts/neurogen"
+
+[source.s3]
+endpoint_url = "https://<account-id>.r2.cloudflarestorage.com"
+region = "auto"
+path_style = true
+staging_dir = "/workspace/data-staging"
 ```
 
-The `artifact_loc` in `[env]` is still used for the `LocalCheckpointProcessor`
-when running locally. When running on Modal, artifacts go to R2 via the
-`MlflowCheckpointProcessor`.
+`artifact_uri = "mlflow://"` keeps artifacts in the MLflow server's artifact
+root, which Step 5 sets to R2. `artifact_uri = "s3://..."` writes checkpoints
+and mirrored small artifacts directly to R2, while MLflow still tracks runs and
+serves metadata. Direct S3 needs the standard AWS credential variables in the
+process that runs train or eval. `[source.s3]` also stages `s3://` dataset
+locations; credentials never go in `config.toml`.
+
+A rented container can receive the same `[env]`, `[source]`, and
+`[runtime.modal]` tables as one document instead of a project file:
+
+```console
+neurogen --settings s3://my-config/config.toml -e neurogen:rhlm train -s smoke
+```
+
+`--settings` accepts a local path, `file://`, `http(s)://`, `s3://`, or
+`mlflow://<run_id>/<artifact_path>` and replaces the project `config.toml`.
+`--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved before an `mlflow://`
+settings source, which fails without one.
 
 ---
 
@@ -348,7 +370,10 @@ For local runs, put the same `CF_ACCESS_CLIENT_ID` and
 loader reads that file, and the CF Access runtime hook sends the headers.
 
 Modal attaches the repo-root `.env` as well when the file exists. The Cloudflare
-Access service token can therefore live only there, with no Modal secret.
+Access service token can therefore live only there, with no Modal secret. When
+`artifact_uri` is `s3://`, the AWS credential variables in this secret are what
+`S3ArtifactProcessor` reads. The endpoint comes from `[source.s3].endpoint_url`,
+not from `MLFLOW_S3_ENDPOINT_URL`.
 
 Code: src/neurogen/config/credentials.py,
 src/neurogen/runtime/mlflow_cf_access.py
@@ -399,8 +424,10 @@ should land in R2.
 
 ### Check R2
 
-In the Cloudflare dashboard, open **R2**, then `citef-mlflow-artifacts`. You
-should see artifact paths like `<experiment-id>/<run-id>/artifacts/...`.
+In the Cloudflare dashboard, open **R2**, then `citef-mlflow-artifacts`. An
+MLflow artifact root shows paths like
+`<experiment-id>/<run-id>/artifacts/...`. A direct `artifact_uri = "s3://..."`
+run writes `<artifact-prefix>/<experiment-id>/<run-id>/<name>`.
 
 ---
 
@@ -443,17 +470,19 @@ gigabytes. R2 remains a good home for three reasons.
 
 - Storage is cheap (~$0.015/GB/month).
 - There are **no egress fees** from R2.
-- It is S3-compatible, so MLflow handles it natively.
+- It is S3-compatible, so both MLflow and the S3 artifact processor can use it.
 
-However, uploading a 100 GB checkpoint through `mlflow.log_artifact` may be
-slow. If that becomes a bottleneck, a future optimization is:
+`MLflowArtifactProcessor` has a byte limit and declines checkpoint-sized
+objects above it. The default is 100 MiB; the builtin experiments raise it to
+512 MiB. A checkpoint larger than the experiment's limit is not mirrored to
+MLflow. To keep large checkpoints durable, set
+`artifact_uri = "s3://<bucket>[/<prefix>]"` rather than `mlflow://`. The S3
+processor saves each checkpoint locally first, uploads it, and keeps a per-run
+local cache under `local_cache_bytes`, 20 GiB by default. An experiment that
+deliberately wants MLflow checkpoints must raise `max_object_bytes` in its
+processor construction.
 
-1. Save the latest checkpoint to the Modal `checkpoint_volume` for fast
-   in-run resume.
-2. Sync it to R2 asynchronously as the durable archive.
-
-For now, with small models, R2 as the canonical artifact store is the simplest
-and cheapest path.
+With small models, the MLflow artifact root on R2 remains the simplest path.
 
 ---
 
@@ -468,13 +497,20 @@ and cheapest path.
 
 ### Artifacts fail to upload to R2
 
-- Verify `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`.
+- For the MLflow artifact root, verify `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`,
+  and `R2_SECRET_ACCESS_KEY`, and that `MLFLOW_ARTIFACT_ROOT` names the bucket.
+- For a direct `artifact_uri = "s3://..."`, verify
+  `[source.s3].endpoint_url`, the bucket in the URI, and that the running
+  process has `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 - Ensure the R2 token has **Object Read & Write** permission.
-- Check that the bucket name in `MLFLOW_ARTIFACT_ROOT` matches exactly.
 
 ### MLflow UI shows runs but no artifacts
 
-- Confirm `MLFLOW_ARTIFACT_ROOT` is set to `s3://citef-mlflow-artifacts/`.
+- With `artifact_uri = "s3://..."`, checkpoints and mirrored small artifacts
+  live in R2 under `<artifact-prefix>/<experiment-id>/<run-id>/`, not in the
+  MLflow artifact root. This is expected.
+- With `artifact_uri = "mlflow://"`, confirm `MLFLOW_ARTIFACT_ROOT` is set to
+  `s3://citef-mlflow-artifacts/`.
 - Check R2 directly in the Cloudflare dashboard to confirm the upload path.
 
 ### Database errors
