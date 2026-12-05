@@ -1,13 +1,15 @@
 # Modal runtime
 
 The Modal runtime runs a job in a remote GPU container instead of the local
-process. The project `config.toml` is the source of every Modal setting, and
+process. The project `config.toml`, or a machine settings document supplied
+with the root `--settings` option, is the source of every Modal setting, and
 `neurogen deploy` packages the project into the deployed image.
 
 ## Settings
 
-`[runtime.modal]` in the project `config.toml` holds the modal settings. The
-table lists the keys, the default, and which apps read each one.
+`[runtime.modal]` in the project `config.toml`, or in a `--settings` document,
+holds the modal settings. The table lists the keys, the default, and which apps
+read each one.
 
 | Key | Used by | Default | Purpose |
 | --- | --- | --- | --- |
@@ -23,7 +25,7 @@ table lists the keys, the default, and which apps read each one.
 | `python_version` | both | `3.12` | Interpreter of the Modal image |
 | `timeout` | train/eval | `86400` | Container timeout in seconds |
 | `staged_volume` | both | `openalex-staged` | Volume holding the staged datasets |
-| `checkpoint_volume` | train/eval | none | Scratch volume for checkpoints |
+| `checkpoint_volume` | train/eval | none | Scratch volume for the per-run local checkpoint cache |
 | `raw_volume` | none | `openalex-raw` | Declared only; no code path reads it |
 | `tracking_uri` | both | none | MLflow override; empty inherits `[env].tracking_uri` |
 | `secrets` | both | empty list | Modal secret names attached to the container |
@@ -68,6 +70,56 @@ there.
 unknown key.
 
 Code: src/neurogen/config/env.py, src/neurogen/runtime/modal_runtime.py
+
+## Machine settings and artifacts
+
+The root `--settings <spec>` option accepts a local path, `file://`,
+`http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. The document is
+TOML with the same `[env]`, `[source]`, `[runtime]`, and `[models]` tables as
+`config.toml`. It replaces the project document instead of merging with it, so
+a rented container does not need a project file on disk. `--tracking-uri` or
+`MLFLOW_TRACKING_URI` is resolved before an `mlflow://` settings source; without
+one the command fails before any fetch.
+
+`[env].artifact_uri` selects the artifact destination. `mlflow://` uses the
+MLflow server addressed by `tracking_uri`; `s3://<bucket>[/<prefix>]` writes
+checkpoints and mirrored small artifacts directly to S3-compatible storage.
+A bare `http(s)://` artifact URI is rejected with guidance to use
+`--tracking-uri`. Cloudflare R2 is addressed as `s3://` with the endpoint and
+region below, not as a separate `r2://` scheme.
+
+```toml
+[env]
+tracking_uri = "https://mlflow.example.com"
+artifact_uri = "s3://citef-mlflow-artifacts/neurogen"
+
+[source.s3]
+endpoint_url = "https://<account-id>.r2.cloudflarestorage.com"
+region = "auto"
+path_style = true
+staging_dir = "/workspace/data-staging"
+
+[runtime.modal]
+staged_volume = "openalex-staged"
+checkpoint_volume = "cf-checkpoints"
+secrets = ["mlflow-creds"]
+```
+
+```console
+neurogen --settings s3://my-config/machine.toml -e neurogen:rhlm train -s smoke --runtime modal
+```
+
+Credentials stay in the environment. The S3 transport uses the standard AWS
+credential chain, the `mlflow://` source uses `MLFLOW_TRACKING_URI`, and Modal
+secrets are named in `[runtime.modal].secrets`. No secret belongs in the
+settings document.
+
+`MLflowArtifactProcessor` declines checkpoint-sized objects above its byte
+limit, 100 MiB by default; the builtin experiments raise it to 512 MiB. Small
+artifacts such as `experiment.py` and `config_override.py` are always accepted
+by MLflow, so an S3 run still has an MLflow mirror for them. A checkpoint above
+the limit is not mirrored. The `checkpoint_volume` holds the per-run local S3
+checkpoint cache and other in-container scratch; it is not the canonical store.
 
 ## Deploy the project image
 
@@ -114,8 +166,7 @@ Each build input is copied with `add_local_file(copy=True)` before pip installs
 it. No project source tree is copied and no project `config.toml` is baked in.
 The project wheel contains only files declared by the project packaging
 configuration, so missing package data fails at dataset or experiment import
-time, not silently at image build time. A generic Docker or OCI artifact is
-planned for 0.11.0.
+time, not silently at image build time.
 
 Code: src/neurogen/apps/deploy.py, src/neurogen/image/
 
@@ -163,8 +214,10 @@ and eval mount it. It is not auto-created, so create it once with
 `modal volume create <label>` before dispatch. `[source.modal].volume` must
 equal `[runtime.modal].staged_volume`, or dispatch fails.
 
-The checkpoint volume holds in-container scratch for `torch.save` and the
-artifacts that go to MLflow. It is created on demand.
+The checkpoint volume holds the per-run local checkpoint cache used by
+`S3ArtifactProcessor` and other in-container scratch for `torch.save`. It is
+created on demand and is not the canonical artifact store; the destination is
+`[env].artifact_uri`.
 
 The `embedders` volume holds the embedder `cache_dir`. It is created on
 demand.
