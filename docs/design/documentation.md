@@ -116,8 +116,9 @@ Rules for the README:
   README tree.
 - Each section ends at a link to its reference page. No section restates a
   reference table in full.
-- The Documentation section links the index and the changelog only. The index
-  owns the list of individual pages.
+- The Documentation section links the index, the changelog, and the current
+  open release record. The index owns the list of individual pages and the
+  archived release history.
 - **No planned features.** Agents writing the README or `docs/` must not
   mention planned or future features. Forward-looking work belongs in
   `plans/features/` and `plans/releases/`.
@@ -215,9 +216,12 @@ Record: [plans/releases/archive/0.7.0.md](plans/releases/archive/0.7.0.md)
   and migration detail belong here.
 - Before archiving, reconcile the record with the shipped code. The archive move
   is not a substitute for correcting facts that changed during implementation.
-- At the cut, move the record to `archive/`, update the CHANGELOG link, update
-  the README current-release link, and check that every breaking change and
-  known limit in the record has a CHANGELOG line.
+- At the cut, move the record to `archive/`, update the CHANGELOG link, point
+  the README current-release link at the next open record in `plans/releases/`,
+  update the index's open-record link to `plans/releases/<next-version>.md`,
+  update its latest-archive link to `plans/releases/archive/<version>.md`, and
+  check that every breaking change and known limit in the record has a
+  CHANGELOG line.
 - The CHANGELOG summarises the record. The record keeps the rationale. Do not
   copy the record into the CHANGELOG.
 
