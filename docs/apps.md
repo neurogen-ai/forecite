@@ -28,9 +28,14 @@ resolver as `--config`, and replaces the project `config.toml` rather than
 merging with it. `--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved first; an
 `mlflow://` settings source without either fails before any fetch.
 
-`train` and `eval` do not take source flags. Experiments resolve their dataset
-location from `env.source` (`[source].default` plus its config section), so
-dataset identity lives in the experiment file and location in the environment.
+`train` and `eval` do not take source flags. An experiment resolves its
+dataset location from the dataset `loc` in its config through
+`resolve_dataset_source`: a bare name or `local:<name>` reads
+`[source.local].base_dir`, while `s3://<bucket>[/<prefix>]` stages the remote
+prefix. `[source].default` chooses the backend only for the non-dataset
+data-pipeline apps; it does not override a dataset `loc`. The dataset name and
+location live in the experiment config; the local root and S3 transport
+identity live in the environment.
 
 Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
 

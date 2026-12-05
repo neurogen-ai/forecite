@@ -56,9 +56,16 @@ Runtime concerns stay out of the module where possible. `build()` receives:
 - `Env` - tracking URI, artifact URI (`mlflow://` or
   `s3://<bucket>[/<prefix>]`), and source config
 
-Dataset location is machine-level and arrives through `env.source`. Call
-`build_default_source_backend(env).get_source(name)` to resolve a staged
-dataset by name; the dataset *name* itself stays in the experiment file.
+Dataset resolution also arrives through `env.source`, but the dataset `loc`
+wins over `[source].default`. Call
+`resolve_dataset_source(loc, env, max_workers=..., retries=...,
+disk_reserve=...)` from `neurogen.data.sources`: a bare name or
+`local:<name>` resolves under `[source.local].base_dir`, and
+`s3://<bucket>[/<prefix>]` stages the remote prefix. The dataset *loc* stays in
+the experiment config. Per-run staging tuning (`max_workers`, `retries`,
+`disk_reserve`) is a run parameter there too, logged with the run; it is not a
+machine setting. `build_default_source_backend(env)` remains the selector for
+non-dataset data-pipeline apps.
 
 Code: src/neurogen/config/experiment.py, src/neurogen/config/env.py
 
@@ -104,10 +111,12 @@ targets `autocast_dtype` independently of the compute `dtype`.
 ```python
 # Instance config: <package>/config/my_experiment.py
 experiment_name = "My-experiment-v1"
+dataset_loc = "my-dataset"  # or "s3://<bucket>/<prefix>"
 
 # Experiment module: <package>/experiments/my_experiment.py
 from <package>.config.my_experiment import *
 
+from neurogen.data.sources import resolve_dataset_source
 from neurogen.training.checkpointing import (
     CompositeArtifactProcessor,
     MLflowArtifactProcessor,
@@ -144,7 +153,7 @@ def build(runtime, env):
     device, dtype = runtime.device, NUMERICS.torch_dtype
     subsample = SUBSAMPLE
 
-    source = build_default_source_backend(env).get_source(_SOURCE_NAME)
+    source = resolve_dataset_source(dataset_loc, env)
     train_ds = TextScalarDataset(config=train_config, source=source)  # config: train split
     val_ds = TextScalarDataset(config=val_config, source=source)      # config: val split
 

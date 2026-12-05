@@ -210,9 +210,14 @@ src/neurogen/runtime/modal_runtime.py, src/neurogen/config/loader.py
 ## Volumes
 
 The staged volume is the data source. Data apps read and write it, and train
-and eval mount it. It is not auto-created, so create it once with
-`modal volume create <label>` before dispatch. `[source.modal].volume` must
-equal `[runtime.modal].staged_volume`, or dispatch fails.
+and eval mount it at `/modal/<staged_volume>`. In a train or eval container
+`container_env` copies `[source.local]` and rebinds its `base_dir` to that
+mount, so a bare or `local:<name>` dataset location resolves under the staged
+volume; `s3://` locations still stage through `[source.s3]`. The mapping is
+applied to the wire copy only, never to the caller's `Env`. The volume is not
+auto-created, so create it once with `modal volume create <label>` before
+dispatch. `[source.modal].volume` must equal
+`[runtime.modal].staged_volume`, or dispatch fails.
 
 The checkpoint volume holds the per-run local checkpoint cache used by
 `S3ArtifactProcessor` and other in-container scratch for `torch.save`. It is
