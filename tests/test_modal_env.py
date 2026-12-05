@@ -6,11 +6,14 @@ the optional ``modal`` package installed.
 
 from __future__ import annotations
 
+import copy
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from neurogen.config.env import Env, ModalRuntimeConfig
+from neurogen.data.sources import LocalDataSource, resolve_dataset_source
+from neurogen.data.sources.s3 import S3SourceBackend
 from neurogen.runtime.modal_env import (
     assert_no_paths,
     container_env,
@@ -30,7 +33,10 @@ def _env(tracking_uri: str = "http://127.0.0.1:5000") -> Env:
         runtime={},
         source={
             "default": "local",
-            "local": {"base_dir": "/tmp/data"},
+            "local": {
+                "base_dir": "/tmp/data",
+                "dataset_cache": "/tmp/data-cache",
+            },
             "s3": {
                 "endpoint_url": "https://objects.example.invalid",
                 "region": "auto",
@@ -98,7 +104,10 @@ def test_container_env_switches_source_backend_to_modal() -> None:
 
 def test_container_env_preserves_other_source_sections() -> None:
     env = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
-    assert env.source["local"] == {"base_dir": "/tmp/data"}
+    assert env.source["local"] == {
+        "base_dir": "/modal/openalex-staged",
+        "dataset_cache": "/tmp/data-cache",
+    }
     assert env.source["s3"] == {
         "endpoint_url": "https://objects.example.invalid",
         "region": "auto",
@@ -111,6 +120,125 @@ def test_container_env_respects_custom_volume_labels() -> None:
     cfg = _cfg(staged_volume="my-stage", checkpoint_volume="my-cp")
     env = container_env(_env(), cfg, tracking_uri="http://mlflow:5000")
     assert env.source["modal"]["volume"] == "my-stage"
+    assert env.source["local"] == {
+        "base_dir": "/modal/my-stage",
+        "dataset_cache": "/tmp/data-cache",
+    }
+
+
+def test_container_env_does_not_mutate_the_caller_env() -> None:
+    env = _env()
+    before = copy.deepcopy(env.source)
+
+    container = container_env(env, _cfg(), tracking_uri="http://mlflow:5000")
+
+    assert env.source == before
+    assert env.source["default"] == "local"
+    assert env.source["local"]["base_dir"] == "/tmp/data"
+    assert container.source is not env.source
+
+
+def _mount_exists(monkeypatch: pytest.MonkeyPatch, mount: str) -> None:
+    """Treat ``mount`` as the mounted staged volume for ``LocalSourceBackend``."""
+    original = Path.exists
+
+    def exists(self: Path) -> bool:
+        return str(self) == mount or original(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+
+
+def test_container_env_resolves_bare_dataset_names_on_the_staged_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = _cfg()
+    mount = f"/modal/{cfg.staged_volume}"
+    _mount_exists(monkeypatch, mount)
+    container = container_env(_env(), cfg, tracking_uri="http://mlflow:5000")
+
+    source = resolve_dataset_source("example-tokenised", container)
+
+    assert isinstance(source, LocalDataSource)
+    assert source.backend == "local"
+    assert source.resolve() == Path(mount) / "example-tokenised"
+
+
+def test_container_env_resolves_local_prefix_dataset_names_on_the_staged_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = _cfg()
+    mount = f"/modal/{cfg.staged_volume}"
+    _mount_exists(monkeypatch, mount)
+    container = container_env(_env(), cfg, tracking_uri="http://mlflow:5000")
+
+    source = resolve_dataset_source("local:example-tokenised", container)
+
+    assert isinstance(source, LocalDataSource)
+    assert source.backend == "local"
+    assert source.resolve() == Path(mount) / "example-tokenised"
+
+
+def test_container_env_leaves_s3_dataset_locations_on_the_s3_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, object]] = []
+    sentinel = object()
+
+    def fake_get_source(self: S3SourceBackend, name: str) -> object:
+        seen.append(
+            {
+                "name": name,
+                "max_workers": self.max_workers,
+                "retries": self.retries,
+            }
+        )
+        return sentinel
+
+    monkeypatch.setattr(S3SourceBackend, "get_source", fake_get_source)
+    container = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
+
+    source = resolve_dataset_source(
+        "s3://bucket/prefix",
+        container,
+        max_workers=7,
+        retries=2,
+    )
+
+    assert source is sentinel
+    assert seen == [{"name": "s3://bucket/prefix", "max_workers": 7, "retries": 2}]
+
+
+def test_container_env_wire_payload_carries_no_pathlib_values() -> None:
+    container = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
+
+    assert isinstance(container.source["local"]["base_dir"], str)
+    assert_no_paths(wire_env(container))
+
+
+def test_train_and_eval_dispatch_both_use_container_env() -> None:
+    import ast
+
+    import neurogen
+
+    source = (
+        Path(neurogen.__file__).parent / "runtime" / "modal_runtime.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    dispatched = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in {
+            "run_train",
+            "run_eval",
+        }:
+            dispatched[node.name] = [
+                call.func.id
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+            ]
+    assert set(dispatched) == {"run_train", "run_eval"}
+    for name, calls in dispatched.items():
+        assert "container_env" in calls, name
 
 
 def test_wire_env_is_the_identity_for_a_string_artifact_uri() -> None:

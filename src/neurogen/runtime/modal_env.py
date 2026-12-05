@@ -69,11 +69,17 @@ def remote_tracking_uri(env: Env, cfg: ModalRuntimeConfig) -> str:
 def container_env(env: Env, cfg: ModalRuntimeConfig, tracking_uri: str) -> Env:
     """Map the job Env onto the modal volume mounts.
 
-    The source default flips to the Modal backend so experiment ``build``
-    resolves datasets against the staged volume, while every other ``[source]``
-    section (notably ``source.s3`` transport identity) survives unchanged. The
-    user-facing ``artifact_uri`` is not repurposed as a local path; the
-    container derives its cache root from the checkpoint volume at entry.
+    The caller's ``Env`` is never mutated: ``source`` is deep-copied first.
+
+    A bare or ``local:`` dataset location stays local (that resolver ignores
+    ``[source].default``), so the copied ``[source.local].base_dir`` is rebound
+    to the container mount ``/modal/<cfg.staged_volume>`` as a plain string;
+    every other ``[source.local]`` key survives. The source default also flips
+    to the Modal backend for non-dataset consumers, while every other
+    ``[source]`` section (notably ``source.s3`` transport identity) survives
+    unchanged. The user-facing ``artifact_uri`` is not repurposed as a local
+    path; the container derives its cache root from the checkpoint volume at
+    entry.
     """
     source = copy.deepcopy(env.source)
     source["default"] = "modal"
@@ -84,6 +90,13 @@ def container_env(env: Env, cfg: ModalRuntimeConfig, tracking_uri: str) -> Env:
         modal_source = dict(modal_source)
     modal_source["volume"] = cfg.staged_volume
     source["modal"] = modal_source
+    local_source = source.get("local")
+    if not isinstance(local_source, dict):
+        local_source = {}
+    else:
+        local_source = dict(local_source)
+    local_source["base_dir"] = f"/modal/{cfg.staged_volume}"
+    source["local"] = local_source
     return replace(env, tracking_uri=tracking_uri, source=source)
 
 
