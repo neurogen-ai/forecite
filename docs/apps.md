@@ -600,7 +600,7 @@ and a missing section fails the export even when the flags supply every value.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--output` / `-o DIR` | required | Exact output root |
+| `--output` / `-o DIR` | `dist/images` | Parent directory for image exports. Each image is written to `<output>/<tag>/` |
 | `--framework` | `auto` | `auto` builds the local checkout wheel when one is found and otherwise installs `neurogen==<running version>` from PyPI. Any other value is rejected, because a prebuilt wheel belongs on `--framework-wheel` |
 | `--framework-wheel PATH` | none | Use a prebuilt framework wheel. Its version must equal the installed `neurogen` version |
 | `--project-wheel PATH` | none | Use a prebuilt project wheel instead of building one from the project root. It is checked against `pyproject.toml` and the package named in the project marker |
@@ -614,7 +614,7 @@ and a missing section fails the export even when the flags supply every value.
 | `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
 | `--label KEY=VALUE` | none | Image label, repeatable. Merges with `[image.labels]` and wins on a shared key |
 | `--tag REF` | none | Repository prefix, or an exact `repo:tag` reference |
-| `--force` | off | Replace a non-empty output root |
+| `--force` | off | Replace a non-empty image output directory |
 
 A CLI scalar replaces its section value only when the flag is supplied. A
 repeated `--env` or `--label` key uses the last occurrence.
@@ -659,25 +659,33 @@ apt_packages = ["git"]
 
 ### Output
 
-`--output` is the exact output root, and one invocation writes one image
-variant. A non-empty root is refused unless `--force` is passed. The tree is
-staged in a temporary directory beside the root and renamed into place, so a
-failed export leaves any previous root unchanged. The project wheel build runs
-with the project root as its source, so keep the output root outside the
-project or under a directory the build backend ignores, such as `dist/`.
-Otherwise a later export can fail with multiple top-level packages discovered.
+`--output` names the parent directory for the image collection and defaults to
+`dist/images`. One invocation writes one image variant into a directory named
+after its tag. A non-empty image directory is refused unless `--force` is
+passed. The tree is staged in a temporary directory beside the image directory
+and renamed into place, so a failed export leaves the previous image directory
+unchanged. The project wheel build runs with the project root as its source, so
+keep the output parent outside the project or under a directory the build
+backend ignores, such as `dist/`. Otherwise a later export can fail with
+multiple top-level packages discovered.
 
 ```text
 OUT/
-  image.manifest.json
-  context/
-    Dockerfile
-    .dockerignore
-    neurogen-<version>-py3-none-any.whl
-    <project>-<version>-py3-none-any.whl
-    <local-dependency>-<version>-py3-none-any.whl
-    requirements.txt
+  <tag>/
+    image.manifest.json
+    context/
+      Dockerfile
+      .dockerignore
+      neurogen-<version>-py3-none-any.whl
+      <project>-<version>-py3-none-any.whl
+      <local-dependency>-<version>-py3-none-any.whl
+      requirements.txt
 ```
+
+`OUT` defaults to `dist/images`, resolved from the working directory. Different
+tags collect under the same parent, so repeated exports do not overwrite each
+other. The tag is the directory name; an exact `--tag repo:tag` uses its final
+tag component.
 
 The framework wheel is absent when the source is PyPI, and `requirements.txt`
 is present only when the plan has a requirements source. The context never
@@ -687,7 +695,7 @@ the wheels, `requirements.txt`, `.dockerignore`, and `Dockerfile`. The build
 command the output is meant for is:
 
 ```console
-docker build -t <image> OUT/context
+docker build -t <image> OUT/<tag>/context
 ```
 
 The Dockerfile installs the base image, the apt packages, the pinned torch, the
@@ -698,8 +706,8 @@ is `ENTRYPOINT ["neurogen"]` with `CMD ["--help"]`, so a provider command
 supplies the subcommand. Experiments remain baked into the image.
 
 A successful export echoes one line per resolved input, then the reference, the
-platform, the secret check result, the output root, the manifest path, and the
-`docker build` line:
+platform, the secret check result, the image directory, the manifest path, and
+the `docker build` line:
 
 ```text
 framework: source=checkout version=0.13.0 wheel=neurogen-0.13.0-py3-none-any.whl
@@ -708,9 +716,9 @@ requirements: source=generated entries=3
 image: demo-image:0.13.0-py3.12-torch2.6.0-cu124
 platform: linux/amd64
 secret check: ok
-output: dist/app-image
-manifest: dist/app-image/image.manifest.json
-docker build -t demo-image:0.13.0-py3.12-torch2.6.0-cu124 dist/app-image/context
+output: dist/images/0.13.0-py3.12-torch2.6.0-cu124
+manifest: dist/images/0.13.0-py3.12-torch2.6.0-cu124/image.manifest.json
+docker build -t demo-image:0.13.0-py3.12-torch2.6.0-cu124 dist/images/0.13.0-py3.12-torch2.6.0-cu124/context
 ```
 
 ### Requirements
@@ -840,7 +848,7 @@ message is quoted from the code that writes it.
 | `Model reference <ref> is missing a name after scheme` | The reference has a scheme and nothing after the colon. | Add the model or tokeniser name after the colon. |
 | `Unexpected ':' in model name` or `Unexpected ':' in tokeniser name` | The reference holds more than one colon. | Keep one `<scheme>:<name>` separator. |
 | `neurogen image export requires an [image] section in the machine settings document` | The resolved settings document has no `[image]` table, so the image inputs are unresolved. | Add `[image]` with `base_image` and `python_version` to `config.toml`, or point `--settings` at a document that carries the section. |
-| `output root <path> is not empty; pass --force to replace it` | `--output` names a directory that already holds files. | Pass `--force`, or use an empty or new output root. |
+| `output root <path> is not empty; pass --force to replace it` | The selected image directory already holds files. | Pass `--force`, or use a different tag or output parent. |
 | `the image must install the client version: framework wheel <wheel> is neurogen <version> but this client is <version>` | An explicit or checkout framework wheel was built by a different `neurogen` version than the running client. | Rebuild the wheel from the installed checkout, or install the matching `neurogen` client. |
 | `requirements entry <entry> is a local path; image builds need index requirements such as 'polars==1.38.1'` | A requirements source carries a local path, an editable install, a direct reference, or a git revision without a full commit SHA. | Pin the entry to an index version. Local dependency wheels are built from `pyproject.toml` and installed separately. |
 | `image env and label keys must not carry credentials; rename or drop: [...]` | A `[image.env]` or `[image.labels]` name ends in `_TOKEN`, `_SECRET`, `_PASSWORD`, or `_KEY`, or starts with `AWS_`, and carries a value. | Move the credential to the environment or a provider secret, and keep only non-secret names in the image. |

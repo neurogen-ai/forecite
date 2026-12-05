@@ -227,7 +227,20 @@ def test_build_succeeds_with_an_image_section(
 
     assert result.exit_code == 0, result.output
     assert calls["resolve"]["config"].base_image == "python:3.12-slim"
-    assert calls["write"]["output"] == output
+    assert calls["write"]["output"] == output / f"{__version__}-py3.12"
+
+
+def test_output_defaults_to_dist_images(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke()
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["output"] == (
+        Path("dist/images") / f"{__version__}-py3.12"
+    )
 
 
 def test_invalid_python_override_is_rejected_before_writing(
@@ -452,6 +465,9 @@ def test_prefix_tag_keeps_the_generated_tag(
         f"registry.example.com/team/demo/{PROJECT_NAME}-image:"
         f"{__version__}-py3.12"
     )
+    assert calls["write"]["output"] == (
+        tmp_path / "out" / f"{__version__}-py3.12"
+    )
 
 
 def test_exact_tag_is_used_verbatim(
@@ -468,6 +484,23 @@ def test_exact_tag_is_used_verbatim(
 
     assert result.exit_code == 0, result.output
     assert calls["write"]["reference"] == "registry.example.com/team/demo:custom"
+    assert calls["write"]["output"] == tmp_path / "out" / "custom"
+
+
+def test_an_unsafe_exact_tag_cannot_escape_the_output_parent(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output",
+        str(tmp_path / "out"),
+        "--tag",
+        "registry.example.com/team/demo:..",
+    )
+
+    assert result.exit_code != 0
+    assert "cannot be used as an output directory" in result.output
 
 
 def test_registry_host_with_a_port_is_an_exact_reference(
@@ -481,6 +514,7 @@ def test_registry_host_with_a_port_is_an_exact_reference(
 
     assert result.exit_code == 0, result.output
     assert calls["write"]["reference"] == "registry.example.com:5000"
+    assert calls["write"]["output"] == tmp_path / "out" / "5000"
 
 
 def test_torch_tag_carries_the_accelerator(
@@ -515,16 +549,19 @@ def test_success_echoes_the_reference_and_build_line(
     result = _invoke("--output", str(output))
 
     assert result.exit_code == 0, result.output
-    reference = f"{PROJECT_NAME}-image:{__version__}-py3.12"
+    tag = f"{__version__}-py3.12"
+    reference = f"{PROJECT_NAME}-image:{tag}"
+    image_output = output / tag
     assert f"image: {reference}" in result.output
-    assert f"docker build -t {reference} {output}/context" in result.output
+    assert f"docker build -t {reference} {image_output}/context" in result.output
     assert "secret check: ok" in result.output
     assert "framework: source=pypi" in result.output
     assert f"project: name={PROJECT_NAME} version={PROJECT_VERSION}" in (
         result.output
     )
     assert "requirements: source=generated entries=1" in result.output
-    assert f"manifest: {output}/image.manifest.json" in result.output
+    assert f"output: {image_output}" in result.output
+    assert f"manifest: {image_output}/image.manifest.json" in result.output
 
 
 def test_help_documents_the_tag_forms() -> None:
@@ -549,7 +586,8 @@ def test_help_documents_the_tag_forms() -> None:
         "--force",
     ):
         assert option in result.output
-    assert "exact reference" in result.output
+    help_text = " ".join(result.output.replace("│", " ").split())
+    assert "exact reference" in help_text
 
 
 def test_image_sub_app_is_the_package_export() -> None:

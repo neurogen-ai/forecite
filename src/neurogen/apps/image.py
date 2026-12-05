@@ -3,7 +3,8 @@
 The command resolves the project (or the root ``--project``), reads the
 ``[image]`` machine-settings section, applies the CLI overrides, and renders
 the context and manifest from the resulting plan. It never invokes a builder
-and never pushes: the output root holds everything ``docker build`` needs.
+and never pushes: the image output directory holds everything ``docker build``
+needs.
 
 Import-light on purpose: the standard library, typer, and the import-light
 ``neurogen.project``, ``neurogen.config.env``, and ``neurogen.image`` modules,
@@ -21,7 +22,12 @@ from pathlib import Path
 import typer
 
 from neurogen.config.env import load_env_for_ctx
-from neurogen.image.context import MANIFEST_NAME, write_image_context
+from neurogen.image.context import (
+    DEFAULT_OUTPUT_PARENT,
+    MANIFEST_NAME,
+    image_output_directory,
+    write_image_context,
+)
 from neurogen.image.plan import (
     ImageConfig,
     ImagePlan,
@@ -139,10 +145,12 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
 def export(
     ctx: typer.Context,
     output: Path = typer.Option(
-        ...,
+        DEFAULT_OUTPUT_PARENT,
         "--output",
         "-o",
-        help="Output root for the build context and manifest",
+        show_default=True,
+        help="Parent directory for image exports; each image is written to "
+        "<output>/<tag>",
     ),
     framework: str = typer.Option(
         "auto",
@@ -225,7 +233,7 @@ def export(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Replace a non-empty output root",
+        help="Replace a non-empty image output directory",
     ),
 ) -> None:
     """Export a Docker build context and manifest for the resolved project."""
@@ -265,10 +273,11 @@ def export(
             )
             reference = image_reference(plan, tag)
             env_names, label_names = check_image_secrets(plan)
-            output = write_image_context(
+            image_output = image_output_directory(output, reference)
+            image_output = write_image_context(
                 plan,
                 reference=reference,
-                output=output,
+                output=image_output,
                 force=force,
                 env_names=env_names,
                 label_names=label_names,
@@ -276,7 +285,7 @@ def export(
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
 
-        for line in _summary(plan, reference, output):
+        for line in _summary(plan, reference, image_output):
             typer.echo(line)
 
 

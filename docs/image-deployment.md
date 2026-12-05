@@ -13,14 +13,17 @@ context exists.
 
 ## Build and push
 
-Build from the `context/` directory, not from the output root:
+Build from the `context/` directory, not from the image output directory:
 
 ```console
-neurogen image export --output dist/app-image
-docker build -t <image> dist/app-image/context
+neurogen image export
+docker build -t <image> dist/images/<tag>/context
 docker login <registry>
 docker push <image>
 ```
+
+The export parent defaults to `dist/images`, and `<tag>` is the generated or
+custom tag. Pass `--output` to collect exports under a different parent.
 
 Check the architecture before pushing. `[image].platform` selects the target,
 and a platform other than `linux/amd64` adds its architecture to the generated
@@ -74,7 +77,7 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
    `base_image` and `python_version` is enough:
 
    ```console
-   neurogen image export --output dist/app-image \
+   neurogen image export \
      --python 3.12 \
      --torch 2.6.0+cu124 \
      --torch-index-url https://download.pytorch.org/whl/cu124
@@ -85,7 +88,8 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
 2. Build the image from the context:
 
    ```console
-   docker build -t registry.example.com/team/demo-image:0.13.0-py3.12-torch2.6.0-cu124 dist/app-image/context
+   docker build -t registry.example.com/team/demo-image:0.13.0-py3.12-torch2.6.0-cu124 \
+     dist/images/0.13.0-py3.12-torch2.6.0-cu124/context
    ```
 
 3. Push the image to a registry the Vast host can pull from:

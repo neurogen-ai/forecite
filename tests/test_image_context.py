@@ -20,6 +20,7 @@ from neurogen.image import context as context_module
 from neurogen.image.context import (
     CONTEXT_DIR,
     MANIFEST_NAME,
+    image_output_directory,
     render_manifest,
     write_image_context,
 )
@@ -123,6 +124,22 @@ def _dirs(root: Path) -> set[str]:
 
 
 # --- output tree -----------------------------------------------------------
+
+
+def test_image_output_directory_uses_the_tag_as_the_leaf() -> None:
+    parent = Path("dist/images")
+
+    assert image_output_directory(parent, REFERENCE) == (
+        parent / "0.13.0-py3.12-torch2.6.0-cu124"
+    )
+    assert image_output_directory(
+        parent, "registry.example.com/team/demo:custom"
+    ) == parent / "custom"
+
+
+def test_image_output_directory_rejects_an_unsafe_tag() -> None:
+    with pytest.raises(ValueError, match="cannot be used as an output directory"):
+        image_output_directory(Path("dist/images"), "demo-image:..")
 
 
 def test_writer_returns_the_output_root_and_builds_the_tree(

@@ -1,10 +1,11 @@
 """Write the image build context and its manifest for ``neurogen image export``.
 
-The output root holds ``image.manifest.json`` next to a ``context/`` directory
-with the ``Dockerfile``, the fixed ``.dockerignore``, the wheels, and the
-requirements file when the plan carries one. The root is staged in a sibling
-temporary directory and renamed into place, and the manifest is written last,
-so a failed write never leaves a partial root claiming a complete build.
+The image output directory holds ``image.manifest.json`` next to a
+``context/`` directory with the ``Dockerfile``, the fixed ``.dockerignore``,
+the wheels, and the requirements file when the plan carries one. The root is
+staged in a sibling temporary directory and renamed into place, and the
+manifest is written last, so a failed write never leaves a partial root
+claiming a complete build.
 
 Import-light: the standard library plus value-only plan and wheel helpers at
 module scope, so writing a context never imports the training stack or a
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import tempfile
 import uuid
@@ -33,10 +35,13 @@ from neurogen.image.wheels import wheel_sha256
 CONTEXT_DIR = "context"
 #: Name of the manifest file written next to the context directory.
 MANIFEST_NAME = "image.manifest.json"
+#: Parent directory used when ``--output`` is not supplied.
+DEFAULT_OUTPUT_PARENT = Path("dist/images")
 
 _REQUIREMENTS_NAME = "requirements.txt"
 _FILE_MODE = 0o644
 _DIR_MODE = 0o755
+_SAFE_IMAGE_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
 
 def _requirements_text(plan: ImagePlan) -> str | None:
@@ -188,6 +193,34 @@ def _swap_into_place(staging: Path, output: Path) -> None:
     shutil.rmtree(backup)
 
 
+def image_directory_name(reference: str) -> str:
+    """Return the tag part of ``reference`` as a directory name.
+
+    The tag is the per-image variant key, so exports of different tags collect
+    under the same parent. The tag is restricted to the Docker tag alphabet so
+    a user-supplied exact reference cannot escape the output parent.
+    """
+    last_slash = reference.rfind("/")
+    tag_separator = reference.rfind(":")
+    if tag_separator <= last_slash:
+        raise ValueError(
+            f"image reference {reference!r} cannot be used as an output "
+            "directory; it does not end in a tag"
+        )
+    tag = reference[tag_separator + 1 :]
+    if not _SAFE_IMAGE_TAG.fullmatch(tag):
+        raise ValueError(
+            f"image tag {tag!r} cannot be used as an output directory; use "
+            "letters, digits, '.', '_', or '-'"
+        )
+    return tag
+
+
+def image_output_directory(parent: Path, reference: str) -> Path:
+    """Return the image directory below ``parent`` for ``reference``."""
+    return Path(parent) / image_directory_name(reference)
+
+
 def _check_output_root(output: Path) -> None:
     """Reject an ``--output`` that cannot be staged below the working directory.
 
@@ -258,7 +291,10 @@ def write_image_context(
 
 __all__ = [
     "CONTEXT_DIR",
+    "DEFAULT_OUTPUT_PARENT",
     "MANIFEST_NAME",
+    "image_directory_name",
+    "image_output_directory",
     "render_manifest",
     "write_image_context",
 ]
