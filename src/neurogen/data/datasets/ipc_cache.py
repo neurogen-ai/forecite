@@ -245,19 +245,56 @@ def _remote_source_entries(manifest: Mapping[str, Any]) -> list[list[Any]]:
     ]
 
 
-def _staging_root(file: Path) -> tuple[Path, Any] | None:
-    """The staging directory and manifest that own one staged source file."""
-    from neurogen.data.datasets.staging import (
-        MANIFEST_NAME as STAGING_MANIFEST_NAME,
-        StagingManifest,
-    )
+class _StagingLookup:
+    """Nearest-ancestor staging discovery with memoized manifest reads.
 
-    candidate = file.parent
-    for parent in (candidate, *candidate.parents):
-        manifest = StagingManifest.read(parent / STAGING_MANIFEST_NAME)
-        if manifest is not None:
-            return parent, manifest
-    return None
+    One lookup is shared by a whole cache's source entries. Once a staging
+    directory is found, every later file below it resolves from the known
+    root without reading another manifest, so nested staged subdirectories
+    cost no extra reads. Unsuccessful ancestor probes are memoized too, which
+    keeps the read count proportional to the distinct directories explored
+    rather than to the number of staged objects.
+    """
+
+    def __init__(self) -> None:
+        from neurogen.data.datasets.staging import (
+            MANIFEST_NAME as STAGING_MANIFEST_NAME,
+            StagingManifest,
+        )
+
+        self._manifest_name = STAGING_MANIFEST_NAME
+        self._read = StagingManifest.read
+        self._probed: dict[Path, tuple[Path, Any] | None] = {}
+        self._roots: list[tuple[Path, Any]] = []
+
+    def find(self, file: Path) -> tuple[Path, Any] | None:
+        """Return the nearest staging directory owning ``file``."""
+        parents = file.parent
+        known = [
+            (root, manifest)
+            for root, manifest in self._roots
+            if root == parents or root in parents.parents
+        ]
+        if known:
+            return max(known, key=lambda item: len(item[0].parts))
+
+        found: tuple[Path, Any] | None = None
+        probed: list[Path] = []
+        for parent in (parents, *parents.parents):
+            if parent in self._probed:
+                found = self._probed[parent]
+                break
+            manifest = self._read(parent / self._manifest_name)
+            if manifest is not None:
+                found = (parent, manifest)
+                self._roots.append(found)
+                probed.append(parent)
+                break
+            self._probed[parent] = None
+            probed.append(parent)
+        for parent in probed:
+            self._probed[parent] = found
+        return found
 
 
 def staging_dirs(path: Path) -> list[Path]:
@@ -269,18 +306,25 @@ def staging_dirs(path: Path) -> list[Path]:
     ``[source.s3].staging_dir`` is honoured without consulting machine
     settings.
     """
+    entries = _remote_source_entries(_read_manifest(path))
+    if not entries:
+        return []
+    lookup = _StagingLookup()
     dirs: list[Path] = []
-    for entry in _remote_source_entries(_read_manifest(path)):
-        found = _staging_root(Path(str(entry[0])))
+    for entry in entries:
+        found = lookup.find(Path(str(entry[0])))
         if found is not None and found[0] not in dirs:
             dirs.append(found[0])
     return dirs
 
 
-def _remote_source_identity(path: Path) -> dict[str, str] | None:
+def _remote_source_identity(
+    entries: Sequence[list[Any]],
+) -> dict[str, str] | None:
     """Bucket and prefix of a cache's staging manifest, when discoverable."""
-    for entry in _remote_source_entries(_read_manifest(path)):
-        found = _staging_root(Path(str(entry[0])))
+    lookup = _StagingLookup()
+    for entry in entries:
+        found = lookup.find(Path(str(entry[0])))
         if found is not None:
             manifest = found[1]
             return {"bucket": manifest.bucket, "prefix": manifest.prefix}
@@ -318,7 +362,7 @@ def describe_cache(path: Path) -> dict[str, Any]:
     }
     remote_entries = _remote_source_entries(manifest)
     if remote_entries:
-        entry["remote_source"] = _remote_source_identity(path)
+        entry["remote_source"] = _remote_source_identity(remote_entries)
         entry["staged_size"] = sum(
             int(stamp[1])
             for stamp in remote_entries

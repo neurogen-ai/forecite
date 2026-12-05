@@ -244,15 +244,18 @@ def remove_caches(
         return
 
     selected_paths = {entry["path"] for entry in selected}
+    staging_by_cache = {
+        entry["path"]: staging_dirs(entry["path"]) for entry in entries
+    }
     kept_staging = {
         staging
         for entry in entries
         if entry["path"] not in selected_paths
-        for staging in staging_dirs(entry["path"])
+        for staging in staging_by_cache[entry["path"]]
     }
     staged_dirs: list[Path] = []
     for entry in selected:
-        for staging in staging_dirs(entry["path"]):
+        for staging in staging_by_cache[entry["path"]]:
             if staging not in kept_staging and staging not in staged_dirs:
                 staged_dirs.append(staging)
 

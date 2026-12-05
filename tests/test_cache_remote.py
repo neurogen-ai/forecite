@@ -19,7 +19,13 @@ import pytest
 from typer.testing import CliRunner
 
 from neurogen.apps.cache import app
-from neurogen.data.datasets.ipc_cache import hot_path
+from neurogen.data.datasets.ipc_cache import (
+    EXPERIMENT_ENV_VAR,
+    describe_cache,
+    hot_path,
+    staging_dirs,
+)
+from neurogen.data.datasets.staging import StagingManifest
 from neurogen.data.datasets.text_sequence_dataset import (
     TextSequenceDataset,
     TextSequenceDatasetConfig,
@@ -133,10 +139,20 @@ def _stage(
     name: str,
     loc: str = "s3://bucket/prefix",
     staging: str = "staging",
+    experiment: str | None = None,
 ) -> Path:
-    source = _backend(tmp_path, fake, staging=staging).get_source(loc)
-    TextSequenceDataset(config=_config(name), source=source)
-    return source.resolve()
+    previous = os.environ.get(EXPERIMENT_ENV_VAR)
+    if experiment is not None:
+        os.environ[EXPERIMENT_ENV_VAR] = experiment
+    try:
+        source = _backend(tmp_path, fake, staging=staging).get_source(loc)
+        TextSequenceDataset(config=_config(name), source=source)
+        return source.resolve()
+    finally:
+        if previous is None:
+            os.environ.pop(EXPERIMENT_ENV_VAR, None)
+        else:
+            os.environ[EXPERIMENT_ENV_VAR] = previous
 
 
 @pytest.fixture
@@ -179,6 +195,65 @@ def test_list_reports_remote_identity_staged_size_and_object_count(
     assert "s3://bucket/prefix" in table.output
     assert str(entry["staged_size"]) in table.output
     assert str(entry["object_count"]) in table.output
+
+
+def test_staging_lookup_reads_each_manifest_directory_once(
+    tmp_path: Path, cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging_root = tmp_path / "staging" / "bucket" / "prefix"
+    files: list[Path] = []
+    # The first source entry is deepest so discovery has to probe both nested
+    # directories before finding the staging root; the rest must reuse it.
+    for index in range(40):
+        depth = 2 if index == 0 else index % 3
+        directory = staging_root
+        for level in range(depth):
+            directory = directory / f"nested-{level}"
+        directory.mkdir(parents=True, exist_ok=True)
+        file = directory / f"part-{index}.parquet"
+        file.write_bytes(b"x")
+        files.append(file)
+    StagingManifest(
+        bucket="bucket", prefix="prefix", started_at="2024-01-01T00:00:00Z"
+    ).write(staging_root / "manifest.json")
+
+    cache = hot_path("remote")
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text(
+        json.dumps(
+            {
+                "name": "remote",
+                "experiment": None,
+                "source": [
+                    [str(file), 1, "etag:etag-0"] for file in files
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    original_read = StagingManifest.read
+    reads: list[Path] = []
+
+    def counting_read(cls: type[StagingManifest], path: Path) -> StagingManifest | None:
+        reads.append(path)
+        return original_read(path)
+
+    monkeypatch.setattr(StagingManifest, "read", classmethod(counting_read))
+
+    described = describe_cache(cache)
+    assert described["remote_source"] == {
+        "bucket": "bucket",
+        "prefix": "prefix",
+    }
+    assert described["object_count"] == len(files)
+    assert len(reads) <= 4  # one distinct staging dir plus its probe path
+    assert len(reads) < len(files)
+
+    reads.clear()
+    assert staging_dirs(cache) == [staging_root]
+    assert len(reads) <= 4
+    assert len(reads) < len(files)
 
 
 def test_local_only_cache_keeps_existing_keys(
@@ -343,6 +418,68 @@ def test_remove_deletes_only_the_named_cache_staging(
         "bucket": "bucket",
         "prefix": "two",
     }
+
+
+def test_remove_by_experiment_and_all_cleans_the_selected_staging(
+    tmp_path: Path,
+    cache_dir: Path,
+) -> None:
+    fake = FakeS3(
+        {
+            "one/part.0.parquet": _parquet_bytes(
+                [{"id": 0, "text_bytes": [b"a"]}]
+            ),
+            "two/part.0.parquet": _parquet_bytes(
+                [{"id": 1, "text_bytes": [b"b"]}]
+            ),
+            "three/part.0.parquet": _parquet_bytes(
+                [{"id": 2, "text_bytes": [b"c"]}]
+            ),
+        }
+    )
+    train = _stage(
+        tmp_path,
+        fake,
+        name="train",
+        loc="s3://bucket/one",
+        staging="staging-one",
+        experiment="exp-a",
+    )
+    val = _stage(
+        tmp_path,
+        fake,
+        name="val",
+        loc="s3://bucket/two",
+        staging="staging-two",
+        experiment="exp-a",
+    )
+    other = _stage(
+        tmp_path,
+        fake,
+        name="other",
+        loc="s3://bucket/three",
+        staging="staging-three",
+        experiment="exp-b",
+    )
+
+    by_experiment = runner.invoke(
+        app, ["remove", "--experiment", "exp-a", "--yes"], obj={}
+    )
+
+    assert by_experiment.exit_code == 0, by_experiment.output
+    assert not hot_path("train").exists()
+    assert not hot_path("val").exists()
+    assert hot_path("other").is_dir()
+    assert not train.exists()
+    assert not val.exists()
+    assert other.is_dir()
+
+    remove_all = runner.invoke(app, ["remove", "--all", "--yes"], obj={})
+
+    assert remove_all.exit_code == 0, remove_all.output
+    assert not hot_path("other").exists()
+    assert not other.exists()
+    assert fake.delete_calls == []
 
 
 def test_remove_keeps_shared_staging_while_another_cache_uses_it(
