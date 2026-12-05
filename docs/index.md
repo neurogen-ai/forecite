@@ -17,7 +17,7 @@ serverless GPUs.
    `config.toml`. Builtin modules live in `src/neurogen/experiments/`, and
    project modules live under `<package>/experiments/`. A module declares the
    full object graph for a run: model, datasets, samplers, DataLoader, loss,
-   strategy, tracker, and checkpoint processor, all validated by Pydantic. See
+   strategy, tracker, and artifact processor, all validated by Pydantic. See
    [docs/experiments.md](experiments.md).
 2. The CLI (`src/neurogen/cli.py`) resolves the experiment and dispatches to a
    Typer subcommand:
@@ -30,7 +30,7 @@ serverless GPUs.
    - `tune` - grid sweeps over experiment config values
    - `cache` - list, build, and remove dataset IPC caches
 3. The Engine (`src/neurogen/training/engine.py`) runs the epoch/batch loop,
-   calling into trackers, checkpointing backends, and callbacks.
+   calling into trackers, artifact processors, and callbacks.
 
 Curated public names are exported from `neurogen.api` and, lazily, from
 `neurogen`. Everything else, including the training internals and the model
@@ -46,9 +46,13 @@ files, is internal and may move in a minor release.
    `neurogen train -e builtin_example --name demo --no-gpu`.
 
 The generated `config.toml` holds the MLflow settings under `[env]`. It sets
-`tracking_uri` to `sqlite:///mlflow.db` and `artifact_loc` to `./artifacts`.
+`tracking_uri` to `sqlite:///mlflow.db` and `artifact_uri` to `mlflow://`.
 The run's params and metrics go to that tracking URI, and its artifacts and
-checkpoints go to that directory.
+checkpoints go to the destination selected by `artifact_uri`: the MLflow store
+for `mlflow://`, or S3-compatible object storage for
+`s3://<bucket>[/<prefix>]`. A machine settings document supplied with the root
+`--settings` option replaces the project `config.toml`; it accepts a local
+path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`.
 
 ## Your own data
 
@@ -66,12 +70,13 @@ experiment module at that dataset name. See
 | instance config | The config module an experiment imports for machine-local values such as batch size, learning rate, and the MLflow experiment name. |
 | strategy | The object that runs the training and validation steps for one model, loss, and optimizer. |
 | tracker | The object that buffers step outputs and computes an epoch's metrics. |
-| Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and checkpointing. |
+| Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and artifact processors. |
 | runtime | The backend that executes a job, either in the local process or in a Modal container. |
 | source | A handle that resolves a dataset name to a path the current process can read. |
 | staged dataset | A dataset written to the source location and ready for a run. |
 | IPC cache | Per-column Arrow IPC files that a dataset reuses instead of rescanning the source. |
 | checkpoint | The model, optimizer, scheduler, and RNG state saved at an epoch boundary. |
+| artifact processor | Persists checkpoints and named small artifacts to the destination selected by `[env].artifact_uri`. |
 | MLflow run | One tracked execution, with a run id, holding params, metrics, and artifacts. |
 | reference run | Another run in the same MLflow experiment that supplies an early-stopping baseline. |
 | eval window | A date range of the validation split that eval scores as one pass. |
@@ -84,13 +89,13 @@ experiment module at that dataset name. See
 - `src/neurogen/config/` - Pydantic schemas, env/runtime config, loader, and the shipped default experiment configs
 - `src/neurogen/data/`
   - `datasets/` - custom PyTorch datasets and the Arrow IPC cache
-  - `sources/` - pluggable data sources (local filesystem, Modal volume)
+  - `sources/` - pluggable data sources (local filesystem, Modal volume, S3 staging)
   - `samplers/` - binned and portion-based samplers
   - `preprocess/` - cleaning, tokenisation, embedding steps
   - `pipeline/`, `formaters/` - describe/engineer jobs and value formatting
 - `src/neurogen/experiments/` - the builtin experiments reachable as `neurogen:<name>`
 - `src/neurogen/models/` - model implementations
-- `src/neurogen/training/` - the Engine plus losses, optimizers, schedulers, strategies, metric trackers, and checkpointing
+- `src/neurogen/training/` - the Engine plus losses, optimizers, schedulers, strategies, metric trackers, and artifact processors
 - `src/neurogen/runtime/` - local vs Modal execution backends
 - `src/neurogen/project.py` - project discovery, `config.toml` resolution, importable roots
 - `src/neurogen/utils/` - logging, parquet export, component scanning
@@ -128,7 +133,8 @@ experiment module at that dataset name. See
 
 - [README.md](../README.md) - install and quick start
 - [CHANGELOG.md](../CHANGELOG.md) - user-visible release summaries, newest first
-- [plans/releases/archive/0.11.2.md](../plans/releases/archive/0.11.2.md) - latest release record
+- [plans/releases/0.12.0.md](../plans/releases/0.12.0.md) - current release record, open until the release is cut
+- [plans/releases/archive/0.11.2.md](../plans/releases/archive/0.11.2.md) - latest archived release record
 - [plans/releases/archive/](../plans/releases/archive/) - release records for 0.1.0 through 0.11.2
 - [plans/legacy/legacy-changelog.md](../plans/legacy/legacy-changelog.md) - history before 0.1
 - [plans/features/](../plans/features/) - open feature plans
