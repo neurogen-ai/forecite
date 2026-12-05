@@ -8,11 +8,13 @@ that makes an ``s3://`` dataset location stage before construction.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from botocore import exceptions as botocore_exceptions
 
 from neurogen.config.env import Env
 from neurogen.data.sources import S3DatasetSource, resolve_dataset_source
@@ -53,11 +55,14 @@ class FakeS3:
         self.get_calls: list[str] = []
         self.list_calls: list[str] = []
         self.failures: dict[str, list[BaseException]] = {}
+        self.list_failures: list[BaseException] = []
 
     def list_objects_v2(
         self, *, Bucket: str, Prefix: str, ContinuationToken: str | None = None
     ) -> dict[str, object]:
         self.list_calls.append(Prefix)
+        if self.list_failures:
+            raise self.list_failures.pop(0)
         contents = [
             {
                 "Key": key,
@@ -252,6 +257,126 @@ def test_missing_object_fails_with_its_s3_location(
 
     with pytest.raises(FileNotFoundError, match="prefix/b.parquet"):
         backend.get_source("s3://bucket/prefix")
+
+
+_TRANSPORT_ERRORS = [
+    pytest.param(
+        lambda: botocore_exceptions.EndpointConnectionError(
+            endpoint_url="https://objects.example.invalid"
+        ),
+        id="endpoint-connection",
+    ),
+    pytest.param(
+        lambda: botocore_exceptions.ConnectionClosedError(
+            endpoint_url="https://objects.example.invalid"
+        ),
+        id="connection-closed",
+    ),
+    pytest.param(
+        lambda: botocore_exceptions.IncompleteReadError(
+            actual_bytes=1, expected_bytes=2
+        ),
+        id="incomplete-read",
+    ),
+    pytest.param(
+        lambda: botocore_exceptions.ReadTimeoutError(
+            endpoint_url="https://objects.example.invalid"
+        ),
+        id="read-timeout",
+    ),
+    pytest.param(
+        lambda: botocore_exceptions.ConnectTimeoutError(
+            endpoint_url="https://objects.example.invalid"
+        ),
+        id="connect-timeout",
+    ),
+]
+
+
+@pytest.mark.parametrize("make_error", _TRANSPORT_ERRORS)
+def test_botocore_transport_listing_errors_retry_with_configured_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error
+) -> None:
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    fake.list_failures = [make_error(), make_error()]
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    backend = _backend(tmp_path, fake, retries=2)
+
+    source = backend.get_source("s3://bucket/prefix")
+
+    assert (source.resolve() / "a.parquet").read_bytes() == b"a"
+    assert len(fake.list_calls) == 3
+
+
+@pytest.mark.parametrize("make_error", _TRANSPORT_ERRORS)
+def test_botocore_transport_download_errors_retry_with_configured_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error
+) -> None:
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    fake.failures["prefix/a.parquet"] = [make_error(), make_error()]
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    backend = _backend(tmp_path, fake, retries=2)
+
+    source = backend.get_source("s3://bucket/prefix")
+
+    assert (source.resolve() / "a.parquet").read_bytes() == b"a"
+    assert len(fake.get_calls) == 3
+
+
+def test_exhausted_botocore_retries_reraise_the_original_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = botocore_exceptions.EndpointConnectionError(
+        endpoint_url="https://objects.example.invalid"
+    )
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    fake.failures["prefix/a.parquet"] = [error] * 3
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    backend = _backend(tmp_path, fake, retries=2)
+
+    with pytest.raises(type(error)) as exc_info:
+        backend.get_source("s3://bucket/prefix")
+
+    assert exc_info.value is error
+    assert len(fake.get_calls) == 3
+
+
+def test_access_denied_client_error_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = botocore_exceptions.ClientError(
+        {
+            "Error": {"Code": "AccessDenied", "Message": "denied"},
+            "ResponseMetadata": {"HTTPStatusCode": 403},
+        },
+        "ListObjectsV2",
+    )
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    fake.list_failures = [error]
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    backend = _backend(tmp_path, fake, retries=3)
+
+    with pytest.raises(botocore_exceptions.ClientError) as exc_info:
+        backend.get_source("s3://bucket/prefix")
+
+    assert exc_info.value is error
+    assert len(fake.list_calls) == 1
+
+
+def test_local_disk_full_error_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = OSError(errno.ENOSPC, "No space left on device")
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    fake.failures["prefix/a.parquet"] = [error]
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    backend = _backend(tmp_path, fake, retries=3)
+
+    with pytest.raises(OSError) as exc_info:
+        backend.get_source("s3://bucket/prefix")
+
+    assert exc_info.value is error
+    assert len(fake.get_calls) == 1
 
 
 def test_transient_download_errors_retry_then_succeed(

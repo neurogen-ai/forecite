@@ -15,6 +15,7 @@ complete files and manifest intact.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import shutil
@@ -111,9 +112,35 @@ def _is_missing_object(exc: BaseException) -> bool:
     return code in {"404", "NoSuchKey", "NotFound"} or status == 404
 
 
+_FATAL_DISK_ERRNOS = frozenset(
+    {errno.ENOSPC, errno.EACCES, errno.EROFS, errno.EDQUOT}
+)
+
+
 def _is_transient(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+    if isinstance(exc, OSError):
+        # Local filesystem failures (no space, permissions, read-only, quota)
+        # are not transport problems and retrying them only delays the error.
+        if exc.errno in _FATAL_DISK_ERRNOS:
+            return False
         return not isinstance(exc, (FileNotFoundError, NotADirectoryError))
+    try:
+        from botocore import exceptions as botocore_exceptions
+    except ImportError:  # pragma: no cover - boto3 is a hard dependency
+        botocore_exceptions = None
+    if botocore_exceptions is not None and isinstance(
+        exc,
+        (
+            botocore_exceptions.EndpointConnectionError,
+            botocore_exceptions.ConnectionClosedError,
+            botocore_exceptions.IncompleteReadError,
+            botocore_exceptions.ReadTimeoutError,
+            botocore_exceptions.ConnectTimeoutError,
+        ),
+    ):
+        # botocore transport failures are not OSError subclasses, so they need
+        # an explicit classification for the bounded retry paths.
+        return True
     response = getattr(exc, "response", None)
     if not isinstance(response, dict):
         return False

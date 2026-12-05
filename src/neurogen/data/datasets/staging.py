@@ -17,7 +17,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 MANIFEST_NAME = "manifest.json"
 REMOTE_SUBDIR = "remote"
@@ -237,10 +237,3 @@ def human_bytes(size: int) -> str:
             return f"{value:.1f} {unit}"
         value /= 1024
     return f"{value:.1f} GiB"
-
-
-def object_identities(
-    objects: Sequence[StagedObject],
-) -> dict[Path, StagedObject]:
-    """Mapping form used by callers that already hold a list of entries."""
-    return {entry.staged_path: entry for entry in objects if entry.complete}
