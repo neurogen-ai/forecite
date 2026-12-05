@@ -159,6 +159,7 @@ def _invoke_tune(
     launches: list[dict],
     *,
     extra_args: list[str] | None = None,
+    root_args: list[str] | None = None,
     returncode: int = 0,
     expect_cwd: Path | None = None,
 ) -> str:
@@ -180,7 +181,7 @@ def _invoke_tune(
 
     monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake_create_run)
     monkeypatch.setattr("subprocess.run", fake_run)
-    args = ["-e", "rhae", "tune"] + list(extra_args or [])
+    args = list(root_args or []) + ["-e", "rhae", "tune"] + list(extra_args or [])
     result = runner.invoke(main.app, args)
     assert result.exit_code == 0, result.output
     expected = expect_cwd or Path.cwd()
@@ -347,6 +348,67 @@ def test_launch_inside_a_project_passes_the_project_root_path(
         cmd = launch["cmd"]
         assert cmd[cmd.index("--project") + 1] == str(sweep_env)
         assert "Project(" not in " ".join(cmd)
+
+
+def test_plain_local_settings_path_is_forwarded_absolute_in_root_position(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child runs from the launch root, so a relative settings path must
+    be resolved against the parent's working directory and stay a root flag."""
+    (sweep_env / "machine.toml").write_text(
+        '[env]\ntracking_uri = "sqlite:///settings.db"\n', encoding="utf-8"
+    )
+
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch,
+        fake,
+        launches,
+        root_args=["--settings", "machine.toml"],
+        expect_cwd=sweep_env,
+    )
+
+    assert len(launches) == 4
+    expected = str((sweep_env / "machine.toml").resolve())
+    for launch in launches:
+        cmd = launch["cmd"]
+        settings_index = cmd.index("--settings")
+        assert cmd[settings_index + 1] == expected
+        assert cmd.index("--project") < settings_index
+        assert settings_index < cmd.index("-e") < cmd.index("train")
+
+
+def test_remote_settings_spec_is_forwarded_verbatim_in_root_position(
+    sweep_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from neurogen.config import source as source_module
+
+    class _Body:
+        def read(self) -> bytes:
+            return b'[env]\ntracking_uri = "sqlite:///settings.db"\n'
+
+    class _Client:
+        def get_object(self, *, Bucket: str, Key: str) -> dict[str, _Body]:
+            return {"Body": _Body()}
+
+    monkeypatch.setattr(source_module, "_s3_client", lambda: _Client())
+
+    fake, launches = _FakeCreateRun(), []
+    _invoke_tune(
+        monkeypatch,
+        fake,
+        launches,
+        root_args=["--settings", "s3://bucket/machine.toml"],
+        expect_cwd=sweep_env,
+    )
+
+    assert len(launches) == 4
+    for launch in launches:
+        cmd = launch["cmd"]
+        settings_index = cmd.index("--settings")
+        assert cmd[settings_index + 1] == "s3://bucket/machine.toml"
+        assert cmd.index("--project") < settings_index
+        assert settings_index < cmd.index("-e") < cmd.index("train")
 
 
 def test_parent_run_created_with_default_and_override_name(

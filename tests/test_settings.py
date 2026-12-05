@@ -116,6 +116,28 @@ def test_mlflow_settings_source_uses_the_tracking_uri_from_the_flag(
     assert seen["tracking_uri"] == "http://flag:5000"
 
 
+def test_load_env_for_ctx_passes_flag_tracking_uri_before_mlflow_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The app flag is resolved before the settings source is fetched."""
+    seen: dict[str, object] = {}
+
+    def fake_client(env: object) -> object:
+        seen["tracking_uri"] = env.tracking_uri  # type: ignore[attr-defined]
+        return _fake_mlflow({}, SETTINGS)
+
+    monkeypatch.setattr(source_module, "_mlflow_client", fake_client)
+
+    env = load_env_for_ctx(
+        {"settings": "mlflow://run-1/settings.toml"},
+        overrides={"tracking_uri": "http://flag:5000"},
+    )
+
+    assert seen["tracking_uri"] == "http://flag:5000"
+    assert env.tracking_uri == "http://flag:5000"
+    assert env.artifact_uri == "s3://settings-bucket/artifacts"
+
+
 def test_mlflow_settings_source_accepts_env_tracking_uri(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -160,6 +160,10 @@ def main(
     project = root_obj.get("project")
     project_root = project.root if project is not None else None
     experiment_spec = root_obj.get("experiment_spec") or experiment
+    # The root callback stores ``--settings`` raw. Children run from
+    # ``_launch_root()``, so a plain local path must be absolute before it is
+    # forwarded; URI forms keep their original spelling.
+    child_settings = _child_settings_source(root_obj.get("settings"))
 
     ref = experiment_ref(root_obj)
     if ref is None:
@@ -304,6 +308,8 @@ def main(
                 # rejects the options as belonging to the subcommand.
                 if project_root is not None:
                     cmd += ["--project", str(project_root)]
+                if child_settings is not None:
+                    cmd += ["--settings", child_settings]
                 cmd += [
                     # Re-resolve the same experiment form in the child so the
                     # config_override identity matches the parent's run.
@@ -441,6 +447,21 @@ def _passthrough(
         if not early_stop_auto_parent:
             args.append("--no-early-stop-auto-parent")
     return args
+
+
+def _child_settings_source(settings: object) -> str | None:
+    """Forward the root ``--settings`` value in a child-safe form.
+
+    A plain local path is resolved against the parent invocation's working
+    directory because children run from ``_launch_root()``; ``file://``,
+    ``http(s)://``, ``s3://`` and ``mlflow://`` specs are already absolute and
+    are forwarded verbatim.
+    """
+    if not isinstance(settings, str) or not settings:
+        return None
+    if "://" in settings:
+        return settings
+    return str(Path(settings).expanduser().resolve())
 
 
 def _launch_root() -> Path:
