@@ -88,8 +88,8 @@ apt_packages = ["git"]
 # requirements = "requirements.txt"
 
 # Values baked into the image. NEUROGEN_IMAGE_FORMAT and
-# NEUROGEN_FRAMEWORK_VERSION are fixed by the image format and cannot be set
-# here.
+# NEUROGEN_FRAMEWORK_VERSION are fixed by the image format, so only the exact
+# value may be restated here.
 [image.env]
 HF_HOME = "/root/.cache/huggingface"
 

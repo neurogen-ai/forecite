@@ -726,10 +726,10 @@ generated file, because the framework, the torch pin, and the local dependency
 wheels are installed explicitly. The builder runs no resolver and reads no
 `uv.lock`, optional extras, or dependency groups.
 
-Every requirements entry must be installable from an index at a fixed version.
-A local path, an editable install, a direct reference, or a git reference
-without a full 40-character commit SHA is rejected before any output is
-written.
+Every requirements entry must be installable from an index. A local path, an
+editable install, a direct reference, a pip option line such as `-r` or
+`--index-url`, or a git reference without a full 40-character commit SHA is
+rejected before any output is written.
 
 ### Image tag
 
