@@ -203,6 +203,41 @@ def test_image_table_is_supported(tmp_path: Path) -> None:
     }
 
 
+def test_env_image_defaults_to_an_empty_table() -> None:
+    from neurogen.config.env import Env
+
+    assert Env(tracking_uri="sqlite:///mlflow.db").image == {}
+
+
+def test_load_env_exposes_the_image_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import neurogen.config.env as env_mod
+
+    image = {"base_image": "python:3.12-slim", "python_version": "3.12"}
+    monkeypatch.setattr(
+        env_mod, "_load_toml", lambda: {"env": {}, "image": image}
+    )
+
+    assert env_mod.load_env().image == image
+
+
+def test_load_env_for_ctx_surfaces_the_image_table(tmp_path: Path) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text(
+        "[image]\n"
+        "base_image = 'python:3.12-slim'\n"
+        "python_version = '3.12'\n"
+    )
+
+    env = load_env_for_ctx({"settings": str(path)})
+
+    assert env.image == {
+        "base_image": "python:3.12-slim",
+        "python_version": "3.12",
+    }
+
+
 def test_non_table_section_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "settings.toml"
     path.write_text("env = 'nope'\n")

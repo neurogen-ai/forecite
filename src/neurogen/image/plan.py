@@ -30,7 +30,7 @@ FRAMEWORK_VERSION_ENV = "NEUROGEN_FRAMEWORK_VERSION"
 #: Fixed format version of the generated build context and its manifest.
 IMAGE_FORMAT = "1"
 
-_PYTHON_VERSION = re.compile(r"^\d+\.\d+$")
+_PYTHON_VERSION = re.compile(r"[0-9]+\.[0-9]+")
 # Any ``scheme://...`` run inside a value; userinfo is judged per match so a
 # value that merely contains an ``@`` is not mistaken for credentials.
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
@@ -135,7 +135,16 @@ def torch_pin(torch: TorchSpec) -> str:
 
 
 def _index_accelerator(index_url: str) -> str:
-    tail = index_url.rstrip("/").rsplit("/", 1)[-1]
+    """Return the last path segment of ``index_url`` (``.../whl/cu124``).
+
+    The query and fragment are dropped: a private index may carry a token
+    there, and neither belongs in an image tag.
+    """
+    try:
+        path = urlsplit(index_url).path
+    except ValueError:
+        path = index_url
+    tail = path.rstrip("/").rsplit("/", 1)[-1]
     return tail or "cpu"
 
 
@@ -269,7 +278,13 @@ def check_image_secrets(plan: ImagePlan) -> tuple[tuple[str, ...], tuple[str, ..
 
 
 def image_env(plan: ImagePlan) -> dict[str, str]:
-    """Return the fixed image env: the format version and framework version."""
+    """Return the fixed image env: the format version and framework version.
+
+    The two keys are fixed, so the resolver merges them under any user env
+    (``plan.env`` is expected to already carry them for the manifest's
+    ``env_keys``). Renderers merge ``{**image_env(plan), **plan.env}`` so a
+    plan built by hand cannot drop or duplicate them.
+    """
     return {
         IMAGE_FORMAT_ENV: IMAGE_FORMAT,
         FRAMEWORK_VERSION_ENV: plan.framework.version,
@@ -288,10 +303,21 @@ def _string_table(raw: Any, *, name: str) -> dict[str, str]:
             f'[image].{name} must be a table of KEY = "value" pairs'
         )
     for key, value in raw.items():
-        if not isinstance(key, str) or not key or not isinstance(value, str):
+        if not isinstance(key, str) or not key:
             raise ValueError(
-                f"[image].{name} must map non-empty string keys to string "
-                f"values, got {key!r} = {type(value).__name__}"
+                f"[image].{name} keys must be quoted non-empty strings, got "
+                f"{key!r}"
+            )
+        if isinstance(value, dict):
+            raise ValueError(
+                f"[image].{name} values must be strings; a TOML dotted key "
+                "creates a nested table, so the key must be quoted to stay "
+                f'one key: "org.opencontainers.image.source" = "..." (not {key!r})'
+            )
+        if not isinstance(value, str):
+            raise ValueError(
+                f"[image].{name} values must be strings, got {key!r} = "
+                f"{type(value).__name__}"
             )
     return dict(raw)
 
@@ -316,7 +342,7 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
         raise ValueError("[image].base_image must be a non-empty string")
 
     python_version = raw.get("python_version")
-    if not isinstance(python_version, str) or not _PYTHON_VERSION.match(
+    if not isinstance(python_version, str) or not _PYTHON_VERSION.fullmatch(
         python_version
     ):
         raise ValueError(

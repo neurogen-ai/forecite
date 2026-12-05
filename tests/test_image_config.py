@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import tomllib
 
 import pytest
 
@@ -82,7 +83,7 @@ def test_empty_base_image_is_rejected() -> None:
         image_config_from_section({**MINIMAL, "base_image": ""})
 
 
-@pytest.mark.parametrize("version", ["py3.12", "3", "3.12.1", "three.twelve", ""])
+@pytest.mark.parametrize("version", ["py3.12", "3", "3.12.1", "three.twelve", "", "3.12\n", "٣.١٢"])
 def test_bad_python_version_is_rejected(version: str) -> None:
     with pytest.raises(
         ValueError, match=r"\[image\].python_version must look like '3.12'"
@@ -145,8 +146,32 @@ def test_env_and_labels_must_be_tables(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["env", "labels"])
 def test_env_and_labels_must_map_strings_to_strings(name: str) -> None:
-    with pytest.raises(ValueError, match=rf"\[image\].{name} must map"):
+    with pytest.raises(ValueError, match=rf"\[image\].{name} values must be strings"):
         image_config_from_section({**MINIMAL, name: {"KEY": 1}})
+
+
+@pytest.mark.parametrize("name", ["env", "labels"])
+def test_an_unquoted_dotted_key_explains_the_quoting_fix(name: str) -> None:
+    dotted = {"org": {"opencontainers": {"image": {"source": "x"}}}}
+
+    with pytest.raises(ValueError, match="quoted"):
+        image_config_from_section({**MINIMAL, name: dotted})
+
+
+def test_a_quoted_dotted_label_key_is_one_key() -> None:
+    document = tomllib.loads(
+        '[image]\nbase_image = "python:3.12-slim"\npython_version = "3.12"\n'
+        '[image.labels]\n"org.opencontainers.image.source" = "https://x.invalid"\n'
+    )
+
+    config = image_config_from_section(document["image"])
+
+    assert config.labels == {"org.opencontainers.image.source": "https://x.invalid"}
+
+
+def test_an_empty_env_key_is_rejected() -> None:
+    with pytest.raises(ValueError, match=r"\[image\].env keys must be quoted"):
+        image_config_from_section({**MINIMAL, "env": {"": "1"}})
 
 
 def test_a_cli_style_config_can_be_built_for_every_documented_key() -> None:

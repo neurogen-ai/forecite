@@ -129,6 +129,16 @@ def test_accelerator_falls_back_to_the_index_url_tail() -> None:
     )
 
 
+def test_accelerator_ignores_an_index_url_query_and_fragment() -> None:
+    # A private index can carry a token in the query; it never reaches the tag.
+    assert (
+        accelerator(
+            TorchSpec("2.6.0", "https://idx.example/whl/cu124?token=abc#frag")
+        )
+        == "cu124"
+    )
+
+
 def test_accelerator_is_cpu_without_a_local_tag_or_index_url() -> None:
     assert accelerator(None) == "cpu"
     assert accelerator(TorchSpec("2.6.0")) == "cpu"
