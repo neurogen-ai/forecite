@@ -66,6 +66,38 @@ preprocess = "T4"
 train = "A10G"
 eval = "A10G"
 
+# Image build context for `neurogen image build`. This section is independent
+# of [runtime.modal]: the image inherits no torch pin and no base image from
+# there. A build needs this section, and the root --settings document supplies
+# it the same way it supplies [runtime.modal].
+[image]
+base_image = "python:3.12-slim"
+python_version = "3.12"
+platform = "linux/amd64"
+
+# Torch pin installed before the project requirements. A "+" local tag needs
+# the matching index URL, because PyPI carries no local-tag wheels.
+torch_version = "2.6.0+cu124"
+torch_index_url = "https://download.pytorch.org/whl/cu124"
+
+apt_packages = ["git"]
+
+# Optional. When set, this file replaces the requirements generated from
+# pyproject.toml. The generated file excludes neurogen, torch, and the local
+# dependencies, because those install explicitly.
+# requirements = "requirements.txt"
+
+# Values baked into the image. NEUROGEN_IMAGE_FORMAT and
+# NEUROGEN_FRAMEWORK_VERSION are fixed by the image format and cannot be set
+# here.
+[image.env]
+HF_HOME = "/root/.cache/huggingface"
+
+# OCI labels. Quote a dotted key: an unquoted dotted key becomes a nested TOML
+# table and the build rejects it.
+[image.labels]
+"org.opencontainers.image.source" = "https://example.invalid/project"
+
 # Local model registry for the `local:` embedder scheme. Each entry names a
 # model and its four paths: `config` (JSON architecture), `code` (standalone
 # builder), `weights` (state dict) and `tokenizer` (dir or file). Relative

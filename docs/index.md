@@ -29,6 +29,7 @@ serverless GPUs.
      generic Engine, with optional early stopping
    - `tune` - grid sweeps over experiment config values
    - `cache` - list, build, and remove dataset IPC caches
+   - `image` - write a portable Docker build context
 3. The Engine (`src/neurogen/training/engine.py`) runs the epoch/batch loop,
    calling into trackers, artifact processors, and callbacks.
 
@@ -84,7 +85,7 @@ experiment module at that dataset name. See
 
 ## Layout
 
-- `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, init, deploy)
+- `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, init, deploy, image)
 - `src/neurogen/builders/` - factory helpers for progress bars and run components
 - `src/neurogen/config/` - Pydantic schemas, env/runtime config, loader, and the shipped default experiment configs
 - `src/neurogen/data/`
@@ -119,6 +120,7 @@ experiment module at that dataset name. See
 - [training.md](training.md) - the Engine loop, strategies, losses, optimizers/schedulers, trackers
 - [early-stopping.md](early-stopping.md) - reference baselines, modes, and stop recording
 - [modal-runtime.md](modal-runtime.md) - Modal settings, dispatch, and volumes
+- [vast-deployment.md](vast-deployment.md) - build, push, and run the image on a Vast instance
 - [MLflow-Cloud.md](MLflow-Cloud.md) - running a self-hosted MLflow stack for Modal training
 
 **Design notes**

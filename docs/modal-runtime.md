@@ -75,11 +75,18 @@ Code: src/neurogen/config/env.py, src/neurogen/runtime/modal_runtime.py
 
 The root `--settings <spec>` option accepts a local path, `file://`,
 `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. The document is
-TOML with the same `[env]`, `[source]`, `[runtime]`, and `[models]` tables as
-`config.toml`. It replaces the project document instead of merging with it, so
-a rented container does not need a project file on disk. `--tracking-uri` or
-`MLFLOW_TRACKING_URI` is resolved before an `mlflow://` settings source; without
-one the command fails before any fetch.
+TOML with the same `[env]`, `[source]`, `[runtime]`, `[models]`, and `[image]`
+tables as `config.toml`. It replaces the project document instead of merging
+with it, so a rented container does not need a project file on disk.
+`--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved before an `mlflow://`
+settings source; without one the command fails before any fetch.
+
+`[image]` holds the build-context inputs for `neurogen image build`, and it is
+independent of `[runtime.modal]`: a build does not fall back to the Modal torch
+pin or base image, so the same document can carry a different torch build for
+the image than for the Modal container. A build needs its own `[image]` section
+whenever it runs against this document. The keys are in
+[apps.md](apps.md#image-settings).
 
 `[env].artifact_uri` selects the artifact destination. `mlflow://` uses the
 MLflow server addressed by `tracking_uri`; `s3://<bucket>[/<prefix>]` writes

@@ -145,6 +145,7 @@ one. The full list is in
 | `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
+| `[image]` | Build context inputs for `neurogen image build`: base image, Python version, platform, torch pin, apt packages, requirements, env, and labels. It is independent of `[runtime.modal]` | none |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 | `--settings` (root option) | Machine settings document: a path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. It replaces the project `config.toml` | project `config.toml` |
 
@@ -176,6 +177,7 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | `tune` | Run a grid sweep from the project's sweep spec |
 | `cache` | List, build, and remove the shared dataset cache |
 | `deploy` | Build the framework and project wheels and deploy the project Modal app |
+| `image` | Write a portable Docker build context and manifest for the project |
 
 Every flag and default is in
 [docs/apps.md](https://github.com/neurogen-ai/forecite/blob/main/docs/apps.md).

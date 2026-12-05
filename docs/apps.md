@@ -574,6 +574,228 @@ See [README.md#deploy-to-modal](../README.md#deploy-to-modal) and
 
 Code: src/neurogen/apps/deploy.py, src/neurogen/image/
 
+## image
+
+`neurogen image build` writes a portable Docker build context for the project,
+plus a manifest that records every input. It builds the framework and project
+wheels and renders files. No builder runs, nothing is pushed to a registry, and
+no provider job or instance is created. The context is meant for
+`docker build` or a provider build service. See
+[vast-deployment.md](vast-deployment.md) for one operator path.
+
+A build needs a project, discovered from `neurogen.toml`, a `[tool.neurogen]`
+table in `pyproject.toml`, or the root `--project` option. Building outside a
+project fails with the same project discovery error as `deploy`. The project
+`pyproject.toml` is validated as for `deploy`: a static `[project].name`, a
+static `[project].version`, a non-dynamic `[project].dependencies` list, and
+`[build-system].build-backend`.
+
+Image settings come from the `[image]` section of the machine settings
+document, or of the `--settings` document. `[image]` is independent of
+`[runtime.modal]`: it does not fall back to the Modal torch pin or base image,
+and a missing section fails the build even when the flags supply every value.
+
+### Image flags
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--output` / `-o DIR` | required | Exact output root |
+| `--framework` | `auto` | `auto` builds the local checkout wheel when one is found and otherwise installs `neurogen==<running version>` from PyPI. Any other value is rejected, because a prebuilt wheel belongs on `--framework-wheel` |
+| `--framework-wheel PATH` | none | Use a prebuilt framework wheel. Its version must equal the installed `neurogen` version |
+| `--project-wheel PATH` | none | Use a prebuilt project wheel instead of building one from the project root. It is checked against `pyproject.toml` and the package named in the project marker |
+| `--requirements PATH` | none | Replace the requirements generated from `pyproject.toml` with this file |
+| `--python VERSION` | `[image].python_version` | Image Python version, for example `3.12` |
+| `--base-image IMAGE` | `[image].base_image` | Base image reference |
+| `--torch SPEC` | `[image].torch_version` | Torch pin, for example `2.6.0+cu124` |
+| `--torch-index-url URL` | `[image].torch_index_url` | Wheel index for the torch pin |
+| `--platform PLATFORM` | `[image].platform` | Target platform, for example `linux/arm64` |
+| `--apt-package PACKAGE` | `[image].apt_packages` | Extra apt package, repeatable. Replaces the section list when supplied |
+| `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
+| `--label KEY=VALUE` | none | Image label, repeatable. Merges with `[image.labels]` and wins on a shared key |
+| `--tag REF` | none | Repository prefix, or an exact `repo:tag` reference |
+| `--force` | off | Replace a non-empty output root |
+
+A CLI scalar replaces its section value only when the flag is supplied. A
+repeated `--env` or `--label` key uses the last occurrence.
+
+### Image settings
+
+`[image]` is required for a build. An unknown key is rejected with the key
+name in the message.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `base_image` | required | Base image reference. Any reference is accepted, and the builder does not inspect the image |
+| `python_version` | required | Image Python version. It must look like `3.12`; it is the only version the builder validates |
+| `platform` | `linux/amd64` | Target platform |
+| `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
+| `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
+| `apt_packages` | empty list | Apt packages installed after the base image and before torch |
+| `requirements` | none | Requirements file that replaces the generated one. A relative path resolves against the project root |
+| `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
+| `[image.labels]` | empty table | Image labels, as `KEY = "value"` string pairs |
+
+The image always bakes `NEUROGEN_IMAGE_FORMAT=1` and
+`NEUROGEN_FRAMEWORK_VERSION=<framework version>`. Both keys are fixed: an
+`[image.env]` entry may restate the exact value, but any other value is
+rejected. Project identity goes in the
+`org.opencontainers.image.title` and `org.opencontainers.image.version` labels,
+which the plan adds from `pyproject.toml`; an `[image.labels]` value for either
+key overrides it. A dotted label key needs quotes, because an unquoted dotted
+key is a nested TOML table:
+
+```toml
+[image]
+base_image = "python:3.12-slim"
+python_version = "3.12"
+torch_version = "2.6.0+cu124"
+torch_index_url = "https://download.pytorch.org/whl/cu124"
+apt_packages = ["git"]
+
+[image.labels]
+"org.opencontainers.image.source" = "https://example.invalid/project"
+```
+
+### Output
+
+`--output` is the exact output root, and one invocation writes one image
+variant. A non-empty root is refused unless `--force` is passed. The tree is
+staged in a temporary directory beside the root and renamed into place, so a
+failed build leaves any previous root unchanged.
+
+```text
+OUT/
+  image.manifest.json
+  context/
+    Dockerfile
+    .dockerignore
+    neurogen-<version>-py3-none-any.whl
+    <project>-<version>-py3-none-any.whl
+    <local-dependency>-<version>-py3-none-any.whl
+    requirements.txt
+```
+
+The framework wheel is absent when the source is PyPI, and `requirements.txt`
+is present only when the plan has a requirements source. The context never
+holds the project source directory, the project instance configs, or
+`config.toml`. The generated `.dockerignore` denies every path and then allows
+the wheels, `requirements.txt`, `.dockerignore`, and `Dockerfile`. The build
+command the output is meant for is:
+
+```console
+docker build -t <image> OUT/context
+```
+
+The Dockerfile installs the base image, the apt packages, the pinned torch, the
+project requirements, the framework wheel or `neurogen==<version>` source, the
+local dependency wheels with `--no-deps`, and the project wheel with
+`--no-deps`, then writes the labels, the env, and the entrypoint. The entrypoint
+is `ENTRYPOINT ["neurogen"]` with `CMD ["--help"]`, so a provider command
+supplies the subcommand. Experiments remain baked into the image.
+
+A successful build echoes one line per resolved input, then the reference, the
+platform, the secret check result, the output root, the manifest path, and the
+`docker build` line:
+
+```text
+framework: source=checkout version=0.13.0 wheel=neurogen-0.13.0-py3-none-any.whl
+project: name=demo version=0.1.0 wheel=demo-0.1.0-py3-none-any.whl
+requirements: source=generated entries=3
+image: demo-image:0.13.0-py3.12-torch2.6.0-cu124
+platform: linux/amd64
+secret check: ok
+output: dist/app-image
+manifest: dist/app-image/image.manifest.json
+docker build -t demo-image:0.13.0-py3.12-torch2.6.0-cu124 dist/app-image/context
+```
+
+### Requirements
+
+Project requirements come from the static `[project].dependencies` list. The
+precedence is:
+
+| Rank | Source |
+| --- | --- |
+| 1 | `--requirements PATH` |
+| 2 | `[image].requirements` |
+| 3 | Generated from `[project].dependencies` |
+
+An explicit file replaces the generated file and does not add to it.
+`neurogen`, `torch`, and the local dependency names are excluded from the
+generated file, because the framework, the torch pin, and the local dependency
+wheels are installed explicitly. The builder runs no resolver and reads no
+`uv.lock`, optional extras, or dependency groups.
+
+Every requirements entry must be installable from an index at a fixed version.
+A local path, an editable install, a direct reference, or a git reference
+without a full 40-character commit SHA is rejected before any output is
+written.
+
+### Image tag
+
+The default repository is `<project>-image`, from the normalised project
+distribution name. The generated tag is
+`<framework>-py<python>-torch<torch>-<accelerator>`, with `+` in the torch
+version replaced by `-`:
+
+```text
+demo-image:0.13.0-py3.12-torch2.6.0-cu124
+demo-image:0.13.0-py3.12-torch2.6.0-rocm6.2
+demo-image:0.13.0-py3.12-torch2.6.0-cpu
+demo-image:0.13.0-py3.12
+```
+
+The accelerator comes from the torch local tag, then from the last path
+segment of the torch index URL, then from a `cpu` default. Without a torch pin
+the tag ends at `-py<python>`. A platform other than `linux/amd64` appends its
+architecture, so `linux/arm64` yields `...-torch2.6.0-cu124-arm64`.
+
+`--tag REF` is exact when the last path segment of `REF` contains a colon, and
+a repository prefix otherwise. A prefix keeps the generated repository and tag:
+`--tag registry.example.com/team` yields
+`registry.example.com/team/demo-image:<generated tag>`. An exact reference is
+used unchanged: `--tag registry.example.com/team/demo:custom` yields
+`registry.example.com/team/demo:custom`. The test is the last path segment, so
+a registry host with a port and no repository, such as
+`--tag registry.example.com:5000`, is read as an exact reference too. The
+generated tag does not encode the project version or the base image; use an
+exact `--tag` when those variants need distinct tags.
+
+### Manifest
+
+`image.manifest.json` sits next to `context/` and has a fixed schema version of
+`1` and a fixed key order. It records the image reference, the platform, the
+framework source kind and version, the wheel filename and SHA-256 for the
+framework and project wheels, the requirements source and SHA-256, the Python,
+torch, accelerator, and base image values, the install order, and the env and
+label names. A PyPI framework source records `null` for its wheel filename and
+SHA-256. Filenames are relative. The manifest holds no timestamp, absolute
+path, config byte, secret value, or presigned URL, so identical inputs produce
+an identical manifest.
+
+### Secret guard
+
+The builder rejects an env or label entry whose name ends in `_TOKEN`,
+`_SECRET`, `_PASSWORD`, or `_KEY`, or starts with `AWS_`, when it carries a
+non-empty value. It also rejects URL userinfo in an env value, a label value, a
+requirements entry, the torch index URL, and the base image. The manifest
+records env and label names, never values, and the checks log a result without
+a value. There is no escape hatch.
+
+### Known limits
+
+The builder does not invoke a builder, push an image, or submit a provider job
+or instance. OCI and Docker archive output are not available, and the context
+needs an external Docker-compatible builder. The image contains no dataset,
+checkpoint, project source directory, or instance config. The builder does not
+inspect the base image Python, CUDA, or ROCm versions, so torch and base image
+compatibility remain operator responsibilities. The installed project wheel is
+not imported, so import verification stays a separate Docker smoke test.
+
+Code: src/neurogen/apps/image.py, src/neurogen/image/plan.py,
+src/neurogen/image/resolve.py, src/neurogen/image/dockerfile.py,
+src/neurogen/image/context.py
+
 ## Troubleshooting
 
 The table lists the errors the CLI and the pipelines raise most often. Each
@@ -613,8 +835,17 @@ message is quoted from the code that writes it.
 | `Unknown model scheme` or `Unknown tokeniser scheme` | The reference uses a scheme outside the valid set. | Use `hf`, `local`, or `tf` for a model, and `hf`, `local`, or `builtin` for a tokeniser. |
 | `Model reference <ref> is missing a name after scheme` | The reference has a scheme and nothing after the colon. | Add the model or tokeniser name after the colon. |
 | `Unexpected ':' in model name` or `Unexpected ':' in tokeniser name` | The reference holds more than one colon. | Keep one `<scheme>:<name>` separator. |
+| `neurogen image build requires an [image] section in the machine settings document` | The resolved settings document has no `[image]` table, so the image inputs are unresolved. | Add `[image]` with `base_image` and `python_version` to `config.toml`, or point `--settings` at a document that carries the section. |
+| `output root <path> is not empty; pass --force to replace it` | `--output` names a directory that already holds files. | Pass `--force`, or use an empty or new output root. |
+| `the image must install the client version: framework wheel <wheel> is neurogen <version> but this client is <version>` | An explicit or checkout framework wheel was built by a different `neurogen` version than the running client. | Rebuild the wheel from the installed checkout, or install the matching `neurogen` client. |
+| `requirements entry <entry> is a local path; image builds need index requirements such as 'polars==1.38.1'` | A requirements source carries a local path, an editable install, a direct reference, or a git revision without a full commit SHA. | Pin the entry to an index version. Local dependency wheels are built from `pyproject.toml` and installed separately. |
+| `image env and label keys must not carry credentials; rename or drop: [...]` | A `[image.env]` or `[image.labels]` name ends in `_TOKEN`, `_SECRET`, `_PASSWORD`, or `_KEY`, or starts with `AWS_`, and carries a value. | Move the credential to the environment or a provider secret, and keep only non-secret names in the image. |
+| `image env key '<name>' must not contain URL userinfo` | An env value, label value, requirements entry, torch index URL, or base image embeds a `scheme://user:password@host` URL. | Remove the userinfo from the URL and supply the credential through the container environment. |
+| `image env key '<name>' is fixed by the image format and cannot be overridden with '<value>'` | `[image.env]` or `--env` changes `NEUROGEN_IMAGE_FORMAT` or `NEUROGEN_FRAMEWORK_VERSION`. | Drop the entry; the plan sets both keys from the image format version and the framework version. |
 
 Code: src/neurogen/config/loader.py, src/neurogen/apps/train.py,
-src/neurogen/apps/eval.py, src/neurogen/training/strategies/base.py,
+src/neurogen/apps/eval.py, src/neurogen/apps/image.py,
+src/neurogen/image/plan.py, src/neurogen/image/resolve.py,
+src/neurogen/image/context.py, src/neurogen/training/strategies/base.py,
 src/neurogen/data/preprocess/model_ref.py, src/neurogen/data/tokenisers/ref.py,
 src/neurogen/data/preprocess/embed.py
