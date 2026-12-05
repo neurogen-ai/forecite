@@ -181,10 +181,26 @@ def test_non_toml_source_is_rejected(tmp_path: Path) -> None:
 
 def test_unknown_top_level_table_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "settings.toml"
-    path.write_text("[env]\ntracking_uri = 'x'\n[image]\nbase_image = 'x'\n")
+    path.write_text("[env]\ntracking_uri = 'x'\n[images]\nbase_image = 'x'\n")
 
-    with pytest.raises(ValueError, match=r"unsupported top-level tables \['image'\]"):
+    with pytest.raises(ValueError, match=r"unsupported top-level tables \['images'\]"):
         resolve_settings(str(path))
+
+
+def test_image_table_is_supported(tmp_path: Path) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text(
+        "[image]\n"
+        "base_image = 'python:3.12-slim'\n"
+        "python_version = '3.12'\n"
+    )
+
+    document = resolve_settings(str(path))
+
+    assert document["image"] == {
+        "base_image": "python:3.12-slim",
+        "python_version": "3.12",
+    }
 
 
 def test_non_table_section_is_rejected(tmp_path: Path) -> None:

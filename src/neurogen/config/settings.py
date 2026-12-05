@@ -5,6 +5,10 @@ so local paths, ``file://``, ``http(s)://``, ``s3://`` and ``mlflow://`` all use
 the same transport policy and provenance rules as ``--config``. A supplied
 document *replaces* the project ``config.toml``; it never merges with it.
 
+The document carries the ``[env]``, ``[models]``, ``[runtime]``, ``[source]``,
+and ``[image]`` tables; ``[image]`` holds the machine-specific build inputs
+for ``neurogen image build`` and is independent of ``[runtime.modal]``.
+
 Module scope stays standard-library plus :mod:`neurogen.config.source` so
 ``import neurogen.config.settings`` keeps the CLI import-weight guarantee.
 Provider SDKs are still imported lazily by the source resolver's branches.
@@ -25,7 +29,9 @@ if TYPE_CHECKING:
 
 #: Top-level tables the machine-settings document may contain. They mirror the
 #: keys ``load_env`` reads from the project document.
-SUPPORTED_SETTINGS_TABLES = frozenset({"env", "models", "runtime", "source"})
+SUPPORTED_SETTINGS_TABLES = frozenset(
+    {"env", "image", "models", "runtime", "source"}
+)
 
 
 @dataclass(frozen=True)

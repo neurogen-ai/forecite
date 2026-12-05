@@ -97,6 +97,10 @@ class Env:
     experiment's processor stack and carries no server address: ``mlflow://``
     uses ``tracking_uri`` for the MLflow server, and
     ``s3://<bucket>[/<prefix>]`` addresses object storage.
+
+    ``image`` is the raw ``[image]`` table. It stays unparsed here so this
+    module carries no image semantics; :mod:`neurogen.image.plan` owns the
+    typed view.
     """
 
     tracking_uri: str
@@ -104,6 +108,7 @@ class Env:
     runtime: dict[str, Any] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
     models: dict[str, Any] = field(default_factory=dict)
+    image: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         raw = self.artifact_uri
@@ -201,12 +206,13 @@ def load_env(
     source_overrides: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,
 ) -> Env:
-    """Load ``[env]``, ``[source]``, ``[runtime]`` and ``[models]``.
+    """Load ``[env]``, ``[source]``, ``[runtime]``, ``[models]`` and ``[image]``.
 
     ``[source]`` defines the default data-source backend and its config. CLI
     flags can override ``tracking_uri``/``artifact_uri`` via ``overrides`` and
     source-backend options via ``source_overrides``. ``[models]`` is the local
-    model registry consumed by the ``local:`` embedder scheme.
+    model registry consumed by the ``local:`` embedder scheme. ``[image]`` is
+    the ``neurogen image build`` section, passed through raw.
 
     ``settings`` is the parsed root ``--settings`` document. When supplied it
     *replaces* the project ``config.toml`` instead of merging with it, so a
@@ -256,6 +262,7 @@ def load_env(
         runtime=data.get("runtime", {}),
         source=source,
         models=models,
+        image=data.get("image", {}),
     )
 
 
