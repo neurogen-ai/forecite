@@ -106,7 +106,27 @@ class Env:
     models: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        _validate_artifact_uri(self.artifact_uri)
+        raw = self.artifact_uri
+        if not isinstance(raw, str):
+            _validate_artifact_uri(raw)
+        canonical = canonical_artifact_uri(raw)
+        _validate_artifact_uri(canonical)
+        # Frozen dataclass: store the canonical value so every later
+        # ``mlflow://``/``s3://`` comparison sees the same scheme casing.
+        object.__setattr__(self, "artifact_uri", canonical)
+
+
+def canonical_artifact_uri(artifact_uri: str) -> str:
+    """Lowercase only the artifact URI scheme.
+
+    Bucket, key and path components keep their case: S3 object keys are
+    case-sensitive, and the backend grammar only names the scheme in
+    lowercase. Strings without a scheme separator are returned unchanged.
+    """
+    scheme, separator, rest = artifact_uri.partition(":")
+    if not separator:
+        return artifact_uri
+    return scheme.lower() + separator + rest
 
 
 def _validate_artifact_uri(artifact_uri: object) -> None:

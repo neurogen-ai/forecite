@@ -110,6 +110,35 @@ def test_env_accepts_supported_artifact_uris(uri: str) -> None:
     assert env.artifact_uri == uri
 
 
+@pytest.mark.parametrize(
+    ("uri", "canonical"),
+    [
+        ("MLFLOW://", "mlflow://"),
+        ("S3://Bucket/Prefix", "s3://Bucket/Prefix"),
+        ("s3://Bucket/Mixed-Case/Key", "s3://Bucket/Mixed-Case/Key"),
+    ],
+)
+def test_env_canonicalizes_only_the_artifact_uri_scheme(
+    uri: str, canonical: str
+) -> None:
+    env = Env(tracking_uri="http://example.com", artifact_uri=uri)
+    assert env.artifact_uri == canonical
+
+
+def test_load_env_canonicalizes_the_artifact_uri_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import neurogen.config.env as env_mod
+
+    monkeypatch.setattr(env_mod, "_load_toml", lambda: {"env": {}})
+
+    env = env_mod.load_env(
+        overrides={"artifact_uri": "S3://Toml-Bucket/Prefix"}
+    )
+
+    assert env.artifact_uri == "s3://Toml-Bucket/Prefix"
+
+
 @pytest.mark.parametrize("uri", ["http://mlflow:5000", "https://mlflow:5000"])
 def test_env_rejects_http_artifact_uri_with_tracking_uri_guidance(uri: str) -> None:
     with pytest.raises(ValueError, match="--tracking-uri"):

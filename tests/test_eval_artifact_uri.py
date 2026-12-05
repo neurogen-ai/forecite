@@ -119,6 +119,20 @@ class TestReadArtifactUri:
 
         assert read_artifact_uri(path) == "s3://artifact-bucket"
 
+    def test_trailing_bare_annotation_keeps_the_earlier_assignment(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / CONFIG_ARTIFACT_NAME
+        path.write_text(
+            f'{ARTIFACT_URI_VAR} = "s3://artifact-bucket/prefix"\n'
+            f"{ARTIFACT_URI_VAR}: str\n",
+            encoding="utf-8",
+        )
+
+        # A bare annotation declares the name without assigning it, so it
+        # must not erase the earlier value.
+        assert read_artifact_uri(path) == "s3://artifact-bucket/prefix"
+
     def test_missing_assignment_is_none(self, tmp_path: Path) -> None:
         path = tmp_path / CONFIG_ARTIFACT_NAME
         path.write_text("EPOCHS = 2\n", encoding="utf-8")
@@ -180,6 +194,38 @@ class TestResolveArtifactUri:
 
         assert uri == "s3://artifact-bucket/prefix"
         assert reader.downloads == [CONFIG_ARTIFACT_NAME]
+
+    def test_explicit_override_canonicalizes_the_scheme(
+        self, tmp_path: Path
+    ) -> None:
+        reader = _FakeReader(f'{ARTIFACT_URI_VAR} = "mlflow://"\n'.encode())
+
+        uri = resolve_artifact_uri(
+            explicit="S3://Explicit-Bucket/Prefix",
+            run_id="train-run-1",
+            experiment_id="7",
+            config_reader=reader,
+            dest=tmp_path,
+        )
+
+        assert uri == "s3://Explicit-Bucket/Prefix"
+
+    def test_recorded_uri_canonicalizes_the_scheme(
+        self, tmp_path: Path
+    ) -> None:
+        reader = _FakeReader(
+            f'{ARTIFACT_URI_VAR} = "S3://Artifact-Bucket/Prefix"\n'.encode()
+        )
+
+        uri = resolve_artifact_uri(
+            explicit="",
+            run_id="train-run-1",
+            experiment_id="7",
+            config_reader=reader,
+            dest=tmp_path,
+        )
+
+        assert uri == "s3://Artifact-Bucket/Prefix"
 
     def test_no_config_artifact_fails_naming_the_flag(
         self, tmp_path: Path
@@ -290,6 +336,46 @@ class TestBuildReadProcessor:
         assert processor.artifact_exists(
             name="experiment.py", run_id="train-run-1", experiment_id="7"
         )
+
+
+class TestEvalAppArtifactUri:
+    def test_artifact_uri_flag_reaches_the_eval_job(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        import neurogen.cli as main
+        from neurogen.runtime.base import RunResult
+
+        captured: list[EvalJob] = []
+
+        class _CapturingRuntime:
+            def run_eval(self, job: EvalJob) -> RunResult:
+                captured.append(job)
+                return RunResult(run_id="captured", status="completed")
+
+        monkeypatch.setattr(
+            "neurogen.runtime.factory.build_runtime",
+            lambda name, env: _CapturingRuntime(),
+        )
+
+        result = CliRunner().invoke(
+            main.app,
+            [
+                "-e",
+                "neurogen:rhae",
+                "eval",
+                "--run-id",
+                "run-1",
+                "--epoch",
+                "0",
+                "--artifact-uri",
+                "S3://Bucket/Prefix",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert captured[0].artifact_uri == "S3://Bucket/Prefix"
 
 
 class TestEvalPipelineResolution:

@@ -69,6 +69,35 @@ def test_s3_uri_builds_the_explicit_composite(module) -> None:
 
 
 @pytest.mark.parametrize("module", _BUILTINS)
+@pytest.mark.parametrize(
+    ("uri", "canonical"),
+    [
+        ("MLFLOW://", "mlflow://"),
+        ("S3://Artifact-Bucket/Prefix", "s3://Artifact-Bucket/Prefix"),
+    ],
+)
+def test_mixed_case_uri_scheme_builds_the_same_stack(
+    module, uri: str, canonical: str
+) -> None:
+    env = Env(
+        tracking_uri="sqlite:///mlflow.db",
+        artifact_uri=uri,
+        source={"s3": dict(_S3_SOURCE)},
+    )
+
+    processor = module._build_checkpoints(env, "demo")
+
+    if canonical == "mlflow://":
+        assert isinstance(processor, MLflowArtifactProcessor)
+    else:
+        s3, mlflow = processor.processors
+        assert isinstance(s3, S3ArtifactProcessor)
+        assert isinstance(mlflow, MLflowArtifactProcessor)
+        # Only the scheme is normalised; bucket and prefix keep their case.
+        assert s3.artifact_uri == "s3://Artifact-Bucket/Prefix"
+
+
+@pytest.mark.parametrize("module", _BUILTINS)
 def test_s3_uri_without_transport_settings_fails_clearly(module) -> None:
     env = Env(
         tracking_uri="sqlite:///mlflow.db",

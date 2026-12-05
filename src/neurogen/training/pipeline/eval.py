@@ -16,7 +16,7 @@ import torch
 from mlflow.tracking import MlflowClient
 from torch.utils.data import DataLoader
 
-from neurogen.config.env import Env
+from neurogen.config.env import Env, canonical_artifact_uri
 from neurogen.config.loader import (
     _EXPERIMENT_CONFIGS_DIR,
     _EXPERIMENTS_DIR,
@@ -273,6 +273,10 @@ def read_artifact_uri(path: Path) -> str | None:
         if isinstance(node, ast.Assign):
             targets, assigned = node.targets, node.value
         elif isinstance(node, ast.AnnAssign):
+            # A bare annotation declares a name without updating it, so it must
+            # not erase an earlier module-level assignment.
+            if node.value is None:
+                continue
             targets, assigned = [node.target], node.value
         else:
             continue
@@ -307,7 +311,7 @@ def resolve_artifact_uri(
     silently falling back to MLflow.
     """
     if explicit:
-        return explicit
+        return canonical_artifact_uri(explicit)
     missing = (
         f"No artifact URI recorded for run {run_id} and none supplied. Pass "
         "--artifact-uri (mlflow:// or s3://<bucket>[/<prefix>]) to name where "
@@ -331,7 +335,7 @@ def resolve_artifact_uri(
             f"The {CONFIG_ARTIFACT_NAME!r} artifact of run {run_id} records no "
             f"{ARTIFACT_URI_VAR} assignment. {missing}"
         )
-    return artifact_uri
+    return canonical_artifact_uri(artifact_uri)
 
 
 def build_read_processor(

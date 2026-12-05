@@ -437,7 +437,7 @@ def compose_train_params(
             )
         )
     if checkpoints is not None:
-        # tracking_uri and artifact_loc are machine-level values the walker
+        # tracking_uri and artifact_uri are machine-level values the walker
         # never logs (AD9); only the run-wiring scalars land here.
         roots.append(
             (
