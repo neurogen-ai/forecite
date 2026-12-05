@@ -13,6 +13,7 @@ from neurogen import __version__
 from neurogen.image import build as build_mod
 from neurogen.image import resolve as resolve_mod
 from neurogen.image.build import ProjectWheels
+from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
     FRAMEWORK_VERSION_ENV,
     IMAGE_FORMAT,
@@ -160,6 +161,28 @@ def test_requires_a_work_dir(tmp_path: Path) -> None:
         resolve_image_plan(_config(), project=project)
 
 
+@pytest.mark.parametrize(
+    ("config", "pattern"),
+    [
+        (
+            ImageConfig(base_image="", python_version="3.12"),
+            r"\[image\].base_image must be a non-empty string",
+        ),
+        (
+            ImageConfig(base_image="python:3.12-slim", python_version="py3.12"),
+            r"\[image\].python_version must look like '3.12'",
+        ),
+    ],
+)
+def test_rejects_an_invalid_config_before_resolving(
+    tmp_path: Path, config: ImageConfig, pattern: str
+) -> None:
+    project = _demo_project(tmp_path)
+
+    with pytest.raises(ValueError, match=pattern):
+        resolve_image_plan(config, project=project, work_dir=tmp_path / "work")
+
+
 def test_missing_explicit_framework_wheel(tmp_path: Path) -> None:
     project = _demo_project(tmp_path)
     with pytest.raises(ValueError, match="Framework wheel not found"):
@@ -248,6 +271,31 @@ def test_checkout_framework_is_built(
     assert plan.framework.wheel.is_file()
     assert plan.framework.requirement is None
     assert seen == [(checkout, tmp_path / "work" / "framework")]
+
+
+def test_explicit_framework_wheel_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    _stub_project_wheels(monkeypatch, tmp_path)
+    wheel = _write_wheel(
+        tmp_path / "wheels" / f"neurogen-{__version__}-py3-none-any.whl",
+        name="neurogen",
+        version=__version__,
+        packages=("neurogen",),
+    )
+
+    plan = resolve_image_plan(
+        _config(),
+        project=project,
+        framework_wheel=wheel,
+        work_dir=tmp_path / "work",
+    )
+
+    assert plan.framework.kind == "wheel"
+    assert plan.framework.version == __version__
+    assert plan.framework.wheel == wheel.resolve()
+    assert plan.framework.requirement is None
 
 
 def test_pypi_framework_has_no_wheel(
@@ -385,6 +433,9 @@ def test_missing_config_requirements_file_names_it(
         ("dep @ git+https://example.invalid/repo@abc1234", "git reference"),
         ("./vendor/dep-1.0-py3-none-any.whl", "local path"),
         ("https://example.invalid/dep-1.0-py3-none-any.whl", "direct reference"),
+        ("-r base.txt", "option line"),
+        ("-c constraints.txt", "option line"),
+        ("--index-url https://example.invalid/simple", "option line"),
     ],
 )
 def test_rejects_uninstallable_requirements_entries(
@@ -452,7 +503,79 @@ def test_credentialed_requirement_is_not_echoed(
     assert "<credentialed URL>" in message
 
 
+def test_requirements_fragment_survives_and_trailing_comment_is_stripped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_framework_pypi(monkeypatch)
+    sha = "b" * 40
+    fragment = (
+        f"dep @ git+https://example.invalid/repo@{sha}#subdirectory=pkg"
+    )
+    cli = _write_requirements(
+        tmp_path / "requirements.txt",
+        "# a whole-line comment",
+        fragment,
+        "polars==1  # pinned on purpose",
+        "",
+    )
+
+    plan = resolve_image_plan(
+        _config(),
+        project=project,
+        requirements=cli,
+        work_dir=tmp_path / "work",
+    )
+
+    assert plan.requirements is not None
+    assert plan.requirements.entries == (fragment, "polars==1")
+
+
 # --- project wheel validation ---------------------------------------------
+
+
+def test_project_wheel_still_builds_local_dependency_wheels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = _write_pyproject(tmp_path / "local", "local-dep")
+    root = _write_pyproject(
+        tmp_path / "demo",
+        "demo",
+        dependencies=("local-dep @ " + local.as_uri(), "polars==1"),
+    )
+    project = _project(root)
+    _stub_framework_pypi(monkeypatch)
+    incoming = _write_wheel(
+        tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl"
+    )
+
+    def fake_build(source_root: Path, out_dir: Path) -> Path:
+        manifest = build_mod.read_project_manifest(source_root)
+        return _write_wheel(
+            Path(out_dir)
+            / f"{manifest.name.replace('-', '_')}-{manifest.version}"
+            "-py3-none-any.whl",
+            name=manifest.name,
+            version=manifest.version,
+            packages=(Path(source_root).name,),
+        )
+
+    monkeypatch.setattr(build_mod, "build_wheel", fake_build)
+
+    plan = resolve_image_plan(
+        _config(),
+        project=project,
+        project_wheel=incoming,
+        work_dir=tmp_path / "work",
+    )
+
+    assert [wheel.name for wheel in plan.project.local_wheels] == [
+        "local_dep-0.1.0-py3-none-any.whl"
+    ]
+    dockerfile = render_dockerfile(plan)
+    assert "local_dep-0.1.0-py3-none-any.whl" in dockerfile
+    assert dockerfile.count("pip install --no-cache-dir --no-deps") == 2
 
 
 def test_project_wheel_version_must_match_the_manifest(

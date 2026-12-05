@@ -322,42 +322,33 @@ def _string_table(raw: Any, *, name: str) -> dict[str, str]:
     return dict(raw)
 
 
-def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
-    """Build a typed :class:`ImageConfig` from the raw ``[image]`` table.
+def validate_image_config(config: ImageConfig) -> None:
+    """Validate every field of a typed :class:`ImageConfig`.
 
-    A missing section is an error rather than a set of defaults: the image
-    inputs are independent of ``[runtime.modal]``, so silently inheriting
-    Modal's torch pin or base image would build an image nobody configured.
+    The section parser and the CLI overrides both end in this check, so a
+    value that came from ``--python``, ``--torch``, or a defaulted field is
+    held to the same rules as the ``[image]`` table. Raises
+    :class:`ValueError` naming the ``[image]`` key and the offending value.
     """
-    if not isinstance(raw, dict) or not raw:
-        raise ValueError(_MISSING_SECTION)
-
-    known = {f.name for f in dataclasses.fields(ImageConfig)}
-    unknown = sorted(set(raw) - known)
-    if unknown:
-        raise ValueError(f"Unknown keys in [image]: {unknown}")
-
-    base_image = raw.get("base_image")
-    if not isinstance(base_image, str) or not base_image:
+    if not isinstance(config.base_image, str) or not config.base_image:
         raise ValueError("[image].base_image must be a non-empty string")
 
-    python_version = raw.get("python_version")
-    if not isinstance(python_version, str) or not _PYTHON_VERSION.fullmatch(
-        python_version
+    if not isinstance(config.python_version, str) or not _PYTHON_VERSION.fullmatch(
+        config.python_version
     ):
         raise ValueError(
             "[image].python_version must look like '3.12', got "
-            f"{python_version!r}"
+            f"{config.python_version!r}"
         )
 
-    torch_version = raw.get("torch_version")
+    torch_version = config.torch_version
     if torch_version is not None and (
         not isinstance(torch_version, str) or not torch_version
     ):
         raise ValueError(
             "[image].torch_version must be a non-empty string or omitted"
         )
-    torch_index_url = raw.get("torch_index_url")
+    torch_index_url = config.torch_index_url
     if torch_index_url is not None and (
         not isinstance(torch_index_url, str) or not torch_index_url
     ):
@@ -373,11 +364,10 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
             "without a '+' tag."
         )
 
-    platform = raw.get("platform", DEFAULT_PLATFORM)
-    if not isinstance(platform, str) or not platform:
+    if not isinstance(config.platform, str) or not config.platform:
         raise ValueError("[image].platform must be a non-empty string")
 
-    requirements = raw.get("requirements")
+    requirements = config.requirements
     if requirements is not None and (
         not isinstance(requirements, str) or not requirements
     ):
@@ -385,23 +375,50 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
             "[image].requirements must be a non-empty string or omitted"
         )
 
+    apt_packages = config.apt_packages
+    if not isinstance(apt_packages, tuple) or any(
+        not isinstance(package, str) or not package for package in apt_packages
+    ):
+        raise ValueError("[image].apt_packages must be a list of package names")
+
+    _string_table(config.env, name="env")
+    _string_table(config.labels, name="labels")
+
+
+def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
+    """Build a typed :class:`ImageConfig` from the raw ``[image]`` table.
+
+    A missing section is an error rather than a set of defaults: the image
+    inputs are independent of ``[runtime.modal]``, so silently inheriting
+    Modal's torch pin or base image would build an image nobody configured.
+    """
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(_MISSING_SECTION)
+
+    known = {f.name for f in dataclasses.fields(ImageConfig)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"Unknown keys in [image]: {unknown}")
+
     apt_packages = raw.get("apt_packages", [])
     if not isinstance(apt_packages, list) or any(
         not isinstance(package, str) or not package for package in apt_packages
     ):
         raise ValueError("[image].apt_packages must be a list of package names")
 
-    return ImageConfig(
-        base_image=base_image,
-        python_version=python_version,
-        platform=platform,
-        torch_version=torch_version,
-        torch_index_url=torch_index_url,
+    config = ImageConfig(
+        base_image=raw.get("base_image"),
+        python_version=raw.get("python_version"),
+        platform=raw.get("platform", DEFAULT_PLATFORM),
+        torch_version=raw.get("torch_version"),
+        torch_index_url=raw.get("torch_index_url"),
         apt_packages=tuple(apt_packages),
-        requirements=requirements,
-        env=_string_table(raw.get("env", {}), name="env"),
-        labels=_string_table(raw.get("labels", {}), name="labels"),
+        requirements=raw.get("requirements"),
+        env=raw.get("env", {}),
+        labels=raw.get("labels", {}),
     )
+    validate_image_config(config)
+    return config
 
 
 __all__ = [
@@ -424,4 +441,5 @@ __all__ = [
     "image_reference",
     "image_tag",
     "torch_pin",
+    "validate_image_config",
 ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,10 @@ from neurogen.image.plan import (
     DEFAULT_PLATFORM,
     ImageConfig,
     image_config_from_section,
+)
+
+CONFIG_EXAMPLE = (
+    Path(__file__).resolve().parents[1] / "config" / "config.example.toml"
 )
 
 MINIMAL = {"base_image": "python:3.12-slim", "python_version": "3.12"}
@@ -202,6 +207,21 @@ def test_a_cli_style_config_can_be_built_for_every_documented_key() -> None:
     assert overridden.base_image.startswith("nvidia/cuda")
     assert overridden.torch_version is None
     assert overridden.env == {"NEUROGEN_DEBUG": "0", "EXTRA": "1"}
+
+
+def test_the_example_config_image_section_is_accepted() -> None:
+    document = tomllib.loads(CONFIG_EXAMPLE.read_text(encoding="utf-8"))
+
+    config = image_config_from_section(document["image"])
+
+    assert config.base_image == "python:3.12-slim"
+    assert config.python_version == "3.12"
+    assert config.platform == DEFAULT_PLATFORM
+    assert config.torch_version == "2.6.0+cu124"
+    assert config.torch_index_url == "https://download.pytorch.org/whl/cu124"
+    assert config.apt_packages == ("git",)
+    assert config.requirements is None
+    assert "org.opencontainers.image.source" in config.labels
 
 
 def test_image_config_is_frozen() -> None:

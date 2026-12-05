@@ -368,6 +368,20 @@ def test_manifest_is_deterministic_and_free_of_paths_and_timestamps(
     assert "created" not in text.lower()
 
 
+def test_render_manifest_records_env_and_label_names(tmp_path: Path) -> None:
+    plan = _full_plan(tmp_path)
+
+    manifest = render_manifest(
+        plan,
+        REFERENCE,
+        env_names=("LOG_LEVEL", "NEUROGEN_IMAGE_FORMAT"),
+        label_names=("org.opencontainers.image.title",),
+    )
+
+    assert manifest["env_keys"] == ["LOG_LEVEL", "NEUROGEN_IMAGE_FORMAT"]
+    assert manifest["label_keys"] == ["org.opencontainers.image.title"]
+
+
 def test_render_manifest_matches_the_written_document(tmp_path: Path) -> None:
     plan = _full_plan(tmp_path)
     output = tmp_path / "out"
@@ -446,6 +460,32 @@ def test_an_output_root_that_is_a_file_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="is not a directory"):
         write_image_context(plan, reference=REFERENCE, output=output)
+
+
+def test_an_output_of_the_working_directory_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _full_plan(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="--output must name a directory") as excinfo:
+        write_image_context(plan, reference=REFERENCE, output=Path("."))
+
+    assert "not '.'" in str(excinfo.value)
+    assert not (tmp_path / CONTEXT_DIR).exists()
+
+
+def test_an_output_above_the_working_directory_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _full_plan(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path.parent
+
+    with pytest.raises(ValueError, match="--output must name a directory") as excinfo:
+        write_image_context(plan, reference=REFERENCE, output=parent)
+
+    assert str(parent) in str(excinfo.value)
 
 
 # --- atomicity -------------------------------------------------------------

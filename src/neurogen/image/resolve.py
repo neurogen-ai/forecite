@@ -32,8 +32,6 @@ from neurogen.image.build import (
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
-    FRAMEWORK_VERSION_ENV,
-    IMAGE_FORMAT_ENV,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
@@ -43,6 +41,7 @@ from neurogen.image.plan import (
     check_image_secrets,
     image_env,
     image_tag,
+    validate_image_config,
 )
 from neurogen.image.wheels import (
     build_wheel,
@@ -62,8 +61,6 @@ _MISSING_WORK_DIR = (
     "image resolution needs a work_dir to build or stage the framework, "
     "project, and local dependency wheels; pass a temporary directory"
 )
-_FIXED_ENV = (IMAGE_FORMAT_ENV, FRAMEWORK_VERSION_ENV)
-
 _EDITABLE = re.compile(r"^(?:-e|--editable)(?:\s|=|$)")
 _DIRECT_REFERENCE = re.compile(r"\s@\s")
 _PATH_PREFIXES = (".", "/", "~", "\\")
@@ -93,6 +90,16 @@ def _check_requirement_entry(entry: str) -> None:
             f"requirements entry {shown} is an editable install; image builds "
             "need index requirements such as 'polars==1.38.1'. Remove "
             "-e/--editable and pin a version."
+        )
+    tokens = entry.split(maxsplit=1)
+    first_token = tokens[0] if tokens else ""
+    if first_token.startswith("-"):
+        raise ValueError(
+            f"requirements entry {shown} is a pip option line; the image build "
+            "resolves the standalone requirements file, so options such as -r, "
+            "-c, -e, and --index-url are unsupported. Set the torch index with "
+            "[image].torch_index_url and pin requirements such as "
+            "'polars==1.38.1'."
         )
     if "git+" in entry or entry.startswith("git:"):
         reference = entry.split("#", 1)[0]
@@ -127,7 +134,9 @@ def _read_requirements(path: Path) -> tuple[str, ...]:
         raise ValueError(f"Cannot read requirements file {path}: {exc}") from exc
     entries: list[str] = []
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
+        if raw.lstrip().startswith("#"):
+            continue
+        line = re.split(r"\s#", raw, maxsplit=1)[0].strip()
         if line:
             entries.append(line)
     return tuple(entries)
@@ -282,6 +291,7 @@ def resolve_image_plan(
     """
     if project is None:
         raise ValueError(MISSING_PROJECT)
+    validate_image_config(config)
     if framework != "auto":
         raise ValueError(
             f"--framework expects 'auto', got {framework!r}; pass "

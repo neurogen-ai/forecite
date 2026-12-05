@@ -85,6 +85,12 @@ SHARED = "section"
 SHARED = "section"
 """
 
+CONFIG_WITHOUT_TORCH_INDEX = """\
+[image]
+base_image = "python:3.12-slim"
+python_version = "3.12"
+"""
+
 
 def _write_project(root: Path, *, config: str = CONFIG_WITH_IMAGE) -> Path:
     root.mkdir(parents=True, exist_ok=True)
@@ -222,6 +228,60 @@ def test_build_succeeds_with_an_image_section(
     assert result.exit_code == 0, result.output
     assert calls["resolve"]["config"].base_image == "python:3.12-slim"
     assert calls["write"]["output"] == output
+
+
+def test_invalid_python_override_is_rejected_before_writing(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writes: list[dict[str, object]] = []
+
+    def fake_write(*args: object, **kwargs: object) -> Path:
+        writes.append(kwargs)
+        return kwargs["output"]  # type: ignore[return-value]
+
+    monkeypatch.setattr(image, "write_image_context", fake_write)
+
+    result = _invoke("--output", str(tmp_path / "out"), "--python", "py3.12")
+
+    assert result.exit_code != 0
+    assert "[image].python_version must look like '3.12'" in result.output
+    assert not writes
+
+
+def test_torch_override_needs_the_section_index_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _write_project(tmp_path / "demo", config=CONFIG_WITHOUT_TORCH_INDEX)
+    monkeypatch.chdir(root)
+    writes: list[dict[str, object]] = []
+
+    def fake_write(*args: object, **kwargs: object) -> Path:
+        writes.append(kwargs)
+        return kwargs["output"]  # type: ignore[return-value]
+
+    monkeypatch.setattr(image, "write_image_context", fake_write)
+
+    result = _invoke(
+        "--output", str(tmp_path / "out"), "--torch", "2.6.0+cu124"
+    )
+
+    assert result.exit_code != 0
+    assert "[image].torch_index_url" in result.output
+    assert not writes
+
+
+def test_secret_name_lists_reach_the_context_writer(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    assert calls["write"]["env_names"] == ("NEUROGEN_IMAGE_FORMAT",)
+    assert calls["write"]["label_names"] == (
+        "org.opencontainers.image.title",
+    )
 
 
 # --- option plumbing -------------------------------------------------------

@@ -188,6 +188,29 @@ def _swap_into_place(staging: Path, output: Path) -> None:
     shutil.rmtree(backup)
 
 
+def _check_output_root(output: Path) -> None:
+    """Reject an ``--output`` that cannot be staged below the working directory.
+
+    A bare ``.`` or ``/`` has no basename, so the staging directory prefix
+    would be empty and the write fails with a bare :class:`OSError`. Staging
+    also renames a sibling of the output root, so an output that is the
+    working directory or one of its ancestors would move or replace the tree
+    the command is reading from.
+    """
+    if not output.name:
+        raise ValueError(
+            "--output must name a directory below the working directory, not "
+            f"{str(output)!r}"
+        )
+    resolved = output.expanduser().resolve()
+    working = Path.cwd().resolve()
+    if resolved == working or resolved in working.parents:
+        raise ValueError(
+            "--output must name a directory below the working directory, not "
+            f"{str(output)!r}"
+        )
+
+
 def write_image_context(
     plan: ImagePlan,
     *,
@@ -204,6 +227,7 @@ def write_image_context(
     so a failure leaves any previous root untouched. Returns ``output``.
     """
     output = Path(output)
+    _check_output_root(output)
     if output.exists():
         if not output.is_dir():
             raise ValueError(f"output root {output} is not a directory")
