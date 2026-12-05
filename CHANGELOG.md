@@ -13,7 +13,8 @@ S3-compatible artifact transport and staged S3 dataset sources.
   small artifacts. `S3ArtifactProcessor`, `MLflowArtifactProcessor`,
   `MlflowLocalArtifactProcessor`, `LocalArtifactProcessor`, and
   `CompositeArtifactProcessor` implement it; a composite writes to every
-  accepting child and reads in order.
+  accepting child and reads in order. Training logs the experiment name once,
+  so composite stacks avoid a parameter collision.
 - **Artifact URI**: `[env].artifact_uri` replaces `[env].artifact_loc` and
   accepts `mlflow://` or `s3://<bucket>[/<prefix>]`. A bare `http(s)://` URI is
   rejected with `--tracking-uri` guidance.
@@ -24,17 +25,15 @@ S3-compatible artifact transport and staged S3 dataset sources.
   refuses checkpoints above `max_object_bytes`, 100 MiB by default; builtins
   use 512 MiB. Metrics, plots, and exports stay in the tracker and MLflow.
 - **S3 datasets and cache**: a dataset `loc` accepts
-  `s3://<bucket>[/<prefix>]`. Staging records size and ETag in a manifest, skips
-  unchanged objects, and keys the IPC cache by that identity; transport
-  identity comes from `[source.s3]`. `cache list` reports remote identity,
-  staged size, and object count, and `cache remove` never deletes remote
-  objects.
+  `s3://<bucket>[/<prefix>]`. Staging records size and ETag, skips unchanged
+  objects, and keys the IPC cache by that identity; `[source.s3]` supplies
+  transport identity. `cache list` reports remote identity and `cache remove`
+  never deletes remote objects.
 - **Machine settings document**: `--settings` accepts a local path,
   `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>` and
-  replaces the project `config.toml`. `--tracking-uri` is resolved first.
-- **Documentation**: README and docs cover artifact processors,
-  `artifact_uri`, settings, S3 staging, remote cache reporting, eval
-  resolution.
+  replaces the project `config.toml`; `--tracking-uri` resolves first.
+- **Documentation**: README and docs cover processors, `artifact_uri`,
+  settings, S3 staging, and remote cache.
 
 ### Breaking changes
 
