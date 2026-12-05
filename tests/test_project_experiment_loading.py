@@ -184,7 +184,7 @@ def test_jobs_default_to_no_project_identity() -> None:
     from neurogen.training.pipeline.eval import EvalJob
     from neurogen.training.pipeline.train import TrainJob
 
-    env = Env(tracking_uri="http://mlflow:5000", artifact_loc=Path("/tmp/artifacts"))
+    env = Env(tracking_uri="http://mlflow:5000", artifact_uri="mlflow://")
     train = TrainJob(
         experiment_name="rhlm", experiment_source=b"", env=env
     )

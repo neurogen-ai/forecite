@@ -22,7 +22,7 @@ _DIGEST = "b" * 64
 
 
 def _env() -> Env:
-    return Env(tracking_uri="http://127.0.0.1:5000", artifact_loc="/tmp/artifacts")
+    return Env(tracking_uri="http://127.0.0.1:5000", artifact_uri="mlflow://")
 
 
 def _train_job(**overrides: object) -> TrainJob:

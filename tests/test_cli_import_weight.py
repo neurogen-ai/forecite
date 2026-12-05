@@ -106,7 +106,7 @@ class TestModalClientPathsAreTorchFree:
             "from neurogen.config.env import Env\n"
             "import neurogen.runtime.factory\n"
             "env = Env(\n"
-            "    tracking_uri='http://127.0.0.1:5000', artifact_loc='/tmp/a',\n"
+            "    tracking_uri='http://127.0.0.1:5000', artifact_uri='mlflow://',\n"
             "    runtime={'default': 'modal',\n"
             "             'modal': {'project': 'p', 'checkpoint_volume': 'cv'}},\n"
             "    source={'modal': {'volume': 'openalex-staged'}},\n"

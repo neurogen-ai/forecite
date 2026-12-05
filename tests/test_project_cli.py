@@ -108,14 +108,14 @@ def test_project_config_toml_supplies_env_defaults(
     (tmp_path / "config.toml").write_text(
         "[env]\n"
         'tracking_uri = "sqlite:///./custom-mlflow.db"\n'
-        'artifact_loc = "./custom-artifacts"\n',
+        'artifact_uri = "s3://project-bucket/custom-artifacts"\n',
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
     set_project_override(None)
     env = load_env()
     assert env.tracking_uri == "sqlite:///./custom-mlflow.db"
-    assert env.artifact_loc == Path("./custom-artifacts")
+    assert env.artifact_uri == "s3://project-bucket/custom-artifacts"
 
 
 def test_builtin_config_resolves_from_the_package(tmp_path: Path) -> None:

@@ -15,7 +15,6 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
@@ -34,7 +33,7 @@ class _SourceEnv:
     """The slice of :class:`Env` the config resolver reads for ``mlflow://``."""
 
     tracking_uri: str
-    artifact_loc: Path = Path("/tmp/artifacts")
+    artifact_uri: str = "mlflow://"
 
 
 def resolve_settings(

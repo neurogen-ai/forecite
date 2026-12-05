@@ -42,7 +42,7 @@ def _env(tmp_path: Path, **modal_config: object) -> Env:
     config.update(modal_config)
     return Env(
         tracking_uri="http://mlflow:5000",
-        artifact_loc=tmp_path / "artifacts",
+        artifact_uri="mlflow://",
         runtime={"default": "modal", "modal": config},
         source={"default": "modal", "modal": {"volume": "openalex-staged"}},
     )

@@ -75,8 +75,8 @@ def main(
     tracking_uri: str | None = typer.Option(
         None, "--tracking-uri", help="Override MLflow tracking URI"
     ),
-    artifact_loc: Path | None = typer.Option(
-        None, "--artifact-loc", help="Override artifact storage location"
+    artifact_uri: str | None = typer.Option(
+        None, "--artifact-uri", help="Override artifact URI (mlflow:// or an s3://bucket/prefix URL)"
     ),
 ) -> None:
     from neurogen.data.pipeline.describe import DescribeJob, split_columns
@@ -88,7 +88,7 @@ def main(
             k: v
             for k, v in {
                 "tracking_uri": tracking_uri,
-                "artifact_loc": artifact_loc,
+                "artifact_uri": artifact_uri,
             }.items()
             if v is not None
         },

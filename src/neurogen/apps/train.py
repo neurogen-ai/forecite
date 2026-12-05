@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import warnings
 from logging import getLogger
-from pathlib import Path
 
 import typer
 
@@ -101,10 +100,10 @@ def main(
         "--tracking-uri",
         help="Override MLflow tracking URI",
     ),
-    artifact_loc: Path | None = typer.Option(
+    artifact_uri: str | None = typer.Option(
         None,
-        "--artifact-loc",
-        help="Override artifact storage location",
+        "--artifact-uri",
+        help="Override artifact URI (mlflow:// or an s3://bucket/prefix URL)",
     ),
     config: str | None = typer.Option(
         None,
@@ -177,7 +176,7 @@ def main(
             k: v
             for k, v in {
                 "tracking_uri": tracking_uri,
-                "artifact_loc": artifact_loc,
+                "artifact_uri": artifact_uri,
             }.items()
             if v is not None
         },

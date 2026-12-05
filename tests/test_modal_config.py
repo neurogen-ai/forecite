@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from neurogen.config.env import (
     Env,
     GpuConfig,
-    Path,
     assert_staged_volume_matches_source,
     modal_runtime_config,
 )
@@ -16,7 +17,7 @@ from neurogen.config.env import (
 def _env(modal: dict) -> Env:
     return Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=Path("/tmp/artifacts"),
+        artifact_uri="mlflow://",
         runtime={"default": "local", "modal": modal},
     )
 
@@ -41,7 +42,7 @@ def test_defaults_when_section_missing() -> None:
 def _env_modal_absent() -> Env:
     return Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=Path("/tmp/artifacts"),
+        artifact_uri="mlflow://",
         runtime={"default": "local"},
     )
 
@@ -171,7 +172,7 @@ def _staged_env(modal: dict, source_volume: str | None) -> Env:
         source["modal"] = {"volume": source_volume}
     return Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=Path("/tmp/artifacts"),
+        artifact_uri="mlflow://",
         runtime={"default": "modal", "modal": modal},
         source=source,
     )

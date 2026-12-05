@@ -67,7 +67,7 @@ def env(tmp_path: Path) -> Env:
     """Return an Env with source backends pointing at temp directories."""
     return Env(
         tracking_uri=f"sqlite:///{tmp_path / 'mlflow.db'}",
-        artifact_loc=tmp_path / "artifacts",
+        artifact_uri="mlflow://",
         runtime={"default": "local"},
         source={
             "default": "local",

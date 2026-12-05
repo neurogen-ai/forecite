@@ -13,13 +13,23 @@ experiment = "rhae"
 # Local SQLite store by default: no server required. Use an HTTP tracking
 # server (e.g. "http://127.0.0.1:5000") when one is running.
 tracking_uri = "sqlite:///mlflow.db"
-artifact_loc = "/tmp/artifacts"
+artifact_uri = "mlflow://"
 
 [source]
 default = "local"
 
 [source.local]
 base_dir = "/path/to/data"
+
+# S3-compatible artifact and dataset transport. Cloudflare R2 is addressed as
+# s3:// with this endpoint and region, not as a separate r2:// scheme. Choose
+# the artifact destination with [env].artifact_uri; credentials come from the
+# standard AWS environment and instance chain, never from this file.
+[source.s3]
+endpoint_url = "https://<account>.r2.cloudflarestorage.com"
+region = "auto"
+path_style = true
+staging_dir = "/workspace/data-staging"
 
 [source.modal]
 volume = "openalex-staged"

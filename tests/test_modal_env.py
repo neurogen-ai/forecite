@@ -6,6 +6,7 @@ the optional ``modal`` package installed.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from neurogen.config.env import Env, ModalRuntimeConfig
 from neurogen.runtime.modal_env import (
     assert_no_paths,
     container_env,
+    init_container_cache_root,
     remote_tracking_uri,
     restore_env,
     wire_env,
@@ -24,11 +26,17 @@ import pytest
 def _env(tracking_uri: str = "http://127.0.0.1:5000") -> Env:
     return Env(
         tracking_uri=tracking_uri,
-        artifact_loc=Path("/tmp/artifacts"),
+        artifact_uri="s3://artifact-bucket/prefix",
         runtime={},
         source={
             "default": "local",
             "local": {"base_dir": "/tmp/data"},
+            "s3": {
+                "endpoint_url": "https://objects.example.invalid",
+                "region": "auto",
+                "path_style": True,
+                "staging_dir": "/workspace/data-staging",
+            },
         },
     )
 
@@ -72,13 +80,13 @@ def test_remote_tracking_uri_override_wins_over_loopback() -> None:
     assert remote_tracking_uri(_env(), cfg) == "https://mlflow.example.com"
 
 
-def test_container_env_maps_artifact_loc_to_checkpoint_volume() -> None:
+def test_container_env_keeps_the_artifact_uri() -> None:
     env = container_env(
         _env(tracking_uri="http://mlflow:5000"),
         _cfg(),
         tracking_uri="http://mlflow:5000",
     )
-    assert env.artifact_loc.as_posix() == "/modal/cf-checkpoints"
+    assert env.artifact_uri == "s3://artifact-bucket/prefix"
     assert env.tracking_uri == "http://mlflow:5000"
 
 
@@ -88,22 +96,32 @@ def test_container_env_switches_source_backend_to_modal() -> None:
     assert env.source["modal"]["volume"] == "openalex-staged"
 
 
+def test_container_env_preserves_other_source_sections() -> None:
+    env = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
+    assert env.source["local"] == {"base_dir": "/tmp/data"}
+    assert env.source["s3"] == {
+        "endpoint_url": "https://objects.example.invalid",
+        "region": "auto",
+        "path_style": True,
+        "staging_dir": "/workspace/data-staging",
+    }
+
+
 def test_container_env_respects_custom_volume_labels() -> None:
     cfg = _cfg(staged_volume="my-stage", checkpoint_volume="my-cp")
     env = container_env(_env(), cfg, tracking_uri="http://mlflow:5000")
-    assert env.artifact_loc.as_posix() == "/modal/my-cp"
     assert env.source["modal"]["volume"] == "my-stage"
 
 
-def test_wire_env_stringifies_artifact_loc() -> None:
-    wired = wire_env(_env())
-    assert wired.artifact_loc == "/tmp/artifacts"
-    assert not isinstance(wired.artifact_loc, Path)
+def test_wire_env_is_the_identity_for_a_string_artifact_uri() -> None:
+    env = _env()
+    assert wire_env(env) == env
+    assert wire_env(env).artifact_uri == "s3://artifact-bucket/prefix"
 
 
 def test_wire_restore_round_trips() -> None:
     env = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
-    assert restore_env(wire_env(env)).artifact_loc == env.artifact_loc
+    assert restore_env(wire_env(env)) == env
 
 
 def test_assert_no_paths_accepts_wired_env() -> None:
@@ -112,7 +130,7 @@ def test_assert_no_paths_accepts_wired_env() -> None:
 
 def test_assert_no_paths_rejects_raw_path() -> None:
     with pytest.raises(ValueError, match="pathlib"):
-        assert_no_paths(_env())
+        assert_no_paths(Path("/x"))
 
 
 @dataclass
@@ -127,3 +145,31 @@ def test_assert_no_paths_walks_nested_containers() -> None:
     }
     with pytest.raises(ValueError, match=r"payload\['leaf'\]\.root"):
         assert_no_paths(payload)
+
+
+def test_init_container_cache_root_uses_the_checkpoint_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FORECITE_CACHE_DIR", raising=False)
+    env = Env(
+        tracking_uri="http://mlflow:5000",
+        runtime={"modal": {"checkpoint_volume": "cf-checkpoints"}},
+    )
+
+    init_container_cache_root(env)
+
+    assert os.environ["FORECITE_CACHE_DIR"] == "/modal/cf-checkpoints"
+
+
+def test_init_container_cache_root_does_not_overwrite_an_explicit_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FORECITE_CACHE_DIR", "/explicit/cache")
+    env = Env(
+        tracking_uri="http://mlflow:5000",
+        runtime={"modal": {"checkpoint_volume": "cf-checkpoints"}},
+    )
+
+    init_container_cache_root(env)
+
+    assert os.environ["FORECITE_CACHE_DIR"] == "/explicit/cache"

@@ -65,7 +65,8 @@ _CONFIG = """\
 # SQLite tracking store: no server required. Point this at an HTTP server
 # (e.g. "http://127.0.0.1:5000") when one is running instead.
 tracking_uri = "sqlite:///mlflow.db"
-artifact_loc = "./artifacts"
+# Artifact destination: mlflow:// (tracking store) or s3://<bucket>[/<prefix>].
+artifact_uri = "mlflow://"
 
 [source]
 default = "local"

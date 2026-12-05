@@ -18,7 +18,7 @@ runner = CliRunner()
 
 SETTINGS = b"""[env]
 tracking_uri = "sqlite:///settings.db"
-artifact_loc = "/tmp/settings-artifacts"
+artifact_uri = "s3://settings-bucket/artifacts"
 
 [source]
 default = "local"
@@ -86,7 +86,7 @@ def test_http_settings_source_resolves_the_document(
     document = resolve_settings(
         "https://example.test/settings.toml", tracking_uri=None
     )
-    assert document["env"]["artifact_loc"] == "/tmp/settings-artifacts"
+    assert document["env"]["artifact_uri"] == "s3://settings-bucket/artifacts"
 
 
 def test_s3_settings_source_resolves_through_the_lazy_client(
@@ -182,7 +182,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "config.toml").write_text(
         "[env]\n"
         'tracking_uri = "sqlite:///project.db"\n'
-        'artifact_loc = "/tmp/project-artifacts"\n'
+        'artifact_uri = "s3://project-bucket/artifacts"\n'
         "\n[source]\n"
         'default = "modal"\n'
         "\n[source.modal]\n"
@@ -202,7 +202,7 @@ def test_supplied_settings_take_precedence_over_project_config(
     env = load_env_for_ctx({"settings": str(path)})
 
     assert env.tracking_uri == "sqlite:///settings.db"
-    assert env.artifact_loc == Path("/tmp/settings-artifacts")
+    assert env.artifact_uri == "s3://settings-bucket/artifacts"
 
 
 def test_supplied_settings_replace_rather_than_merge(project: Path) -> None:

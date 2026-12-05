@@ -6,16 +6,22 @@ without importing the optional ``modal`` package.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import importlib.metadata
 import logging
+import os
 import re
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePath
+from pathlib import PurePath
 from typing import Any
 from urllib.parse import urlparse
 
-from neurogen.config.env import Env, ModalRuntimeConfig
+from neurogen.config.env import (
+    Env,
+    ModalRuntimeConfig,
+    modal_runtime_config_from_section,
+)
 
 #: Environment variable carrying the absolute path of the locally built
 #: neurogen wheel into the Modal image build. ``neurogen deploy`` bakes it into
@@ -63,40 +69,56 @@ def remote_tracking_uri(env: Env, cfg: ModalRuntimeConfig) -> str:
 def container_env(env: Env, cfg: ModalRuntimeConfig, tracking_uri: str) -> Env:
     """Map the job Env onto the modal volume mounts.
 
-    ``artifact_loc`` becomes the checkpoint-volume mount (scratch/cache for
-    ``torch.save`` and the source for ``mlflow.log_artifact``), and the source
-    default flips to the Modal backend so experiment ``build`` resolves
-    datasets against the staged volume.
+    The source default flips to the Modal backend so experiment ``build``
+    resolves datasets against the staged volume, while every other ``[source]``
+    section (notably ``source.s3`` transport identity) survives unchanged. The
+    user-facing ``artifact_uri`` is not repurposed as a local path; the
+    container derives its cache root from the checkpoint volume at entry.
     """
-    return replace(
-        env,
-        tracking_uri=tracking_uri,
-        artifact_loc=Path(f"/modal/{cfg.checkpoint_volume}"),
-        source={
-            "default": "modal",
-            "modal": {"volume": cfg.staged_volume},
-        },
-    )
+    source = copy.deepcopy(env.source)
+    source["default"] = "modal"
+    modal_source = source.get("modal")
+    if not isinstance(modal_source, dict):
+        modal_source = {}
+    else:
+        modal_source = dict(modal_source)
+    modal_source["volume"] = cfg.staged_volume
+    source["modal"] = modal_source
+    return replace(env, tracking_uri=tracking_uri, source=source)
 
 
 def wire_env(env: Env) -> Env:
-    """Return ``env`` with ``artifact_loc`` stringified for the Modal wire.
+    """Return the job Env unchanged for the Modal wire.
 
-    The client and image Python versions are independent (a 3.13 CLI often
-    dispatches to a 3.12 image). Modal pickles the job payload with the client
-    and unpickles it in the container, and ``pathlib`` pickles by
-    version-specific class: Python 3.13 emits ``pathlib._local.PosixPath``,
-    which a 3.12 image cannot import, so any ``Path`` in the payload crashes
-    deserialization. ``artifact_loc`` is the only ``Path`` the train/eval jobs
-    carry; it crosses as a plain ``str`` and :func:`restore_env` rebuilds it
-    in-container.
+    ``artifact_uri`` is a plain ``str``, so the payload no longer carries a
+    ``pathlib`` object and needs no wire-specific conversion. The function is
+    kept as the named wire seam used by every dispatch site.
     """
-    return replace(env, artifact_loc=str(env.artifact_loc))  # type: ignore[arg-type]
+    return env
 
 
 def restore_env(env: Env) -> Env:
-    """Rebuild the ``artifact_loc`` ``Path`` that :func:`wire_env` stringified."""
-    return replace(env, artifact_loc=Path(env.artifact_loc))
+    """Return the received job Env unchanged.
+
+    ``artifact_uri`` is already a plain ``str``; the container needs no
+    reconstruction step.
+    """
+    return env
+
+
+def init_container_cache_root(env: Env) -> None:
+    """Point the shared cache root at the checkpoint volume when unset.
+
+    The S3 processor stages checkpoints under ``FORECITE_CACHE_DIR`` (default
+    ``./.temp``). Inside a Modal train/eval container the persistent
+    checkpoint volume is mounted at ``/modal/<checkpoint_volume>``, so that is
+    the scratch root. An explicitly supplied ``FORECITE_CACHE_DIR`` wins.
+    """
+    if os.environ.get("FORECITE_CACHE_DIR"):
+        return
+    cfg = modal_runtime_config_from_section(env.runtime.get("modal", {}))
+    if cfg.checkpoint_volume:
+        os.environ["FORECITE_CACHE_DIR"] = f"/modal/{cfg.checkpoint_volume}"
 
 
 def assert_container_version(client_version: str) -> None:
@@ -244,9 +266,9 @@ def assert_no_paths(obj: Any, *, _path: str = "payload") -> None:
 
     A 3.13 client pickles ``pathlib.Path`` as ``pathlib._local.PosixPath`` and
     a 3.12 image cannot import that module, so a stray ``Path`` fails only
-    inside the container with an opaque deserialization error. The dispatch
-    paths stringify ``artifact_loc`` via :func:`wire_env`; this guard turns a
-    new ``Path`` field into a clear client-side error before ``.spawn()``.
+    inside the container with an opaque deserialization error. The wire
+    payloads carry no ``pathlib`` values today; this guard turns a new
+    ``Path`` field into a clear client-side error before ``.spawn()``.
     """
     if isinstance(obj, PurePath):
         raise ValueError(

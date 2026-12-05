@@ -64,10 +64,10 @@ def main(
         "--tracking-uri",
         help="Forwarded to train: override MLflow tracking URI",
     ),
-    artifact_loc: Path | None = typer.Option(
+    artifact_uri: str | None = typer.Option(
         None,
-        "--artifact-loc",
-        help="Forwarded to train: override artifact storage location",
+        "--artifact-uri",
+        help="Forwarded to train: override artifact URI (mlflow:// or an s3://bucket/prefix URL)",
     ),
     runtime_name: str | None = typer.Option(
         None,
@@ -149,7 +149,7 @@ def main(
             k: v
             for k, v in {
                 "tracking_uri": tracking_uri,
-                "artifact_loc": artifact_loc,
+                "artifact_uri": artifact_uri,
             }.items()
             if v is not None
         },
@@ -327,7 +327,7 @@ def main(
                     progress,
                     gpu,
                     tracking_uri,
-                    artifact_loc,
+                    artifact_uri,
                     runtime_name,
                     early_stop,
                     early_stop_threshold,
@@ -391,7 +391,7 @@ def _passthrough(
     progress: bool,
     gpu: bool,
     tracking_uri: str | None,
-    artifact_loc: Path | None,
+    artifact_uri: str | None,
     runtime_name: str | None,
     early_stop: list[str],
     early_stop_threshold: float,
@@ -412,8 +412,8 @@ def _passthrough(
     args.append("--gpu" if gpu else "--no-gpu")
     if tracking_uri is not None:
         args += ["--tracking-uri", tracking_uri]
-    if artifact_loc is not None:
-        args += ["--artifact-loc", str(artifact_loc)]
+    if artifact_uri is not None:
+        args += ["--artifact-uri", artifact_uri]
     if runtime_name is not None:
         args += ["--runtime", runtime_name]
     if early_stop:

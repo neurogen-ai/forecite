@@ -138,7 +138,7 @@ def staged_env(tmp_path_factory: pytest.TempPathFactory):
     _stage_corpus(root)
     return Env(
         tracking_uri=f"sqlite:///{root / 'mlflow.db'}",
-        artifact_loc=root / "artifacts",
+        artifact_uri="mlflow://",
         source={"default": "local", "local": {"base_dir": str(root)}},
     )
 
@@ -199,7 +199,7 @@ def test_train_run_logs_config_override_artifact(
 
     env = Env(
         tracking_uri=tracking_uri,
-        artifact_loc=tmp_path / "artifacts",
+        artifact_uri="mlflow://",
         source={"default": "local", "local": {"base_dir": str(source_root)}},
     )
     job = TrainJob(

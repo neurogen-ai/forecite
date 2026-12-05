@@ -186,7 +186,7 @@ def test_local_runtime_registers_models_from_env(
     _patch_weights(monkeypatch)
     env = Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=tmp_path / "artifacts",
+        artifact_uri="mlflow://",
         models=_entry(tmp_path, absolute=True),
     )
     runtime = LocalRuntime(env=env)
@@ -220,7 +220,7 @@ def test_build_runtime_local_registers_models(tmp_path, registry, monkeypatch) -
     _patch_weights(monkeypatch)
     env = Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=tmp_path / "artifacts",
+        artifact_uri="mlflow://",
         models=_entry(tmp_path, absolute=True),
     )
     runtime = build_runtime("local", env)

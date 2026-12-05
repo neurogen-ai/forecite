@@ -59,6 +59,7 @@ from neurogen.runtime.modal_env import (
     assert_no_paths,
     assert_project_identity,
     container_env,
+    init_container_cache_root,
     installed_project_version,
     remote_tracking_uri,
     restore_env,
@@ -531,6 +532,7 @@ class ModalTrainGPU:
             identity.name, identity.version, identity.sha256
         )
         logger.info("ModalTrainGPU.train: starting train job")
+        init_container_cache_root(job.env)
         return run_train_pipeline(replace(job, env=restore_env(job.env)))
 
 
@@ -557,6 +559,7 @@ class ModalEvalGPU:
             identity.name, identity.version, identity.sha256, strict=False
         )
         logger.info("ModalEvalGPU.eval: starting eval job")
+        init_container_cache_root(job.env)
         return run_eval_pipeline(replace(job, env=restore_env(job.env)))
 
 

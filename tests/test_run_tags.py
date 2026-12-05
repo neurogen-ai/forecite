@@ -27,7 +27,7 @@ _DIGEST = "c" * 64
 def _env(tmp_path: Path | None = None) -> Env:
     return Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc=(tmp_path / "artifacts") if tmp_path else "/tmp/artifacts",
+        artifact_uri="mlflow://",
     )
 
 

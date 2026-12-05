@@ -107,6 +107,7 @@ def test_generated_config_declares_modal_runtime_defaults(
     data = tomllib.loads(
         (tmp_path / "demo" / "config.toml").read_text(encoding="utf-8")
     )
+    assert data["env"]["artifact_uri"] == "mlflow://"
     modal = data["runtime"]["modal"]
     assert modal["app_name"] == "demo"
     assert modal["torch_version"] == "2.6.0+cu124"

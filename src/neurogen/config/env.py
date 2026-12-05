@@ -16,6 +16,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from neurogen.config.credentials import load_dotenv_if_present
 from neurogen.config.settings import resolve_settings
@@ -90,13 +91,63 @@ class ModalRuntimeConfig:
 
 @dataclass(frozen=True, kw_only=True)
 class Env:
-    """Machine-specific settings that are not experiment-relevant."""
+    """Machine-specific settings that are not experiment-relevant.
+
+    ``artifact_uri`` is the user-facing artifact destination. It selects the
+    experiment's processor stack and carries no server address: ``mlflow://``
+    uses ``tracking_uri`` for the MLflow server, and
+    ``s3://<bucket>[/<prefix>]`` addresses object storage.
+    """
 
     tracking_uri: str
-    artifact_loc: Path
+    artifact_uri: str = "mlflow://"
     runtime: dict[str, Any] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
     models: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _validate_artifact_uri(self.artifact_uri)
+
+
+def _validate_artifact_uri(artifact_uri: object) -> None:
+    """Reject artifact destinations outside the supported backend schemes."""
+    if not isinstance(artifact_uri, str) or not artifact_uri:
+        raise ValueError(
+            "Env.artifact_uri must be a non-empty string; use mlflow:// or "
+            "s3://<bucket>[/<prefix>]"
+        )
+    parts = urlsplit(artifact_uri)
+    scheme = parts.scheme.lower()
+    if scheme in {"http", "https"}:
+        raise ValueError(
+            f"Unsupported artifact URI {artifact_uri!r}: an HTTP(S) artifact "
+            "URL belongs in --tracking-uri or [env].tracking_uri, not in the "
+            "artifact URI. Use mlflow:// or s3://<bucket>[/<prefix>]."
+        )
+    if scheme == "mlflow":
+        if parts.netloc or parts.path.strip("/"):
+            raise ValueError(
+                f"Unsupported artifact URI {artifact_uri!r}: mlflow:// carries "
+                "no server address. Set the server with --tracking-uri or "
+                "[env].tracking_uri and keep the artifact URI as mlflow://."
+            )
+        return
+    if scheme == "s3":
+        if not parts.netloc:
+            raise ValueError(
+                f"Unsupported artifact URI {artifact_uri!r}: s3:// must name "
+                "a bucket, as in s3://<bucket>[/<prefix>]"
+            )
+        if parts.query or parts.fragment:
+            raise ValueError(
+                f"Unsupported artifact URI {artifact_uri!r}: s3:// artifact "
+                "URIs are s3://<bucket>[/<prefix>] with no query or fragment"
+            )
+        return
+    raise ValueError(
+        f"Unsupported artifact URI scheme {scheme!r} in {artifact_uri!r}; "
+        "use mlflow:// or s3://<bucket>[/<prefix>]"
+    )
 
 
 def _config_toml_path() -> Path | None:
@@ -133,7 +184,7 @@ def load_env(
     """Load ``[env]``, ``[source]``, ``[runtime]`` and ``[models]``.
 
     ``[source]`` defines the default data-source backend and its config. CLI
-    flags can override ``tracking_uri``/``artifact_loc`` via ``overrides`` and
+    flags can override ``tracking_uri``/``artifact_uri`` via ``overrides`` and
     source-backend options via ``source_overrides``. ``[models]`` is the local
     model registry consumed by the ``local:`` embedder scheme.
 
@@ -149,6 +200,11 @@ def load_env(
     load_dotenv_if_present()
     data = settings if settings is not None else _load_toml()
     env_data = data.get("env", {})
+    if "artifact_loc" in env_data:
+        raise ValueError(
+            "[env].artifact_loc was removed; use [env].artifact_uri with "
+            "mlflow:// or s3://<bucket>[/<prefix>]"
+        )
 
     models = data.get("models", {})
     if not isinstance(models, dict):
@@ -174,10 +230,8 @@ def load_env(
 
     return Env(
         tracking_uri=tracking_uri,
-        artifact_loc=Path(
-            overrides.get(
-                "artifact_loc", env_data.get("artifact_loc", "/tmp/artifacts")
-            )
+        artifact_uri=overrides.get(
+            "artifact_uri", env_data.get("artifact_uri", "mlflow://")
         ),
         runtime=data.get("runtime", {}),
         source=source,

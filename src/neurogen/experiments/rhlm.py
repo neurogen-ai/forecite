@@ -19,11 +19,62 @@ from neurogen.models.rhlm import (
     RH_LM,
 )
 from neurogen.training.auto_batch import resolve_batch_size
-from neurogen.training.checkpointing import MlflowLocalArtifactProcessor
+from neurogen.training.checkpointing import (
+    ArtifactProcessor,
+    CompositeArtifactProcessor,
+    MLflowArtifactProcessor,
+    S3ArtifactProcessor,
+)
 from neurogen.training.losses import SequenceCrossEntropyLoss
 from neurogen.training.strategies import StrategyConfig, TextSequenceStrategy
 from neurogen.training.tracking import TextAutoencoderTracker
 from neurogen.utils import print_param_counts
+
+
+# Per-experiment artifact transport limits. The S3 processor caches 20 GiB of
+# checkpoints per run locally; the MLflow processor accepts artifacts up to
+# 512 MiB and declines checkpoint-sized objects above that.
+LOCAL_CHECKPOINT_BYTES = 20 * 1024**3
+CHECKPOINT_MLFLOW_LIMIT = 512 * 1024**2
+
+
+def _build_checkpoints(env: Env, experiment_name: str) -> ArtifactProcessor:
+    """Build this experiment's explicit artifact processor stack.
+
+    The artifact URI selects the backend; S3 endpoint identity comes from
+    ``[source.s3]`` in machine settings. There is no config-driven backend
+    selector, so an unknown URI fails here rather than silently defaulting.
+    """
+    mlflow = MLflowArtifactProcessor(
+        tracking_uri=env.tracking_uri,
+        experiment_name=experiment_name,
+        max_object_bytes=CHECKPOINT_MLFLOW_LIMIT,
+    )
+    if env.artifact_uri == "mlflow://":
+        return mlflow
+    if not env.artifact_uri.startswith("s3://"):
+        raise ValueError(
+            f"Unsupported artifact URI {env.artifact_uri!r}; "
+            "use mlflow:// or s3://<bucket>[/<prefix>]"
+        )
+    s3 = env.source.get("s3", {})
+    if not isinstance(s3, dict) or not s3.get("endpoint_url"):
+        raise ValueError(
+            "s3:// artifact_uri requires [source.s3].endpoint_url in machine "
+            "settings"
+        )
+    return CompositeArtifactProcessor(
+        processors=(
+            S3ArtifactProcessor(
+                artifact_uri=env.artifact_uri,
+                endpoint_url=s3["endpoint_url"],
+                region=s3.get("region", "auto"),
+                path_style=s3.get("path_style", True),
+                local_cache_bytes=LOCAL_CHECKPOINT_BYTES,
+            ),
+            mlflow,
+        )
+    )
 
 
 def build(
@@ -126,11 +177,7 @@ def build(
         drop_last=False,
     )
 
-    checkpoints = MlflowLocalArtifactProcessor(
-        artifact_loc=env.artifact_loc,
-        tracking_uri=env.tracking_uri,
-        experiment_name=experiment_name,
-    )
+    checkpoints = _build_checkpoints(env, experiment_name)
 
     return Experiment(
         seed=seed,

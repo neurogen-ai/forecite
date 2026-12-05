@@ -28,7 +28,7 @@ from neurogen.training.pipeline.eval import _dry_run_config
 def _env() -> Env:
     return Env(
         tracking_uri="http://127.0.0.1:5000",
-        artifact_loc="/tmp/artifacts",
+        artifact_uri="mlflow://",
     )
 
 

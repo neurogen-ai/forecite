@@ -47,7 +47,7 @@ _TRUNCATION_MARKER = "[truncated]"
 # reason: it is harness config whose bare ``offset``/``seed`` fields collide
 # with the dataset offset and experiment seed and would raise at run start.
 _NEVER_LOG_KEYS = frozenset(
-    {"tracking_uri", "artifact_loc", "artifact_uri", "showcase"}
+    {"tracking_uri", "artifact_uri", "showcase"}
 )
 
 # Unset NumericsConfig precision fields mean "leave torch's defaults in

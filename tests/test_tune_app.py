@@ -384,8 +384,8 @@ def test_whitelist_passthrough_flags_are_forwarded(
             "--no-progress",
             "--tracking-uri",
             "http://x",
-            "--artifact-loc",
-            "/tmp/a",
+            "--artifact-uri",
+            "mlflow://",
         ],
     )
     for launch in launches:
@@ -394,7 +394,7 @@ def test_whitelist_passthrough_flags_are_forwarded(
             ("--no-gpu", None),
             ("--no-progress", None),
             ("--tracking-uri", "http://x"),
-            ("--artifact-loc", "/tmp/a"),
+            ("--artifact-uri", "mlflow://"),
         ]:
             assert flag in cmd
             if value is not None:

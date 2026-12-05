@@ -319,19 +319,19 @@ def test_tensor_logs_shape_and_dtype_never_values():
     )
 
 
-def test_tracking_uri_and_artifact_loc_are_never_logged():
+def test_tracking_uri_and_artifact_uri_are_never_logged():
     leaves = collect_scalars(
         (
             "checkpoints",
             {
                 "tracking_uri": "http://127.0.0.1:5000",
-                "artifact_loc": "/tmp/artifacts",
+                "artifact_uri": "mlflow://",
                 "include_optimizer": True,
             },
         )
     )
     assert "checkpoints.tracking_uri" not in leaves
-    assert "checkpoints.artifact_loc" not in leaves
+    assert "checkpoints.artifact_uri" not in leaves
     assert leaves["checkpoints.include_optimizer"].value is True
 
 

@@ -227,7 +227,7 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "export",
         "export_loc",
         # checkpoint processor component root: run-wiring scalars only;
-        # tracking_uri and artifact_loc are never logged (AD9)
+        # tracking_uri and artifact_uri are never logged (AD9)
         "include_optimizer",
         "include_scheduler",
         # strategy root: live objects as class names, spec dataclasses flat
@@ -257,7 +257,7 @@ def test_legacy_four_keys_fold_into_new_scheme():
         "embed_dim-forecaster",
     }
     assert "tracking_uri" not in keys
-    assert "artifact_loc" not in keys
+    assert "artifact_uri" not in keys
     # The legacy model.class / train.examples / val.examples dotted keys are
     # gone; AD7 folds them in as bare model_class and suffixed examples.
     assert "model.class" not in keys

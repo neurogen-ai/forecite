@@ -27,7 +27,7 @@ from neurogen.config.source import (
 
 
 def _env() -> Env:
-    return Env(tracking_uri="http://mlflow:5000", artifact_loc="/tmp/artifacts")
+    return Env(tracking_uri="http://mlflow:5000", artifact_uri="mlflow://")
 
 
 @pytest.fixture(autouse=True)
