@@ -14,11 +14,13 @@ Cache layout::
 ``cache_root()`` is ``$FORECITE_CACHE_DIR`` when set, else ``./.temp`` (the
 historical location). ``manifest.json`` records the inputs that shape the
 cached frame (time window, filter, column lists, subsample, source file
-stamps, dataset class, requesting experiment) so a stale cache is detected
-and rebuilt rather than silently served. Each dataset builds it with
-``config_manifest`` from its own config, so a new config field invalidates
-by default; every dataset also records its class name, so two dataset
-classes sharing one ``name`` do not serve each other's frame.
+stamps, dataset class) so a stale cache is detected and rebuilt rather than
+silently served. It also records the requesting experiment as descriptive
+metadata, but that value is not part of the cache fingerprint: experiment
+files with identical dataset configs share one cache. Each dataset builds the
+manifest with ``config_manifest`` from its own config, so a new config field
+invalidates by default; every dataset also records its class name, so two
+dataset classes sharing one ``name`` do not serve each other's frame.
 ``last_read.txt`` is an advisory sidecar recording the last successful read;
 it never takes part in hit detection.
 """
@@ -53,6 +55,11 @@ REMOTE_ETAG_PREFIX = "etag:"
 # Set by the train/eval pipelines so every manifest records which experiment
 # requested the cache; read once per manifest build in ``config_manifest``.
 EXPERIMENT_ENV_VAR = "FORECITE_EXPERIMENT"
+
+# Manifest fields recorded for tooling, not for cache validity. The requesting
+# experiment is useful to ``cache list``/``remove``, but two experiment files
+# with identical dataset configs must be able to share one cached frame.
+MANIFEST_METADATA_FIELDS = frozenset({"experiment"})
 
 # Config fields that cannot shape the cached frame: dropping them keeps a
 # cache hit across changes that only affect batching/loss (``pad``,
@@ -136,7 +143,9 @@ def config_manifest(
     is not JSON-serialisable, and ``str`` renders the full deterministic
     predicate without the object address that ``repr`` embeds (and without
     the truncation ``repr`` applies), so equal predicates fingerprint
-    identically across runs and across re-created expression objects.
+    identically across runs and across re-created expression objects. The
+    requesting experiment is recorded as metadata but is excluded from the
+    equality fingerprint by :func:`_manifest_matches`.
     """
     data: dict[str, Any] = config.model_dump()
     for key in exclude:
@@ -146,6 +155,15 @@ def config_manifest(
     data["experiment"] = os.environ.get(EXPERIMENT_ENV_VAR)
     data.update(extra or {})
     return data
+
+
+def _fingerprint(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The manifest fields that decide whether a cache can be reused."""
+    return {
+        key: value
+        for key, value in manifest.items()
+        if key not in MANIFEST_METADATA_FIELDS
+    }
 
 
 def _dump(manifest: Mapping[str, Any]) -> str:
@@ -408,7 +426,9 @@ def _manifest_matches(path: Path, manifest: Mapping[str, Any]) -> bool:
         existing = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
-    return existing == json.loads(_dump(manifest))
+    if not isinstance(existing, dict):
+        return False
+    return _fingerprint(existing) == _fingerprint(json.loads(_dump(manifest)))
 
 
 def _build(

@@ -13,6 +13,7 @@ own them are gone, but ``config_manifest`` and ``load_or_build`` survive and
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import polars as pl
@@ -21,6 +22,7 @@ import pytest
 from neurogen.data.datasets.ipc_cache import (
     EXPERIMENT_ENV_VAR,
     config_manifest,
+    hot_path,
     load_or_build,
     source_stamp,
 )
@@ -68,6 +70,40 @@ def test_equal_filters_fingerprint_identically_across_objects() -> None:
 
     assert first["filter"] == second["filter"]
     assert " at 0x" not in first["filter"]
+
+
+def test_experiment_metadata_does_not_invalidate_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
+    calls = 0
+
+    def build() -> dict[str, pl.LazyFrame]:
+        nonlocal calls
+        calls += 1
+        return {"x": pl.LazyFrame({"v": [1, 2, 3]})}
+
+    def load(experiment: str) -> None:
+        monkeypatch.setenv(EXPERIMENT_ENV_VAR, experiment)
+        load_or_build(
+            name="train",
+            columns=["x"],
+            build=build,
+            manifest=config_manifest(_text_config()),
+            auto_remove=False,
+        )
+
+    load("exp-a")
+    assert calls == 1
+
+    # The same dataset config in another experiment file reuses the frame. The
+    # experiment stays in the manifest as metadata for ``cache list/remove``.
+    load("exp-b")
+    assert calls == 1
+    manifest = json.loads(
+        (hot_path("train") / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["experiment"] == "exp-a"
 
 
 def test_cache_shaping_field_misses_but_post_cache_field_hits(
