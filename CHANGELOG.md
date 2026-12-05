@@ -5,7 +5,7 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
-## Unreleased
+## 0.12.0
 
 S3-compatible artifact transport and staged S3 dataset sources.
 
@@ -81,7 +81,7 @@ S3-compatible artifact transport and staged S3 dataset sources.
 - The generic image, runtime Dockerfile, and Vast deployment are not part of
   this release.
 
-Record: [plans/releases/0.12.0.md](plans/releases/0.12.0.md)
+Record: [plans/releases/archive/0.12.0.md](plans/releases/archive/0.12.0.md)
 
 ## 0.11.2
 
