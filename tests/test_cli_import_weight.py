@@ -171,6 +171,41 @@ class TestConfigSourceIsImportLight:
         assert result.stdout.strip() == "[]"
 
 
+class TestMachineSettingsIsImportLight:
+    def test_settings_module_loads_no_provider_or_heavy_modules(self) -> None:
+        """The root ``--settings`` module resolves through config.source but
+        must not pull boto3, mlflow, or torch into ``import neurogen.cli``."""
+        probe = (
+            "import sys, neurogen.config.settings\n"
+            "forbidden = {'mlflow', 'boto3', 'torch', 'transformers'} & set(sys.modules)\n"
+            "print(sorted(forbidden))\n"
+            "assert not forbidden, forbidden\n"
+        )
+        result = _run_probe(probe)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "[]"
+
+    def test_cli_settings_option_help_does_not_fetch_or_import_providers(
+        self,
+    ) -> None:
+        """The root callback stores ``--settings`` raw; help stays offline."""
+        probe = (
+            "import sys\n"
+            "from typer.testing import CliRunner\n"
+            "import neurogen.cli as main\n"
+            "result = CliRunner().invoke(\n"
+            "    main.app, ['--settings', 's3://bucket/settings.toml', '--help']\n"
+            ")\n"
+            "assert result.exit_code == 0, result.output\n"
+            "forbidden = {'mlflow', 'boto3', 'torch'} & set(sys.modules)\n"
+            "print(sorted(forbidden))\n"
+            "assert not forbidden, forbidden\n"
+        )
+        result = _run_probe(probe)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "[]"
+
+
 class TestGetTypeHintsGuard:
     def test_steps_coerce_resolves_stringified_annotations(self) -> None:
         """The one live get_type_hints call

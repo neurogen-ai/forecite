@@ -39,6 +39,14 @@ def main(
         "--project",
         help="Path to a neurogen project root (overrides upward discovery)",
     ),
+    settings: str | None = typer.Option(
+        None,
+        "--settings",
+        help="Machine settings document: a local path, file://, http(s)://, "
+        "s3://, or mlflow://<run_id>/<artifact_path>; replaces the project "
+        "config.toml. mlflow:// also needs --tracking-uri or "
+        "MLFLOW_TRACKING_URI",
+    ),
 ) -> None:
     """Root callback: resolve the project and experiment for subcommands."""
     try:
@@ -70,6 +78,9 @@ def main(
         "experiment": ref,
         "experiment_spec": spec,
         "project": resolved_project,
+        # Stored raw: commands that do not need machine settings never fetch
+        # this source, so root/subcommand --help stays offline and SDK-free.
+        "settings": settings,
     }
 
 

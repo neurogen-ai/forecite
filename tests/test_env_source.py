@@ -55,3 +55,44 @@ def test_load_env_rejects_non_table_models(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(env_mod, "_load_toml", lambda: {"env": {}, "models": "nope"})
     with pytest.raises(ValueError, match=r"\[models\] must be a table"):
         env_mod.load_env()
+
+
+def test_tracking_uri_chain_prefers_flag_then_env_then_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import neurogen.config.env as env_mod
+
+    monkeypatch.setattr(
+        env_mod,
+        "_load_toml",
+        lambda: {"env": {"tracking_uri": "sqlite:///toml.db"}},
+    )
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://env:5000")
+
+    assert (
+        env_mod.load_env(overrides={"tracking_uri": "http://flag:5000"}).tracking_uri
+        == "http://flag:5000"
+    )
+    assert env_mod.load_env().tracking_uri == "http://env:5000"
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI")
+    assert env_mod.load_env().tracking_uri == "sqlite:///toml.db"
+
+
+def test_settings_tracking_uri_beats_project_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import neurogen.config.env as env_mod
+
+    monkeypatch.setattr(
+        env_mod,
+        "_load_toml",
+        lambda: {"env": {"tracking_uri": "sqlite:///project.db"}},
+    )
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+
+    env = env_mod.load_env(
+        settings={"env": {"tracking_uri": "sqlite:///settings.db"}}
+    )
+
+    assert env.tracking_uri == "sqlite:///settings.db"

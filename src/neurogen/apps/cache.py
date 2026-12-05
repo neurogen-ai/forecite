@@ -130,7 +130,7 @@ def list_caches(
 @app.command("build")
 def build_cache(ctx: typer.Context) -> None:
     """Warm the hot caches for the configured experiment."""
-    from neurogen.config.env import load_env
+    from neurogen.config.env import load_env_for_ctx
     from neurogen.config.loader import (
         experiment_ref,
         load_experiment,
@@ -147,7 +147,7 @@ def build_cache(ctx: typer.Context) -> None:
         )
     # Scope every manifest written during construction to this experiment.
     os.environ[EXPERIMENT_ENV_VAR] = ref.name
-    env = load_env()
+    env = load_env_for_ctx(ctx.find_root().obj)
     runtime = build_run_context(gpu=False)
     # The build side effect is the point: experiment construction warms every
     # dataset cache and the ipc_cache INFO logs report what was written.

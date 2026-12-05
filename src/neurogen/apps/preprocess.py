@@ -16,7 +16,7 @@ from neurogen.apps.source_args import (
     source_opt_arg,
     source_volume_arg,
 )
-from neurogen.config.env import load_env
+from neurogen.config.env import load_env_for_ctx
 from neurogen.apps.preprocess_ops import _parse_ops
 from neurogen.utils.logging import setup_logger
 
@@ -248,7 +248,8 @@ def main(
             "(--partitions or --rows-per-part), not both"
         )
 
-    env = load_env(
+    env = load_env_for_ctx(
+        ctx.find_root().obj,
         overrides={
             k: v
             for k, v in {
@@ -256,7 +257,7 @@ def main(
                 "artifact_loc": artifact_loc,
             }.items()
             if v is not None
-        }
+        },
     )
 
     source_backend_obj = build_source_backend_from_cli(

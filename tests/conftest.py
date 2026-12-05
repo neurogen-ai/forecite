@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,10 @@ def _isolate_mlflow() -> None:
     import mlflow
 
     original_uri = mlflow.get_tracking_uri()
+    # ``set_tracking_uri`` writes MLFLOW_TRACKING_URI; restore the environment
+    # too so load_env's MLFLOW_TRACKING_URI precedence does not leak a previous
+    # test's store into the next one.
+    original_env = os.environ.get("MLFLOW_TRACKING_URI")
     yield
     try:
         if mlflow.active_run() is not None:
@@ -51,6 +56,10 @@ def _isolate_mlflow() -> None:
         pass
     finally:
         mlflow.set_tracking_uri(original_uri)
+        if original_env is None:
+            os.environ.pop("MLFLOW_TRACKING_URI", None)
+        else:
+            os.environ["MLFLOW_TRACKING_URI"] = original_env
 
 
 @pytest.fixture

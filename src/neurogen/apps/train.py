@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from neurogen.config.env import load_env
+from neurogen.config.env import load_env_for_ctx
 from neurogen.config.loader import experiment_ref_from_ctx, read_config_bytes
 from neurogen.utils.logging import setup_logger
 
@@ -170,7 +170,9 @@ def main(
     from neurogen.runtime.factory import build_runtime
     from neurogen.training.pipeline.train import TrainJob
 
-    env = load_env(
+    root_obj = ctx.find_root().obj
+    env = load_env_for_ctx(
+        root_obj,
         overrides={
             k: v
             for k, v in {
@@ -178,12 +180,10 @@ def main(
                 "artifact_loc": artifact_loc,
             }.items()
             if v is not None
-        }
+        },
     )
 
     runtime = build_runtime(runtime_name, env)
-
-    root_obj = ctx.find_root().obj
     try:
         ref = experiment_ref_from_ctx(root_obj, experiment)
     except ValueError as exc:

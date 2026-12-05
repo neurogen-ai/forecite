@@ -9,13 +9,16 @@ singletons or PEP 562 shims remain.
 
 from __future__ import annotations
 
-import tomllib
+import copy
 import dataclasses
+import os
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from neurogen.config.credentials import load_dotenv_if_present
+from neurogen.config.settings import resolve_settings
 from neurogen.project import project_config_path, resolve_project
 
 
@@ -125,6 +128,7 @@ def _deep_update(base: dict[str, Any], updates: dict[str, Any]) -> None:
 def load_env(
     overrides: dict[str, Any] | None = None,
     source_overrides: dict[str, Any] | None = None,
+    settings: dict[str, Any] | None = None,
 ) -> Env:
     """Load ``[env]``, ``[source]``, ``[runtime]`` and ``[models]``.
 
@@ -132,13 +136,18 @@ def load_env(
     flags can override ``tracking_uri``/``artifact_loc`` via ``overrides`` and
     source-backend options via ``source_overrides``. ``[models]`` is the local
     model registry consumed by the ``local:`` embedder scheme.
+
+    ``settings`` is the parsed root ``--settings`` document. When supplied it
+    *replaces* the project ``config.toml`` instead of merging with it, so a
+    rented container does not need a project file on disk. ``None`` keeps the
+    project document and its no-file defaults.
     """
     overrides = overrides or {}
     # Cloudflare Access service tokens and other MLflow env ride the gitignored
     # repo-root .env; basic auth is scrubbed on load. Missing file is a no-op
     # (containers use a Modal secret instead).
     load_dotenv_if_present()
-    data = _load_toml()
+    data = settings if settings is not None else _load_toml()
     env_data = data.get("env", {})
 
     models = data.get("models", {})
@@ -148,17 +157,23 @@ def load_env(
             f"{type(models).__name__}"
         )
 
-    source = data.get("source", {})
+    # ``settings`` belongs to the caller; defaults and source overrides must
+    # not mutate that document.
+    source = copy.deepcopy(data.get("source", {}))
     source.setdefault("default", "local")
     source.setdefault("local", {})
     source["local"].setdefault("base_dir", "/tmp/data")
     if source_overrides:
         _deep_update(source, source_overrides)
 
+    tracking_uri = overrides.get("tracking_uri")
+    if tracking_uri is None:
+        tracking_uri = os.environ.get("MLFLOW_TRACKING_URI")
+    if tracking_uri is None:
+        tracking_uri = env_data.get("tracking_uri", "sqlite:///mlflow.db")
+
     return Env(
-        tracking_uri=overrides.get(
-            "tracking_uri", env_data.get("tracking_uri", "sqlite:///mlflow.db")
-        ),
+        tracking_uri=tracking_uri,
         artifact_loc=Path(
             overrides.get(
                 "artifact_loc", env_data.get("artifact_loc", "/tmp/artifacts")
@@ -168,6 +183,39 @@ def load_env(
         source=source,
         models=models,
     )
+
+
+def load_env_for_ctx(
+    obj: dict[str, Any] | None,
+    overrides: dict[str, Any] | None = None,
+    source_overrides: dict[str, Any] | None = None,
+) -> Env:
+    """Load :class:`Env` using the root callback's raw ``--settings`` value.
+
+    The root callback stores the settings spec without fetching it, so commands
+    that never call this helper stay network- and SDK-free. ``--tracking-uri``
+    is resolved before the settings source and passed to
+    :func:`resolve_settings` for the ``mlflow://`` guard.
+    """
+    settings_spec = obj.get("settings") if isinstance(obj, dict) else None
+    document: dict[str, Any] | None = None
+    if settings_spec is not None:
+        # ``.env`` may carry MLFLOW_TRACKING_URI; load it before the guard so
+        # the same chain the command uses applies to settings resolution.
+        load_dotenv_if_present()
+        document = resolve_settings(
+            settings_spec,
+            tracking_uri=(overrides or {}).get("tracking_uri"),
+        )
+
+    kwargs: dict[str, Any] = {}
+    if overrides:
+        kwargs["overrides"] = overrides
+    if source_overrides:
+        kwargs["source_overrides"] = source_overrides
+    if document is not None:
+        kwargs["settings"] = document
+    return load_env(**kwargs)
 
 
 def _gpu_config(raw: Any) -> GpuConfig:

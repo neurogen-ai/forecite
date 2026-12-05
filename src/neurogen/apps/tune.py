@@ -121,7 +121,7 @@ def main(
     ),
 ) -> None:
     """Sweep hyperparameter overrides over the experiment's config values."""
-    from neurogen.config.env import load_env
+    from neurogen.config.env import load_env_for_ctx
     from neurogen.config.loader import (
         experiment_ref,
         read_config_bytes,
@@ -142,7 +142,9 @@ def main(
     )
     from neurogen.runtime.run_lifecycle import create_run
 
-    env = load_env(
+    root_obj = ctx.find_root().obj
+    env = load_env_for_ctx(
+        root_obj,
         overrides={
             k: v
             for k, v in {
@@ -150,10 +152,8 @@ def main(
                 "artifact_loc": artifact_loc,
             }.items()
             if v is not None
-        }
+        },
     )
-
-    root_obj = ctx.find_root().obj
     experiment: str = root_obj["experiment_name"]
     # ``ctx.obj["project"]`` is a resolved ``neurogen.project.Project``; the
     # child's ``--project`` flag takes a path, so pass its ``root``.

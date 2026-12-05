@@ -27,8 +27,8 @@ import typer
 
 from neurogen import __version__
 from neurogen.config.env import (
-    load_env,
-    load_modal_runtime_section,
+    Env,
+    load_env_for_ctx,
     modal_runtime_config,
 )
 from neurogen.image import (
@@ -213,9 +213,11 @@ def _invoke(
     )
 
 
-def _configured_app_name() -> str | None:
-    """Return ``[runtime.modal].app_name`` from the project config, if set."""
-    raw: dict[str, Any] = load_modal_runtime_section(missing_ok=True)
+def _configured_app_name(env: Env) -> str | None:
+    """Return ``[runtime.modal].app_name`` from the machine settings, if set."""
+    raw = env.runtime.get("modal", {})
+    if not isinstance(raw, dict):
+        raise ValueError("[runtime.modal] must be a table")
     value = raw.get("app_name")
     return value if isinstance(value, str) and value.strip() else None
 
@@ -303,6 +305,7 @@ def _check_project_metadata(
 
 @app.command()
 def main(
+    ctx: typer.Context,
     wheel: Path | None = typer.Option(
         None,
         "--wheel",
@@ -348,11 +351,12 @@ def main(
         manifest = read_project_manifest(project)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    machine_env = load_env_for_ctx(ctx.find_root().obj)
     try:
-        modal_runtime_config(load_env())
+        modal_runtime_config(machine_env)
     except ValueError as exc:
         raise typer.BadParameter(f"Invalid [runtime.modal] settings: {exc}") from exc
-    configured_app_name = _configured_app_name()
+    configured_app_name = _configured_app_name(machine_env)
     app_name = resolve_app_name(configured_app_name, project.distribution_name)
 
     binary = shutil.which("modal")

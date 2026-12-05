@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from neurogen.config.env import load_env
+from neurogen.config.env import load_env_for_ctx
 from neurogen.config.loader import experiment_ref, read_config_bytes
 from neurogen.utils.logging import setup_logger
 
@@ -94,7 +94,9 @@ def main(
     from neurogen.runtime.factory import build_runtime
     from neurogen.training.pipeline.eval import EvalJob
 
-    env = load_env(
+    root_obj = ctx.find_root().obj
+    env = load_env_for_ctx(
+        root_obj,
         overrides={
             k: v
             for k, v in {
@@ -102,12 +104,10 @@ def main(
                 "artifact_loc": artifact_loc,
             }.items()
             if v is not None
-        }
+        },
     )
 
     runtime = build_runtime(runtime_name, env)
-
-    root_obj = ctx.find_root().obj
     ref = experiment_ref(root_obj)
     if ref is None:
         raise typer.BadParameter(
