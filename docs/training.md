@@ -79,9 +79,9 @@ execute a full train or eval schedule:
   experiment from that path, handles compile and checkpoint resume, then runs
   `Engine.fit` inside the pre-created MLflow run (`job.run_id`). The runtime
   wrapper owns creating that run client-side and stamping the id onto the job.
-- `EvalJob` / `run_eval_pipeline(job, progress=None)`: downloads the training
-  run's experiment file and checkpoint through `MlflowCheckpointProcessor`. A
-  missing experiment file fails fast with "No experiment file found". It then
+- `EvalJob` / `run_eval_pipeline(job, progress=None)`: resolves the run's
+  artifact URI, downloads its experiment file and checkpoint through artifact
+  processors, and fails fast when the experiment file is missing. It then
   rebuilds the sliding-window loaders, and logs per-window metrics plus
   prediction exports as `exports/<year>` MLflow artifacts on the eval run.
 
@@ -105,6 +105,116 @@ Shared helpers live in the pipeline common module.
 
 Code: src/neurogen/training/pipeline/train.py,
 src/neurogen/training/pipeline/eval.py, src/neurogen/training/pipeline/_common.py
+
+## Artifact processors
+
+`training/checkpointing/` persists checkpoints and the small artifacts a run
+needs for resume and eval. `ArtifactProcessor` is the runtime-checkable
+protocol. It has `save` and `load` for checkpoints, `save_artifact`,
+`artifact_exists`, and `download_artifact` for named small artifacts, and
+`get_filesize`. A write returns a locator or `None` when the processor declines
+the object. `ArtifactNotFoundError` means the object genuinely does not exist;
+authentication, transport, and verification errors propagate unchanged.
+
+| Class | Destination |
+| --- | --- |
+| `LocalArtifactProcessor` | a local directory |
+| `MlflowLocalArtifactProcessor` | MLflow artifacts under the configured local artifact root |
+| `MLflowArtifactProcessor` | MLflow artifacts, with a byte limit |
+| `S3ArtifactProcessor` | S3-compatible object storage, with an MLflow run-id lookup |
+| `CompositeArtifactProcessor` | an ordered tuple of the above |
+
+`MLflowArtifactProcessor` accepts a checkpoint at or below `max_object_bytes`.
+Above the limit it returns `None` and leaves the checkpoint to another
+processor. Small named artifacts are always accepted. The default limit is
+100 MiB. The builtin experiments raise it to 512 MiB. Metrics, plots, and
+exports are not artifact objects; the metric tracker still logs them to MLflow.
+
+### Explicit composition
+
+Each experiment builds its stack in `build()`. There is no TOML backend
+selector and no implicit default stack. Machine settings decide the endpoint
+and credentials; the experiment decides the order.
+
+```python
+mlflow = MLflowArtifactProcessor(
+    tracking_uri=env.tracking_uri,
+    experiment_name=experiment_name,
+    max_object_bytes=512 * 1024**2,
+)
+if env.artifact_uri == "mlflow://":
+    checkpoints = mlflow
+else:
+    s3 = env.source["s3"]
+    checkpoints = CompositeArtifactProcessor(
+        processors=(
+            S3ArtifactProcessor(
+                artifact_uri=env.artifact_uri,
+                endpoint_url=s3["endpoint_url"],
+                region=s3.get("region", "auto"),
+                path_style=s3.get("path_style", True),
+                local_cache_bytes=20 * 1024**3,
+            ),
+            mlflow,
+        )
+    )
+```
+
+A composite write fans out to every child that accepts the object. A read tries
+children in constructor order and returns the first hit, logging which child
+served it. Only `ArtifactNotFoundError` advances to the next child, so a broken
+backend is not silently skipped.
+
+`S3ArtifactProcessor` keys objects as
+`s3://<artifact-prefix>/<experiment-id>/<run-id>/<name>`. The experiment id is
+the numeric MLflow id; the processor resolves a run's id once and caches it.
+Uploads go through a temporary file and `upload_file`, so a key is written
+atomically. A failed upload leaves no partial object, and a persistent failure
+raises with the key and run id.
+
+On run start, train mirrors `experiment.py`, `config_override.py`, and the
+model source through the composite. S3 receives each object. MLflow receives
+the same objects when they are under its byte limit. A run with
+`artifact_uri = "mlflow://"` uses the MLflow processor alone.
+
+### Local checkpoint retention
+
+`S3ArtifactProcessor` writes each checkpoint to a local per-run directory,
+uploads it, and writes an uploaded marker only after the upload succeeds. When
+the directory exceeds `local_cache_bytes` it deletes the oldest marked
+checkpoints until the directory is under the budget. A checkpoint still
+uploading, or one without a marker, is never deleted. A single checkpoint
+larger than the budget is deleted only after its S3 presence is confirmed.
+
+`local_cache_bytes` defaults to 20 GiB. `upload_retries` defaults to 3. The
+local directory is derived from the cache root, not a separate user setting. A
+deleted local checkpoint is downloaded from S3 again on resume.
+
+### Resume and eval reads
+
+A train resume calls `experiment.checkpoints.load`. An S3 composite tries S3
+first and falls back to MLflow for objects written before 0.12.0, logging the
+fallback. S3 is the ground truth for resume-critical data.
+
+Eval resolves its source before loading anything:
+
+1. `--artifact-uri` when supplied.
+2. Otherwise the `ARTIFACT_URI` recorded in the run's `config_override.py`
+   artifact, fetched through MLflow with `--run-id` and the tracking URI.
+3. Otherwise a failure that names `--artifact-uri`.
+
+Step 2 is metadata bootstrap, not a checkpoint-backend fallback. The resolved
+URI, not MLflow, decides the backend. Eval then reads `experiment.py` and the
+checkpoint through the resolved stack, so an `s3://` run reads S3 first and
+falls back to its MLflow mirror.
+
+```console
+neurogen eval --run-id <run-id> --epoch 8 --start-date 2020-01-01 --interval 1
+neurogen eval --run-id <run-id> --epoch 8 --artifact-uri s3://my-bucket/runs
+```
+
+Code: src/neurogen/training/checkpointing/,
+src/neurogen/training/pipeline/train.py, src/neurogen/training/pipeline/eval.py
 
 ## Auto batch size
 
@@ -262,11 +372,21 @@ src/neurogen/apps/eval.py, src/neurogen/apps/tune.py
 
 ## Cross-runtime resume and staged data
 
-MLflow artifacts are the canonical checkpoint store. A checkpoint saved on
-Modal resumes locally and the reverse, with no new code paths. The same
-`MlflowCheckpointProcessor` uploads on save and downloads on load, and
-`artifact_loc` is in-container scratch on the checkpoint volume. Resume with
+`[env].artifact_uri` selects the canonical checkpoint destination:
+`mlflow://` writes MLflow artifacts and uses `tracking_uri` for the server, and
+`s3://<bucket>[/<prefix>]` writes S3 objects with an MLflow mirror for objects
+under the MLflow byte limit. A checkpoint saved on Modal resumes locally when
+the resolved artifact destination is reachable from the local process. For
+`s3://`, that means local S3 credentials and `[source.s3]` identity. Resume with
 `--load-id <run> --load-epoch <n>` from either venue.
+
+On Modal, the checkpoint volume holds the per-run local checkpoint cache and
+other in-container scratch. It is not the canonical store.
+
+Train resume uses the experiment's processors built from the current
+environment, so pass the same `[env].artifact_uri` used for training. Eval uses
+the run's recorded URI or an explicit `--artifact-uri`, as described in
+[artifact processors](#artifact-processors).
 
 ### Deterministic resume
 
