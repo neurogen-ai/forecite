@@ -39,7 +39,7 @@ from neurogen.data.datasets.truncation import (
     random_truncation_offset,
 )
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.sources import DataSource
+from neurogen.data.sources import DataSource, source_remote_identity
 from neurogen.data.tokenisers import (
     BYTE_VOCAB_SIZE,
     TOKENIZER_NAME,
@@ -425,8 +425,9 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             self.eos_id = tokenizer.eos_token_id
 
         # Sorted so the concatenated row order (and the subsample slice) is
-        # reproducible; filesystem glob order is not guaranteed.
-        files = sorted(Path(self.data_path).glob("*.par*"))
+        # reproducible; filesystem glob order is not guaranteed. Recursive so
+        # an S3 prefix staged with nested keys is read in full.
+        files = sorted(Path(self.data_path).rglob("*.par*"))
 
         # Stem -> source column for each cached ``.ipc`` file.
         parts: dict[str, str] = {"x": "x"}
@@ -498,7 +499,9 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 config,
                 name=self.name,
                 dataset_class=type(self).__name__,
-                source=source_stamp(files),
+                source=source_stamp(
+                    files, remote_identity=source_remote_identity(source)
+                ),
             ),
             auto_remove=config.auto_remove,
             silent=config.silent,

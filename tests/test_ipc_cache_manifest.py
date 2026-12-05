@@ -22,6 +22,7 @@ from neurogen.data.datasets.ipc_cache import (
     EXPERIMENT_ENV_VAR,
     config_manifest,
     load_or_build,
+    source_stamp,
 )
 from neurogen.data.datasets.text_sequence_dataset import TextSequenceDatasetConfig
 
@@ -104,4 +105,45 @@ def test_cache_shaping_field_misses_but_post_cache_field_hits(
     # A cache-shaping field (the selected source column) forces a miss and
     # rebuild.
     load(_text_config(x=["b"]))
+    assert calls == 2
+
+
+def test_remote_identity_ignores_mtime_and_tracks_the_etag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
+    staged = tmp_path / "staged" / "part.0.parquet"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"rows")
+    calls = 0
+
+    def build() -> dict[str, pl.LazyFrame]:
+        nonlocal calls
+        calls += 1
+        return {"x": pl.LazyFrame({"v": [1, 2, 3]})}
+
+    def load(etag: str) -> None:
+        stamp = source_stamp(
+            [staged],
+            remote_identity={staged: {"size": 4, "etag": etag}},
+        )
+        load_or_build(
+            name="remote",
+            columns=["x"],
+            build=build,
+            manifest=config_manifest(_text_config(), extra={"source": stamp}),
+            auto_remove=False,
+        )
+
+    load("etag-1")
+    assert calls == 1
+
+    # Re-downloading unchanged bytes changes the staged file mtime; the remote
+    # identity must keep the cache hot.
+    staged.write_bytes(b"rows")
+    load("etag-1")
+    assert calls == 1
+
+    # A changed ETag must invalidate it.
+    load("etag-2")
     assert calls == 2

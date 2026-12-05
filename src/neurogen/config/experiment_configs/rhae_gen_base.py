@@ -27,9 +27,15 @@ experiment_name = 'rhae-gen'
 
 seed = 0
 
-# Staged dataset name the source backend resolves. Stage data under this name
-# or point a project copy at your own dataset.
+# Dataset location the source resolver receives. A bare name and ``local:``
+# resolve locally; an ``s3://<bucket>/<prefix>`` location stages remotely.
 SOURCE_NAME = "example-tokenised"
+# Per-run S3 staging tuning. These are run parameters, so they are logged with
+# the run rather than kept in machine settings. ``disk_reserve`` is the free
+# space kept after staging and is parsed to bytes at the source constructor.
+STAGING_MAX_WORKERS = 4
+STAGING_RETRIES = 3
+STAGING_DISK_RESERVE = "10 GiB"
 TOKENISER_NAME = "builtin:single_byte_level"
 OFFSET = 4
 X_COLS = ["text_bytes"]

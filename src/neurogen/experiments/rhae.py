@@ -14,7 +14,7 @@ from neurogen.data.datasets.text_sequence_dataset import (
     TextSequenceDatasetConfig,
 )
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.sources import build_default_source_backend
+from neurogen.data.sources import resolve_dataset_source
 from neurogen.models.rhae import (
     RHAE,
 )
@@ -85,7 +85,13 @@ def build(
     device = runtime.device
     dtype = NUMERICS.torch_dtype
 
-    source = build_default_source_backend(env).get_source(SOURCE_NAME)
+    source = resolve_dataset_source(
+        str(base_dataset_kwargs["loc"]),
+        env,
+        max_workers=STAGING_MAX_WORKERS,
+        retries=STAGING_RETRIES,
+        disk_reserve=STAGING_DISK_RESERVE,
+    )
 
     train_config = TextSequenceDatasetConfig(
         **base_dataset_kwargs,

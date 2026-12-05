@@ -2,12 +2,15 @@ from pathlib import Path
 
 import pytest
 
+from neurogen.config.env import Env
 from neurogen.data.sources import (
     LocalDataSource,
     LocalSourceBackend,
     ModalDataSource,
     ModalSourceBackend,
+    available_source_backends,
     build_source_backend,
+    resolve_dataset_source,
 )
 
 
@@ -45,4 +48,41 @@ def test_modal_source_backend() -> None:
 
 def test_build_source_backend_unknown() -> None:
     with pytest.raises(ValueError, match="Unknown source backend"):
-        build_source_backend("s3", {})
+        build_source_backend("unknown", {})
+
+
+def test_s3_backend_is_registered() -> None:
+    assert "s3" in available_source_backends()
+
+
+def test_resolver_keeps_bare_names_local_independent_of_default(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "data" / "my-dataset").mkdir(parents=True)
+    env = Env(
+        tracking_uri="sqlite:///mlflow.db",
+        artifact_uri="mlflow://",
+        source={
+            "default": "modal",
+            "local": {"base_dir": str(tmp_path / "data")},
+        },
+    )
+
+    source = resolve_dataset_source("my-dataset", env)
+
+    assert source.backend == "local"
+    assert source.resolve() == tmp_path / "data" / "my-dataset"
+
+
+def test_resolver_explicit_local_prefix(tmp_path: Path) -> None:
+    (tmp_path / "data" / "my-dataset").mkdir(parents=True)
+    env = Env(
+        tracking_uri="sqlite:///mlflow.db",
+        artifact_uri="mlflow://",
+        source={"local": {"base_dir": str(tmp_path / "data")}},
+    )
+
+    source = resolve_dataset_source("local:my-dataset", env)
+
+    assert source.backend == "local"
+    assert source.resolve() == tmp_path / "data" / "my-dataset"

@@ -1,0 +1,608 @@
+"""S3-compatible dataset source with a local staging cache.
+
+An ``s3://<bucket>[/<prefix>]`` dataset location stages every parquet object
+under the prefix into a local directory. Staging completes inside
+``get_source`` so the dataset's existing presence check and parquet scan see a
+plain local directory; ``resolve`` always returns that staged directory.
+
+The local staging manifest records each object's size and ETag. An unchanged
+object is skipped, a changed one is downloaded again, and the dataset IPC
+cache uses the manifest identity rather than the staged file mtime. Writes are
+transactional per stage: downloads go to temporary files and are only renamed
+into place after every object validates, so a failed stage leaves the previous
+complete files and manifest intact.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from logging import getLogger
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from urllib.parse import urlsplit
+
+from neurogen.data.sources.base import DataSource, SourceBackend
+from neurogen.data.sources.registry import register_source_backend
+from neurogen.utils.logging import setup_logger
+
+if TYPE_CHECKING:
+    from neurogen.data.datasets.staging import StagedObject, StagingManifest
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
+
+DEFAULT_MAX_WORKERS = 4
+DEFAULT_RETRIES = 3
+DEFAULT_DISK_RESERVE = 10 * 1024**3
+PART_SUFFIX = ".part"
+_MAX_BACKOFF_SECONDS = 2.0
+_CHUNK_BYTES = 1024 * 1024
+
+
+def _s3_client(endpoint_url: str, region: str, path_style: bool) -> Any:
+    """Create the object-store client lazily.
+
+    Importing boto3 inside the factory keeps module import light; tests
+    substitute this factory with a fake client so no network call is made.
+    """
+    import boto3
+    from botocore.config import Config
+
+    addressing_style = "path" if path_style else "virtual"
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint_url,
+        region_name=region,
+        config=Config(s3={"addressing_style": addressing_style}),
+    )
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _normalize_etag(etag: object) -> str:
+    return str(etag or "").strip().strip('"')
+
+
+def _single_part_md5(etag: str) -> str | None:
+    """The hex digest of a single-part ETag, or ``None`` for a multipart one.
+
+    Multipart ETags use ``<md5-of-part-md5s>-<part-count>`` and cannot be
+    compared with one whole-file MD5; those are validated through the listing
+    identity and ContentLength instead.
+    """
+    normalized = _normalize_etag(etag)
+    if "-" in normalized:
+        return None
+    if len(normalized) != 32:
+        return None
+    try:
+        int(normalized, 16)
+    except ValueError:
+        return None
+    return normalized
+
+
+def _file_md5(path: Path) -> str:
+    digest = hashlib.md5()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_missing_object(exc: BaseException) -> bool:
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return isinstance(exc, FileNotFoundError)
+    error = response.get("Error")
+    code = ""
+    if isinstance(error, dict):
+        code = str(error.get("Code", ""))
+    metadata = response.get("ResponseMetadata")
+    status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+    return code in {"404", "NoSuchKey", "NotFound"} or status == 404
+
+
+def _is_transient(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return not isinstance(exc, (FileNotFoundError, NotADirectoryError))
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    metadata = response.get("ResponseMetadata")
+    status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+    if isinstance(status, int) and status >= 500:
+        return True
+    error = response.get("Error")
+    code = str(error.get("Code", "")) if isinstance(error, dict) else ""
+    return code in {
+        "InternalError",
+        "RequestTimeout",
+        "ServiceUnavailable",
+        "SlowDown",
+        "ThrottlingException",
+    }
+
+
+def _iter_body(body: object) -> Iterable[bytes]:
+    read = getattr(body, "read")
+    try:
+        chunk = read(_CHUNK_BYTES)
+    except TypeError:
+        chunk = read()
+        if chunk:
+            yield bytes(chunk)
+        return
+    while chunk:
+        yield bytes(chunk)
+        chunk = read(_CHUNK_BYTES)
+
+
+def _staged_relative_path(prefix: str, key: str) -> Path:
+    """Object key below ``prefix`` as a safe relative local path."""
+    prefix_parts = [part for part in prefix.split("/") if part]
+    key_parts = list(PurePosixPath(key).parts)
+    if key_parts[: len(prefix_parts)] == prefix_parts:
+        key_parts = key_parts[len(prefix_parts) :]
+    if not key_parts:
+        raise ValueError(f"S3 object {key!r} has no path below prefix {prefix!r}")
+    for part in key_parts:
+        if part in {"", ".", ".."} or part.startswith("/"):
+            raise ValueError(
+                f"S3 object key {key!r} cannot be staged safely below {prefix!r}"
+            )
+    return Path(*key_parts)
+
+
+def _available_bytes(path: Path) -> int:
+    candidate = path
+    while not candidate.exists():
+        parent = candidate.parent
+        if parent == candidate:
+            return 0
+        candidate = parent
+    return shutil.disk_usage(candidate).free
+
+
+def _last_modified(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+@dataclass(frozen=True, kw_only=True)
+class S3DatasetSource:
+    """A staged S3 dataset location resolved to a local directory."""
+
+    bucket: str
+    prefix: str
+    staging_path: Path
+    manifest: StagingManifest
+
+    @property
+    def backend(self) -> str:
+        return "s3"
+
+    def resolve(self) -> Path:
+        return self.staging_path
+
+    def remote_identity(self) -> dict[Path, StagedObject]:
+        """Remote identity for staged files, used by the IPC cache stamp."""
+        return self.manifest.identities()
+
+
+@register_source_backend("s3")
+class S3SourceBackend:
+    """Stage an ``s3://`` dataset location into a local cache."""
+
+    name = "s3"
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        self.endpoint_url = str(config.get("endpoint_url") or "")
+        if not self.endpoint_url:
+            raise ValueError(
+                "S3 dataset source requires [source.s3].endpoint_url in "
+                "machine settings"
+            )
+        self.region = str(config.get("region") or "auto")
+        self.path_style = bool(config.get("path_style", True))
+        self.staging_dir = (
+            None if config.get("staging_dir") is None else Path(config["staging_dir"])
+        )
+        self.max_workers = int(config.get("max_workers", DEFAULT_MAX_WORKERS))
+        if self.max_workers < 1:
+            raise ValueError("S3 dataset source max_workers must be >= 1")
+        self.retries = int(config.get("retries", DEFAULT_RETRIES))
+        if self.retries < 0:
+            raise ValueError("S3 dataset source retries must be >= 0")
+        from neurogen.data.datasets.staging import parse_byte_size
+
+        self.disk_reserve = parse_byte_size(
+            config.get("disk_reserve", DEFAULT_DISK_RESERVE)
+        )
+        self._client_obj: Any = config.get("client")
+        self._client_factory = config.get("client_factory")
+
+    def _client(self) -> Any:
+        if self._client_obj is None:
+            if self._client_factory is not None:
+                self._client_obj = self._client_factory()
+            else:
+                self._client_obj = _s3_client(
+                    self.endpoint_url, self.region, self.path_style
+                )
+        return self._client_obj
+
+    def get_source(self, name: str) -> DataSource:
+        from neurogen.data.datasets.staging import staging_root
+
+        bucket, prefix = _parse_s3_location(name)
+        root = staging_root(
+            bucket=bucket, prefix=prefix, staging_dir=self.staging_dir
+        )
+        manifest = self._stage(bucket=bucket, prefix=prefix, root=root)
+        logger.info(
+            "Staged s3://%s/%s at %s objects=%d",
+            bucket,
+            prefix.strip("/"),
+            root,
+            len(manifest.objects),
+        )
+        return S3DatasetSource(
+            bucket=bucket,
+            prefix=prefix,
+            staging_path=root,
+            manifest=manifest,
+        )
+
+    # --- listing ---------------------------------------------------------
+
+    def _list_objects(self, bucket: str, prefix: str) -> list[dict[str, Any]]:
+        attempts = self.retries + 1
+        last_error: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                objects: list[dict[str, Any]] = []
+                token: str | None = None
+                while True:
+                    kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
+                    if token:
+                        kwargs["ContinuationToken"] = token
+                    page = self._client().list_objects_v2(**kwargs)
+                    objects.extend(page.get("Contents") or [])
+                    if not page.get("IsTruncated"):
+                        break
+                    token = page.get("NextContinuationToken")
+                    if not token:
+                        break
+                return objects
+            except Exception as exc:
+                last_error = exc
+                if not _is_transient(exc) or attempt + 1 >= attempts:
+                    raise
+                delay = min(0.1 * (2**attempt), _MAX_BACKOFF_SECONDS)
+                logger.warning(
+                    "Listing s3://%s/%s failed (%s); retrying in %.1fs",
+                    bucket,
+                    prefix,
+                    type(exc).__name__,
+                    delay,
+                )
+                time.sleep(delay)
+        raise AssertionError(f"unreachable listing retry state: {last_error}")
+
+    def _objects_to_stage(
+        self, bucket: str, prefix: str
+    ) -> list[dict[str, Any]]:
+        listed = [
+            entry
+            for entry in self._list_objects(bucket, prefix)
+            if str(entry.get("Key", "")).lower().endswith(".parquet")
+        ]
+        listed.sort(key=lambda entry: str(entry["Key"]))
+        if not listed:
+            raise FileNotFoundError(
+                f"No parquet objects found at s3://{bucket}/{prefix.strip('/')}"
+            )
+        return listed
+
+    # --- staging ---------------------------------------------------------
+
+    def _stage(self, *, bucket: str, prefix: str, root: Path) -> StagingManifest:
+        from neurogen.data.datasets.staging import StagedObject, StagingManifest
+
+        root.mkdir(parents=True, exist_ok=True)
+        self._remove_stale_parts(root)
+        previous = StagingManifest.read(root / "manifest.json")
+        previous_entries = previous.identities() if previous is not None else {}
+        by_key = {
+            entry.key: entry
+            for entry in (previous.objects if previous is not None else ())
+        }
+        listed = self._objects_to_stage(bucket, prefix)
+
+        plan: list[tuple[dict[str, Any], Path, StagedObject | None]] = []
+        pending_bytes = 0
+        started_at = _now()
+        for entry in listed:
+            key = str(entry["Key"])
+            size = int(entry.get("Size", 0))
+            etag = _normalize_etag(entry.get("ETag"))
+            dest = root / _staged_relative_path(prefix, key)
+            prior = by_key.get(key)
+            if self._is_unchanged(
+                prior=prior,
+                dest=dest,
+                size=size,
+                etag=etag,
+            ):
+                plan.append((entry, dest, prior))
+            else:
+                plan.append((entry, dest, None))
+                pending_bytes += size
+
+        self._preflight(
+            required_bytes=pending_bytes,
+            available_bytes=_available_bytes(root),
+            bucket=bucket,
+            prefix=prefix,
+        )
+
+        entries: dict[str, StagedObject] = {}
+        downloads: list[tuple[dict[str, Any], Path, Path]] = []
+        for entry, dest, prior in plan:
+            key = str(entry["Key"])
+            if prior is not None:
+                entries[key] = prior
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = dest.with_name(f"{dest.name}{PART_SUFFIX}")
+            downloads.append((entry, dest, tmp_path))
+
+        try:
+            self._download_all(bucket=bucket, downloads=downloads)
+            for entry, dest, tmp_path in downloads:
+                os.replace(tmp_path, dest)
+                key = str(entry["Key"])
+                stamp = _now()
+                entries[key] = StagedObject(
+                    bucket=bucket,
+                    key=key,
+                    size=int(entry.get("Size", 0)),
+                    etag=_normalize_etag(entry.get("ETag")),
+                    last_modified=_last_modified(entry.get("LastModified")),
+                    staged_path=dest,
+                    complete=True,
+                    started_at=started_at,
+                    completed_at=stamp,
+                )
+        except Exception:
+            for _, _, tmp_path in downloads:
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            raise
+
+        manifest = StagingManifest(
+            bucket=bucket,
+            prefix=prefix,
+            started_at=started_at,
+            completed_at=_now(),
+            objects=tuple(entries[str(entry["Key"])] for entry in listed),
+        )
+        self._cleanup_stale_files(
+            root=root,
+            keep={entry.staged_path for entry in manifest.objects},
+            previous=previous_entries,
+        )
+        manifest.write(root / "manifest.json")
+        return manifest
+
+    def _is_unchanged(
+        self,
+        *,
+        prior: StagedObject | None,
+        dest: Path,
+        size: int,
+        etag: str,
+    ) -> bool:
+        if prior is None or not prior.complete:
+            return False
+        if prior.size != size or _normalize_etag(prior.etag) != etag:
+            return False
+        try:
+            return dest.is_file() and dest.stat().st_size == size
+        except OSError:
+            return False
+
+    def _preflight(
+        self,
+        *,
+        required_bytes: int,
+        available_bytes: int,
+        bucket: str,
+        prefix: str,
+    ) -> None:
+        from neurogen.data.datasets.staging import human_bytes
+
+        needed = required_bytes + self.disk_reserve
+        if needed <= available_bytes:
+            return
+        raise OSError(
+            f"Insufficient disk to stage s3://{bucket}/{prefix.strip('/')}: "
+            f"required {required_bytes} bytes ({human_bytes(required_bytes)}), "
+            f"available {available_bytes} bytes ({human_bytes(available_bytes)}), "
+            f"disk_reserve {self.disk_reserve} bytes "
+            f"({human_bytes(self.disk_reserve)})"
+        )
+
+    def _download_all(
+        self,
+        *,
+        bucket: str,
+        downloads: list[tuple[dict[str, Any], Path, Path]],
+    ) -> None:
+        def download(entry: dict[str, Any], dest: Path, tmp_path: Path) -> None:
+            self._download_object(
+                bucket=bucket,
+                entry=entry,
+                dest=dest,
+                tmp_path=tmp_path,
+            )
+
+        if self.max_workers == 1 or len(downloads) <= 1:
+            for entry, dest, tmp_path in downloads:
+                download(entry, dest, tmp_path)
+            return
+
+        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            futures = {
+                pool.submit(download, entry, dest, tmp_path): (
+                    entry,
+                    dest,
+                    tmp_path,
+                )
+                for entry, dest, tmp_path in downloads
+            }
+            try:
+                for future in as_completed(futures):
+                    future.result()
+            except Exception:
+                for future in futures:
+                    future.cancel()
+                raise
+
+    def _download_object(
+        self,
+        *,
+        bucket: str,
+        entry: dict[str, Any],
+        dest: Path,
+        tmp_path: Path,
+    ) -> None:
+        key = str(entry["Key"])
+        expected_size = int(entry.get("Size", 0))
+        expected_etag = _normalize_etag(entry.get("ETag"))
+        attempts = self.retries + 1
+        last_error: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                self._download_once(
+                    bucket=bucket,
+                    key=key,
+                    expected_size=expected_size,
+                    expected_etag=expected_etag,
+                    tmp_path=tmp_path,
+                )
+                return
+            except Exception as exc:
+                last_error = exc
+                if _is_missing_object(exc):
+                    raise FileNotFoundError(
+                        f"S3 object s3://{bucket}/{key} disappeared while staging"
+                    ) from exc
+                if not _is_transient(exc) or attempt + 1 >= attempts:
+                    raise
+                delay = min(0.1 * (2**attempt), _MAX_BACKOFF_SECONDS)
+                logger.warning(
+                    "Download of s3://%s/%s failed (%s); retrying in %.1fs",
+                    bucket,
+                    key,
+                    type(exc).__name__,
+                    delay,
+                )
+                time.sleep(delay)
+        raise AssertionError(f"unreachable download retry state: {last_error}")
+
+    def _download_once(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        expected_size: int,
+        expected_etag: str,
+        tmp_path: Path,
+    ) -> None:
+        response = self._client().get_object(Bucket=bucket, Key=key)
+        content_length = response.get("ContentLength")
+        if content_length is not None and int(content_length) != expected_size:
+            raise RuntimeError(
+                f"S3 object s3://{bucket}/{key} has ContentLength "
+                f"{content_length}, expected {expected_size}"
+            )
+        response_etag = _normalize_etag(response.get("ETag"))
+        if response_etag and expected_etag and response_etag != expected_etag:
+            raise RuntimeError(
+                f"S3 object s3://{bucket}/{key} has ETag {response_etag!r}, "
+                f"expected {expected_etag!r}"
+            )
+
+        tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        with tmp_path.open("wb") as handle:
+            for chunk in _iter_body(response["Body"]):
+                handle.write(chunk)
+
+        actual_size = tmp_path.stat().st_size
+        if actual_size != expected_size:
+            raise RuntimeError(
+                f"Downloaded s3://{bucket}/{key} has {actual_size} bytes, "
+                f"expected {expected_size}"
+            )
+        expected_md5 = _single_part_md5(expected_etag)
+        if expected_md5 is not None and _file_md5(tmp_path) != expected_md5:
+            raise RuntimeError(
+                f"Downloaded s3://{bucket}/{key} does not match ETag "
+                f"{expected_etag!r}"
+            )
+
+    def _remove_stale_parts(self, root: Path) -> None:
+        for part in root.rglob(f"*{PART_SUFFIX}"):
+            try:
+                part.unlink()
+            except OSError:
+                continue
+
+    def _cleanup_stale_files(
+        self,
+        *,
+        root: Path,
+        keep: set[Path],
+        previous: Mapping[Path, StagedObject],
+    ) -> None:
+        """Remove files that a previous complete manifest listed but the
+        current remote listing no longer contains."""
+        for old_path in previous:
+            if old_path in keep:
+                continue
+            if root not in old_path.parents:
+                continue
+            try:
+                old_path.unlink()
+            except OSError:
+                continue
+
+
+def _parse_s3_location(loc: str) -> tuple[str, str]:
+    parts = urlsplit(loc)
+    if parts.scheme.lower() != "s3":
+        raise ValueError(f"Expected an s3:// dataset location, got {loc!r}")
+    if not parts.netloc:
+        raise ValueError(
+            f"S3 dataset location must name a bucket, got {loc!r}"
+        )
+    if parts.query or parts.fragment:
+        raise ValueError(
+            f"S3 dataset location {loc!r} must not carry a query or fragment"
+        )
+    return parts.netloc, parts.path.strip("/")

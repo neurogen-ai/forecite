@@ -77,14 +77,33 @@ def hot_path(name: str) -> Path:
     return cache_root() / CACHE_SUBDIR / name
 
 
-def source_stamp(files: Sequence[Path]) -> list[list[Any]]:
-    """Ordered ``(path, size, mtime_ns)`` stamp for a set of source files.
+def _identity_field(identity: object, name: str) -> Any:
+    """Read ``name`` from a mapping or a dataclass-like remote identity."""
+    if isinstance(identity, Mapping):
+        return identity.get(name)
+    return getattr(identity, name, None)
 
-    Used in the manifest so re-preprocessing the source under the same dataset
-    name invalidates the cache.
+
+def source_stamp(
+    files: Sequence[Path],
+    *,
+    remote_identity: Mapping[Path, object] | None = None,
+) -> list[list[Any]]:
+    """Ordered source stamp, remote identity first and mtime as fallback.
+
+    For an S3-staged dataset the stamp uses the object size and ETag recorded
+    in the staging manifest, so re-downloading unchanged bytes does not
+    invalidate the IPC cache while a changed ETag or size does. Local files
+    keep the historical ``(path, size, mtime_ns)`` triple.
     """
     stamp: list[list[Any]] = []
     for file in sorted(files):
+        identity = remote_identity.get(file) if remote_identity else None
+        if identity is not None:
+            size = _identity_field(identity, "size")
+            etag = _identity_field(identity, "etag")
+            stamp.append([str(file), size, f"etag:{etag}"])
+            continue
         try:
             stat = file.stat()
             stamp.append([str(file), stat.st_size, stat.st_mtime_ns])
