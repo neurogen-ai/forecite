@@ -5,11 +5,13 @@ and pushing the image, and running it on a provider, are operator steps. The
 image module stays provider-neutral: it does not talk to a provider API, it
 does not create an instance, and it does not handle registry credentials.
 
-The image holds the framework wheel, the project wheel, and the experiments.
-It does not hold a dataset or a checkpoint, so an instance reads data through
-the settings document it is given. Flags and `[image]` keys are in
-[apps.md#image](apps.md#image); this page covers what happens after the
-context exists.
+The image holds the framework wheel, the project wheel, the experiments, and a
+generated `neurogen.toml` marker. The marker carries the project package and
+experiments module, so `-e <name>` resolves a project experiment without a
+host checkout. The image does not hold a dataset, a checkpoint, or the project
+`config.toml`, so an instance reads data through the settings document it is
+given. Flags and `[image]` keys are in [apps.md#image](apps.md#image); this
+page covers what happens after the context exists.
 
 ## Build and push
 

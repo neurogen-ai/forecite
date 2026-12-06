@@ -636,6 +636,11 @@ name in the message.
 | `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
 | `[image.labels]` | empty table | Image labels, as `KEY = "value"` string pairs |
 
+The image also carries a generated `neurogen.toml` marker with the project
+package and experiments module, and uses `/root` as its working directory. The
+project wheel is installed into site-packages, so the marker lets a bare
+`-e <name>` resolve a project experiment inside the container.
+
 The image always bakes `NEUROGEN_IMAGE_FORMAT=1` and
 `NEUROGEN_FRAMEWORK_VERSION=<framework version>`. Both keys are fixed: an
 `[image.env]` entry may restate the exact value, but any other value is
@@ -679,6 +684,7 @@ OUT/
       neurogen-<version>-py3-none-any.whl
       <project>-<version>-py3-none-any.whl
       <local-dependency>-<version>-py3-none-any.whl
+      neurogen.toml
       requirements.txt
 ```
 
@@ -691,8 +697,8 @@ The framework wheel is absent when the source is PyPI, and `requirements.txt`
 is present only when the plan has a requirements source. The context never
 holds the project source directory, the project instance configs, or
 `config.toml`. The generated `.dockerignore` denies every path and then allows
-the wheels, `requirements.txt`, `.dockerignore`, and `Dockerfile`. The build
-command the output is meant for is:
+the wheels, the generated `neurogen.toml`, `requirements.txt`, `.dockerignore`,
+and `Dockerfile`. The build command the output is meant for is:
 
 ```console
 docker build -t <image> OUT/<tag>/context
@@ -700,12 +706,15 @@ docker build -t <image> OUT/<tag>/context
 
 The Dockerfile installs the base image, the apt packages, the pinned torch, the
 project requirements, the framework wheel or `neurogen==<version>` source, the
-local dependency wheels with `--no-deps`, and the project wheel with
-`--no-deps`, then writes the labels, the env, and the command. The image has no
+local dependency wheels with `--no-deps`, the project wheel with `--no-deps`,
+and the generated project marker, then writes the labels, the env, and the
+command. The marker is copied to `/root/neurogen.toml` and `/root` is the
+working directory. The image has no
 `ENTRYPOINT`, and its default `CMD` blocks, so a start with no command stays up
 for the provider's start script. A provider command replaces the default and
 runs as PID 1, so it names the program: `neurogen train --name smoke`.
-Experiments remain baked into the image.
+Experiments remain baked into the image, and the generated marker keeps their
+bare names resolvable.
 
 A successful export echoes one line per resolved input, then the reference, the
 platform, the secret check result, the image directory, the manifest path, and
@@ -801,10 +810,12 @@ a value. There is no escape hatch.
 The builder does not invoke a builder, push an image, or submit a provider job
 or instance. OCI and Docker archive output are not available, and the context
 needs an external Docker-compatible builder. The image contains no dataset,
-checkpoint, project source directory, or instance config. The builder does not
-inspect the base image Python, CUDA, or ROCm versions, so torch and base image
-compatibility remain operator responsibilities. The installed project wheel is
-not imported, so import verification stays a separate Docker smoke test.
+checkpoint, project source directory, or instance config. It carries only a
+generated project marker, not the host project tree or project `config.toml`.
+The builder does not inspect the base image Python, CUDA, or ROCm versions, so
+torch and base image compatibility remain operator responsibilities. The
+installed project wheel is not imported, so import verification stays a
+separate Docker smoke test.
 
 Code: src/neurogen/apps/image.py, src/neurogen/image/plan.py,
 src/neurogen/image/resolve.py, src/neurogen/image/dockerfile.py,
@@ -818,7 +829,7 @@ message is quoted from the code that writes it.
 | Message or symptom | Cause | Fix |
 | --- | --- | --- |
 | `No experiment selected. Use --experiment/-e or set 'experiment' in the project config.toml` | No `-e` flag was passed and `config.toml` sets no `experiment` key. | Pass `-e`, or set `experiment` in `config.toml`. |
-| `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. |
+| `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. An exported image built before the generated marker existed needs a rebuild. |
 | `[env].artifact_loc was removed; use [env].artifact_uri with mlflow:// or s3://<bucket>[/<prefix>]` | The project config still sets the retired artifact key. | Rename the key to `artifact_uri` and set `mlflow://` or `s3://<bucket>[/<prefix>]`. |
 | `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
 | `Artifact URI '<uri>' requires [source.s3].endpoint_url in machine settings` | Eval resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
