@@ -10,6 +10,7 @@ from neurogen.image.context import (
     CONTEXT_DIR,
     MANIFEST_NAME,
     render_manifest,
+    render_project_marker,
     write_image_context,
 )
 from neurogen.image.dockerfile import (
@@ -40,6 +41,7 @@ from neurogen.image.plan import (
     FRAMEWORK_VERSION_ENV,
     IMAGE_FORMAT,
     IMAGE_FORMAT_ENV,
+    PROJECT_MARKER_NAME,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
@@ -84,6 +86,7 @@ __all__ = [
     "MANIFEST_NAME",
     "MISSING_PROJECT",
     "ProjectManifest",
+    "PROJECT_MARKER_NAME",
     "ProjectSource",
     "ProjectWheels",
     "RequirementSource",
@@ -111,6 +114,7 @@ __all__ = [
     "render_dockerfile",
     "render_dockerignore",
     "render_manifest",
+    "render_project_marker",
     "requirement_name",
     "resolve_app_name",
     "resolve_image_plan",

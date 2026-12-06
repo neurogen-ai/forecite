@@ -16,6 +16,7 @@ from pathlib import Path
 
 from neurogen.image.plan import (
     IMAGE_FORMAT,
+    PROJECT_MARKER_NAME,
     ImagePlan,
     image_env,
     image_labels,
@@ -31,6 +32,7 @@ INSTALL_ORDER: tuple[str, ...] = (
     "framework",
     "local_dependencies",
     "project",
+    "project_marker",
     "labels",
     "command",
 )
@@ -40,6 +42,7 @@ DOCKERIGNORE: tuple[str, ...] = (
     "*",
     "!*.whl",
     "!requirements.txt",
+    "!neurogen.toml",
     "!.dockerignore",
     "!Dockerfile",
 )
@@ -48,6 +51,9 @@ DOCKERIGNORE: tuple[str, ...] = (
 _WHEEL_DIR = "/root/wheels"
 #: Container path the requirements file is copied to.
 _REQUIREMENTS_PATH = "/tmp/requirements.txt"
+#: Container directory that holds the generated project marker. It is the
+#: working directory, so upward project discovery resolves the installed wheel.
+_PROJECT_ROOT = "/root"
 
 #: Default command. A provider start script needs a container that outlives the
 #: start, and the image carries no server, so the default blocks. The count is a
@@ -85,6 +91,17 @@ def _project_wheel(plan: ImagePlan) -> Path:
             "plan before rendering the Dockerfile"
         )
     return Path(wheel)
+
+
+def _project_marker_instructions(plan: ImagePlan) -> list[str]:
+    """Return the marker ``COPY`` and ``WORKDIR`` lines for a project plan."""
+    if not plan.project.package:
+        return []
+    remote = f"{_PROJECT_ROOT}/{PROJECT_MARKER_NAME}"
+    return [
+        f"COPY {_quote(PROJECT_MARKER_NAME)} {_quote(remote)}",
+        f"WORKDIR {_PROJECT_ROOT}",
+    ]
 
 
 def _framework_instructions(plan: ImagePlan) -> list[str]:
@@ -149,6 +166,7 @@ def render_dockerfile(plan: ImagePlan) -> str:
     for wheel in plan.project.local_wheels:
         lines.extend(_wheel_instructions(Path(wheel), no_deps=True))
     lines.extend(_wheel_instructions(_project_wheel(plan), no_deps=True))
+    lines.extend(_project_marker_instructions(plan))
 
     for key, value in sorted(image_labels(plan).items()):
         lines.append(f"LABEL {key}={_quote(value)}")

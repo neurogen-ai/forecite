@@ -5,9 +5,9 @@ The plan is the single description the build context, the generated
 wheel paths, versions, and the image inputs. Nothing here writes a file, so
 the plan is cheap to build and to test.
 
-Import-light: the standard library plus
-:func:`neurogen.image.dependencies.normalize_distribution` at module scope, so
-``import neurogen.image`` never pulls the training stack or a provider SDK.
+Import-light: the standard library plus import-light neurogen package helpers
+at module scope, so ``import neurogen.image`` never pulls the training stack or
+a provider SDK.
 """
 
 from __future__ import annotations
@@ -20,7 +20,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from neurogen.image.dependencies import normalize_distribution
+from neurogen.project import MARKER_NAME
 
+#: Filename of the generated project marker copied into the image context.
+PROJECT_MARKER_NAME = MARKER_NAME
 #: Target platform applied when a plan does not name one.
 DEFAULT_PLATFORM = "linux/amd64"
 #: Image env key carrying the build-context format version.
@@ -75,6 +78,11 @@ class ProjectSource:
     root: Path
     wheel: Path | None = None
     local_wheels: tuple[Path, ...] = ()
+    #: Importable project package named by the project marker, and the module
+    #: its experiments live in. The image writes these to a generated marker
+    #: so bare experiment names resolve inside the container.
+    package: str = ""
+    experiments: str = ""
 
 
 @dataclass(frozen=True)

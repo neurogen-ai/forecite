@@ -66,6 +66,8 @@ def _project(local_wheels: tuple[Path, ...] = ()) -> ProjectSource:
         root=PROJECT_ROOT,
         wheel=PROJECT_WHEEL,
         local_wheels=local_wheels,
+        package="demo",
+        experiments="demo.experiments",
     )
 
 
@@ -100,6 +102,7 @@ def test_install_order_names_every_layer_in_sequence() -> None:
         "framework",
         "local_dependencies",
         "project",
+        "project_marker",
         "labels",
         "command",
     )
@@ -154,6 +157,8 @@ def test_full_dockerfile_emits_the_install_order() -> None:
             "RUN pip install --no-cache-dir --no-deps "
             '"/root/wheels/demo-0.1.0-py3-none-any.whl"'
         ),
+        'COPY "neurogen.toml" "/root/neurogen.toml"',
+        "WORKDIR /root",
         'LABEL org.opencontainers.image.title="demo"',
         'ENV EXTRA="value"',
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
@@ -171,6 +176,8 @@ def test_minimal_dockerfile_installs_the_pypi_framework_and_project() -> None:
             "RUN pip install --no-cache-dir --no-deps "
             '"/root/wheels/demo-0.1.0-py3-none-any.whl"'
         ),
+        'COPY "neurogen.toml" "/root/neurogen.toml"',
+        "WORKDIR /root",
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
         COMMAND,
@@ -211,7 +218,9 @@ def test_the_framework_wheel_installs_with_dependencies() -> None:
 def test_env_and_labels_are_sorted_by_key() -> None:
     plan = _plan(env={"ZED": "z", "ALPHA": "a"}, labels={"z": "1", "a": "2"})
 
-    assert _instructions(render_dockerfile(plan))[-7:] == [
+    assert _instructions(render_dockerfile(plan))[-9:] == [
+        'COPY "neurogen.toml" "/root/neurogen.toml"',
+        "WORKDIR /root",
         'LABEL a="2"',
         'LABEL z="1"',
         'ENV ALPHA="a"',
@@ -227,6 +236,27 @@ def test_the_default_command_never_exits_on_an_argumentless_start() -> None:
 
     assert "ENTRYPOINT" not in dockerfile
     assert dockerfile.splitlines()[-1] == COMMAND
+
+
+def test_a_project_plan_copies_the_generated_marker_and_sets_the_workdir() -> None:
+    instructions = _instructions(render_dockerfile(_plan()))
+
+    assert 'COPY "neurogen.toml" "/root/neurogen.toml"' in instructions
+    assert "WORKDIR /root" in instructions
+
+
+def test_a_plan_without_project_identity_omits_the_marker() -> None:
+    project = ProjectSource(
+        name="demo",
+        version="0.1.0",
+        root=PROJECT_ROOT,
+        wheel=PROJECT_WHEEL,
+    )
+
+    dockerfile = render_dockerfile(_plan(project=project))
+
+    assert "neurogen.toml" not in dockerfile
+    assert "WORKDIR" not in dockerfile
 
 
 def test_values_are_quoted_and_backslash_escaped() -> None:
@@ -335,6 +365,7 @@ def test_dockerignore_lines_are_fixed_and_ordered() -> None:
         "*",
         "!*.whl",
         "!requirements.txt",
+        "!neurogen.toml",
         "!.dockerignore",
         "!Dockerfile",
     )
@@ -343,5 +374,5 @@ def test_dockerignore_lines_are_fixed_and_ordered() -> None:
 def test_render_dockerignore_is_exact() -> None:
     assert (
         render_dockerignore()
-        == "*\n!*.whl\n!requirements.txt\n!.dockerignore\n!Dockerfile\n"
+        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!.dockerignore\n!Dockerfile\n"
     )

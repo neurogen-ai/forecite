@@ -352,6 +352,8 @@ def test_generated_requirements_exclude_framework_torch_and_local_deps(
 
     assert plan.project.name == "demo"
     assert plan.project.version == "0.1.0"
+    assert plan.project.package == "demo"
+    assert plan.project.experiments == "demo.experiments"
     assert plan.project.wheel is not None
     assert plan.project.wheel.is_file()
     assert [wheel.name for wheel in plan.project.local_wheels] == [

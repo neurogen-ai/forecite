@@ -355,6 +355,8 @@ def resolve_image_plan(
             root=project.root,
             wheel=project_wheel_path,
             local_wheels=tuple(local_wheels),
+            package=project.package,
+            experiments=project.experiments,
         ),
         python_version=config.python_version,
         base_image=config.base_image,

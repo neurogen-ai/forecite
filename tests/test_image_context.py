@@ -22,11 +22,13 @@ from neurogen.image.context import (
     MANIFEST_NAME,
     image_output_directory,
     render_manifest,
+    render_project_marker,
     write_image_context,
 )
 from neurogen.image.dockerfile import INSTALL_ORDER, render_dockerfile
 from neurogen.image.dockerfile import render_dockerignore
 from neurogen.image.plan import (
+    PROJECT_MARKER_NAME,
     FrameworkSource,
     ImagePlan,
     ProjectSource,
@@ -80,6 +82,8 @@ def _plan(
             root=tmp_path / "project",
             wheel=project_wheel,
             local_wheels=local_wheels,
+            package="demo",
+            experiments="demo.experiments",
         ),
         python_version="3.12",
         base_image="python:3.12-slim",
@@ -160,6 +164,7 @@ def test_writer_returns_the_output_root_and_builds_the_tree(
         f"{CONTEXT_DIR}/{FRAMEWORK_WHEEL_NAME}",
         f"{CONTEXT_DIR}/{PROJECT_WHEEL_NAME}",
         f"{CONTEXT_DIR}/{DEPENDENCY_WHEEL_NAME}",
+        f"{CONTEXT_DIR}/{PROJECT_MARKER_NAME}",
     }
 
 
@@ -185,7 +190,7 @@ def test_context_dockerignore_is_the_fixed_allowlist(tmp_path: Path) -> None:
     assert dockerignore == render_dockerignore()
     assert (
         dockerignore
-        == "*\n!*.whl\n!requirements.txt\n!.dockerignore\n!Dockerfile\n"
+        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!.dockerignore\n!Dockerfile\n"
     )
 
 
@@ -207,6 +212,110 @@ def test_requirements_file_is_written_only_with_a_requirements_source(
         "requests==2.32.3\nnumpy>=1.26\n"
     )
     assert not (without_requirements / CONTEXT_DIR / "requirements.txt").exists()
+
+
+def test_project_marker_makes_bare_experiment_names_resolve(
+    tmp_path: Path,
+) -> None:
+    plan = _plan(tmp_path)
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    marker = output / CONTEXT_DIR / PROJECT_MARKER_NAME
+    text = marker.read_text(encoding="utf-8")
+    assert text == render_project_marker(plan)
+    assert 'package = "demo"' in text
+    assert 'experiments = "demo.experiments"' in text
+
+    # The marker is a valid project declaration, not just a copied template.
+    from neurogen.project import load_project
+
+    project = load_project(output / CONTEXT_DIR)
+    assert project.package == "demo"
+    assert project.experiments == "demo.experiments"
+
+
+def test_generated_marker_resolves_a_bare_installed_project_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from neurogen.config.loader import resolve_experiment
+    from neurogen.project import load_project
+
+    plan = _plan(tmp_path)
+    output = tmp_path / "out"
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    site = tmp_path / "site-packages"
+    experiments = site / "demo" / "experiments"
+    experiments.mkdir(parents=True)
+    (site / "demo" / "__init__.py").write_text("", encoding="utf-8")
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    (experiments / "example.py").write_text(
+        'experiment_name = "demo-example"\n', encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(site))
+    for name in list(sys.modules):
+        if name == "demo" or name.startswith("demo."):
+            sys.modules.pop(name, None)
+    try:
+        project = load_project(output / CONTEXT_DIR)
+        ref = resolve_experiment("example", project=project)
+        assert ref.module == "demo.experiments.example"
+        assert ref.source == experiments / "example.py"
+    finally:
+        for name in list(sys.modules):
+            if name == "demo" or name.startswith("demo."):
+                sys.modules.pop(name, None)
+
+
+def test_marker_defaults_the_experiments_module_to_package_experiments(
+    tmp_path: Path,
+) -> None:
+    plan = _plan(tmp_path)
+    plan = ImagePlan(
+        framework=plan.framework,
+        project=ProjectSource(
+            name="demo",
+            version="0.1.0",
+            root=tmp_path / "project",
+            wheel=plan.project.wheel,
+            package="demo",
+        ),
+        python_version=plan.python_version,
+        base_image=plan.base_image,
+        platform=plan.platform,
+    )
+
+    marker = render_project_marker(plan)
+    assert marker is not None
+    assert 'experiments = "demo.experiments"' in marker
+
+
+def test_hand_built_plan_without_project_identity_writes_no_marker(
+    tmp_path: Path,
+) -> None:
+    plan = _plan(tmp_path)
+    plan = ImagePlan(
+        framework=plan.framework,
+        project=ProjectSource(
+            name="demo",
+            version="0.1.0",
+            root=tmp_path / "project",
+            wheel=plan.project.wheel,
+        ),
+        python_version=plan.python_version,
+        base_image=plan.base_image,
+        platform=plan.platform,
+    )
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    assert not (output / CONTEXT_DIR / PROJECT_MARKER_NAME).exists()
+    assert render_project_marker(plan) is None
 
 
 def test_wheels_keep_their_basenames(tmp_path: Path) -> None:
