@@ -31,9 +31,11 @@ tag. The provider host must match that architecture.
 
 Pushing to a private registry needs credentials the command does not manage.
 Log in where the image is pushed, and configure the same registry on the
-provider side so the instance can pull. The generated image has
-`ENTRYPOINT ["neurogen"]` and `CMD ["--help"]`, so the provider command
-supplies the subcommand and its flags.
+provider side so the instance can pull. The generated image has no
+`ENTRYPOINT`. Its default `CMD` blocks, so a start with no command stays up for
+the provider's own start script. A provider command replaces that default and
+runs as PID 1, so it names the program, for example
+`neurogen train --name smoke`.
 
 ## Runtime checklist
 
@@ -99,9 +101,11 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
    docker push registry.example.com/team/demo-image:0.13.0-py3.12-torch2.6.0-cu124
    ```
 
-4. Point the Vast template at the pushed image. The template command supplies
-   the subcommand and its flags, for example
-   `-e demo:train train --name vast-smoke`.
+4. Point the Vast template at the pushed image. A provider command replaces the
+   image's default, so it names the program and the subcommand, for example
+   `neurogen -e demo:train train --name vast-smoke`. A provider that cannot
+   supply a command can run the same line from its start script instead,
+   because a start with no command leaves the container running.
 
 5. Start the instance with the settings document and the instance config on
    object storage. The container fetches both itself, so it needs the standard

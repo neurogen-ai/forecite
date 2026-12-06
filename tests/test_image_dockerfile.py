@@ -2,7 +2,7 @@
 
 The Dockerfile pins the install order: base, apt packages, pinned torch,
 project requirements, the framework wheel or PyPI requirement, local
-dependency wheels, the project wheel, labels, env, and the entrypoint. The
+dependency wheels, the project wheel, labels, env, and the command. The
 tests also pin what must never appear: the project source directory, project
 build files, and credential-shaped env entries.
 """
@@ -36,6 +36,11 @@ PROJECT_ROOT = Path("/tmp/projects/demo")
 PROJECT_WHEEL = Path("/tmp/build/demo-0.1.0-py3-none-any.whl")
 DEPENDENCY_WHEEL = Path("/tmp/build/demo_utils-0.2.0-py3-none-any.whl")
 TORCH = TorchSpec("2.6.0+cu124", "https://download.pytorch.org/whl/cu124")
+
+#: The command line every Dockerfile ends with. There is no ``ENTRYPOINT``, so
+#: a provider command replaces this default and runs as PID 1, and a start with
+#: no command idles instead of printing usage and exiting.
+COMMAND = 'CMD ["sleep", "2147483647"]'
 
 
 def _pypi_framework() -> FrameworkSource:
@@ -96,7 +101,7 @@ def test_install_order_names_every_layer_in_sequence() -> None:
         "local_dependencies",
         "project",
         "labels",
-        "entrypoint",
+        "command",
     )
 
 
@@ -153,8 +158,7 @@ def test_full_dockerfile_emits_the_install_order() -> None:
         'ENV EXTRA="value"',
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
-        'ENTRYPOINT ["neurogen"]',
-        'CMD ["--help"]',
+        COMMAND,
     ]
 
 
@@ -169,8 +173,7 @@ def test_minimal_dockerfile_installs_the_pypi_framework_and_project() -> None:
         ),
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
-        'ENTRYPOINT ["neurogen"]',
-        'CMD ["--help"]',
+        COMMAND,
     ]
 
 
@@ -208,16 +211,22 @@ def test_the_framework_wheel_installs_with_dependencies() -> None:
 def test_env_and_labels_are_sorted_by_key() -> None:
     plan = _plan(env={"ZED": "z", "ALPHA": "a"}, labels={"z": "1", "a": "2"})
 
-    assert _instructions(render_dockerfile(plan))[-8:] == [
+    assert _instructions(render_dockerfile(plan))[-7:] == [
         'LABEL a="2"',
         'LABEL z="1"',
         'ENV ALPHA="a"',
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
         'ENV ZED="z"',
-        'ENTRYPOINT ["neurogen"]',
-        'CMD ["--help"]',
+        COMMAND,
     ]
+
+
+def test_the_default_command_never_exits_on_an_argumentless_start() -> None:
+    dockerfile = render_dockerfile(_plan())
+
+    assert "ENTRYPOINT" not in dockerfile
+    assert dockerfile.splitlines()[-1] == COMMAND
 
 
 def test_values_are_quoted_and_backslash_escaped() -> None:

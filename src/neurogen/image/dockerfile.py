@@ -32,7 +32,7 @@ INSTALL_ORDER: tuple[str, ...] = (
     "local_dependencies",
     "project",
     "labels",
-    "entrypoint",
+    "command",
 )
 
 #: The fixed ``.dockerignore``: deny every path, then allow the context inputs.
@@ -48,6 +48,11 @@ DOCKERIGNORE: tuple[str, ...] = (
 _WHEEL_DIR = "/root/wheels"
 #: Container path the requirements file is copied to.
 _REQUIREMENTS_PATH = "/tmp/requirements.txt"
+
+#: Default command. A provider start script needs a container that outlives the
+#: start, and the image carries no server, so the default blocks. The count is a
+#: large literal rather than ``infinity`` so a minimal base image accepts it.
+DEFAULT_COMMAND: tuple[str, str] = ("sleep", "2147483647")
 
 
 def _quote(value: str) -> str:
@@ -150,8 +155,13 @@ def render_dockerfile(plan: ImagePlan) -> str:
     for key, value in sorted({**image_env(plan), **plan.env}.items()):
         lines.append(f"ENV {key}={_quote(value)}")
 
-    lines.append('ENTRYPOINT ["neurogen"]')
-    lines.append('CMD ["--help"]')
+    # No ENTRYPOINT, so a provider command replaces the CMD outright and runs
+    # as PID 1, for example ``neurogen train --name x``. The default CMD only
+    # has to outlive a start with no command. A container lives as long as PID
+    # 1, so a default of ``neurogen --help`` would print usage and leave the
+    # provider paying for a stopped instance.
+    words = ", ".join(_quote(word) for word in DEFAULT_COMMAND)
+    lines.append(f"CMD [{words}]")
     return "\n".join(lines) + "\n"
 
 
@@ -161,6 +171,7 @@ def render_dockerignore() -> str:
 
 
 __all__ = [
+    "DEFAULT_COMMAND",
     "DOCKERIGNORE",
     "INSTALL_ORDER",
     "render_dockerfile",

@@ -701,9 +701,11 @@ docker build -t <image> OUT/<tag>/context
 The Dockerfile installs the base image, the apt packages, the pinned torch, the
 project requirements, the framework wheel or `neurogen==<version>` source, the
 local dependency wheels with `--no-deps`, and the project wheel with
-`--no-deps`, then writes the labels, the env, and the entrypoint. The entrypoint
-is `ENTRYPOINT ["neurogen"]` with `CMD ["--help"]`, so a provider command
-supplies the subcommand. Experiments remain baked into the image.
+`--no-deps`, then writes the labels, the env, and the command. The image has no
+`ENTRYPOINT`, and its default `CMD` blocks, so a start with no command stays up
+for the provider's start script. A provider command replaces the default and
+runs as PID 1, so it names the program: `neurogen train --name smoke`.
+Experiments remain baked into the image.
 
 A successful export echoes one line per resolved input, then the reference, the
 platform, the secret check result, the image directory, the manifest path, and
