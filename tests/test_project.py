@@ -16,6 +16,7 @@ import pytest
 from neurogen import project as project_mod
 from neurogen.project import (
     MARKER_NAME,
+    PROJECT_ENV_VAR,
     Project,
     ensure_importable,
     find_project,
@@ -136,6 +137,41 @@ def test_explicit_project_beats_the_pinned_override(tmp_path: Path) -> None:
         assert resolve_project(second) == load_project(second)
     finally:
         set_project_override(None)
+
+
+def test_environment_variable_pins_a_project_without_a_marker_in_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    _write_marker(root)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setenv(PROJECT_ENV_VAR, str(root))
+
+    project = resolve_project(start=elsewhere)
+
+    assert project == load_project(root)
+
+
+def test_explicit_project_wins_over_the_environment_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pinned = tmp_path / "pinned"
+    explicit = tmp_path / "explicit"
+    _write_marker(pinned)
+    _write_marker(explicit)
+    monkeypatch.setenv(PROJECT_ENV_VAR, str(pinned))
+
+    assert resolve_project(explicit) == load_project(explicit)
+
+
+def test_invalid_environment_project_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(PROJECT_ENV_VAR, str(tmp_path))
+
+    with pytest.raises(ValueError, match="not a neurogen project"):
+        resolve_project()
 
 
 def test_invalid_explicit_project_raises(tmp_path: Path) -> None:

@@ -13,6 +13,7 @@ neurogen.cli`` keeps its weight guarantees
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,8 @@ from typing import Any
 
 #: Marker filename written by ``neurogen init``.
 MARKER_NAME = "neurogen.toml"
+#: Environment variable that pins a project for runtimes without a checkout.
+PROJECT_ENV_VAR = "NEUROGEN_PROJECT"
 #: ``pyproject.toml`` table read as an alternative marker.
 _TOOL_SECTION = ("tool", "neurogen")
 
@@ -215,14 +218,18 @@ def resolve_project(
 
     ``explicit`` (the root CLI ``--project`` option) wins outright and raises
     when it does not name a project. A project pinned by
-    :func:`set_project_override` wins next. Otherwise the nearest ancestor
-    marker of ``start`` (default: cwd) is used, or ``None`` when there is none
-    — builtin experiments need no project.
+    :func:`set_project_override` wins next, then ``NEUROGEN_PROJECT`` when it
+    names a marker or root. Otherwise the nearest ancestor marker of ``start``
+    (default: cwd) is used, or ``None`` when there is none — builtin
+    experiments need no project.
     """
     if explicit is not None:
         return load_project(explicit)
     if _override is not None:
         return _override
+    pinned = os.environ.get(PROJECT_ENV_VAR)
+    if pinned:
+        return load_project(pinned)
     return find_project(start)
 
 
