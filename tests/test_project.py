@@ -139,7 +139,7 @@ def test_explicit_project_beats_the_pinned_override(tmp_path: Path) -> None:
         set_project_override(None)
 
 
-def test_environment_variable_pins_a_project_without_a_marker_in_cwd(
+def test_environment_variable_pins_a_project_when_cwd_has_no_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "project"
@@ -151,6 +151,18 @@ def test_environment_variable_pins_a_project_without_a_marker_in_cwd(
     project = resolve_project(start=elsewhere)
 
     assert project == load_project(root)
+
+
+def test_cwd_project_wins_over_the_environment_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "here"
+    pinned = tmp_path / "pinned"
+    _write_marker(here)
+    _write_marker(pinned)
+    monkeypatch.setenv(PROJECT_ENV_VAR, str(pinned))
+
+    assert resolve_project(start=here) == load_project(here)
 
 
 def test_explicit_project_wins_over_the_environment_variable(

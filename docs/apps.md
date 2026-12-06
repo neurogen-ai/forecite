@@ -640,7 +640,9 @@ The image also carries a generated `neurogen.toml` marker with the project
 package and experiments module, sets `NEUROGEN_PROJECT` to that marker, and
 uses `/root` as its working directory. The project wheel is installed into
 site-packages, so a bare `-e <name>` resolves a project experiment inside the
-container even when the provider changes the working directory.
+container. `NEUROGEN_PROJECT` is a fallback after cwd discovery, so it covers a
+provider that changes the working directory without overriding a project
+marker found from cwd.
 
 The image always bakes `NEUROGEN_IMAGE_FORMAT=1` and
 `NEUROGEN_FRAMEWORK_VERSION=<framework version>`. Both keys are fixed: an

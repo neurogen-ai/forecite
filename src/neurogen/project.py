@@ -218,19 +218,23 @@ def resolve_project(
 
     ``explicit`` (the root CLI ``--project`` option) wins outright and raises
     when it does not name a project. A project pinned by
-    :func:`set_project_override` wins next, then ``NEUROGEN_PROJECT`` when it
-    names a marker or root. Otherwise the nearest ancestor marker of ``start``
-    (default: cwd) is used, or ``None`` when there is none — builtin
-    experiments need no project.
+    :func:`set_project_override` wins next. Otherwise the nearest ancestor
+    marker of ``start`` (default: cwd) is used. ``NEUROGEN_PROJECT`` is the
+    last fallback when cwd discovers no project, so it cannot hijack another
+    project directory. The result is ``None`` when nothing declares a project
+    — builtin experiments need no project.
     """
     if explicit is not None:
         return load_project(explicit)
     if _override is not None:
         return _override
+    project = find_project(start)
+    if project is not None:
+        return project
     pinned = os.environ.get(PROJECT_ENV_VAR)
     if pinned:
         return load_project(pinned)
-    return find_project(start)
+    return None
 
 
 def project_config_path(project: Project | None) -> Path | None:
