@@ -158,6 +158,7 @@ def test_full_dockerfile_emits_the_install_order() -> None:
             '"/root/wheels/demo-0.1.0-py3-none-any.whl"'
         ),
         'COPY "neurogen.toml" "/root/neurogen.toml"',
+        'ENV NEUROGEN_PROJECT="/root/neurogen.toml"',
         "WORKDIR /root",
         'LABEL org.opencontainers.image.title="demo"',
         'ENV EXTRA="value"',
@@ -177,6 +178,7 @@ def test_minimal_dockerfile_installs_the_pypi_framework_and_project() -> None:
             '"/root/wheels/demo-0.1.0-py3-none-any.whl"'
         ),
         'COPY "neurogen.toml" "/root/neurogen.toml"',
+        'ENV NEUROGEN_PROJECT="/root/neurogen.toml"',
         "WORKDIR /root",
         'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
@@ -218,8 +220,9 @@ def test_the_framework_wheel_installs_with_dependencies() -> None:
 def test_env_and_labels_are_sorted_by_key() -> None:
     plan = _plan(env={"ZED": "z", "ALPHA": "a"}, labels={"z": "1", "a": "2"})
 
-    assert _instructions(render_dockerfile(plan))[-9:] == [
+    assert _instructions(render_dockerfile(plan))[-10:] == [
         'COPY "neurogen.toml" "/root/neurogen.toml"',
+        'ENV NEUROGEN_PROJECT="/root/neurogen.toml"',
         "WORKDIR /root",
         'LABEL a="2"',
         'LABEL z="1"',
@@ -242,6 +245,7 @@ def test_a_project_plan_copies_the_generated_marker_and_sets_the_workdir() -> No
     instructions = _instructions(render_dockerfile(_plan()))
 
     assert 'COPY "neurogen.toml" "/root/neurogen.toml"' in instructions
+    assert 'ENV NEUROGEN_PROJECT="/root/neurogen.toml"' in instructions
     assert "WORKDIR /root" in instructions
 
 
@@ -256,6 +260,7 @@ def test_a_plan_without_project_identity_omits_the_marker() -> None:
     dockerfile = render_dockerfile(_plan(project=project))
 
     assert "neurogen.toml" not in dockerfile
+    assert "NEUROGEN_PROJECT" not in dockerfile
     assert "WORKDIR" not in dockerfile
 
 

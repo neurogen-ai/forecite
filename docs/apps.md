@@ -637,9 +637,10 @@ name in the message.
 | `[image.labels]` | empty table | Image labels, as `KEY = "value"` string pairs |
 
 The image also carries a generated `neurogen.toml` marker with the project
-package and experiments module, and uses `/root` as its working directory. The
-project wheel is installed into site-packages, so the marker lets a bare
-`-e <name>` resolve a project experiment inside the container.
+package and experiments module, sets `NEUROGEN_PROJECT` to that marker, and
+uses `/root` as its working directory. The project wheel is installed into
+site-packages, so a bare `-e <name>` resolves a project experiment inside the
+container even when the provider changes the working directory.
 
 The image always bakes `NEUROGEN_IMAGE_FORMAT=1` and
 `NEUROGEN_FRAMEWORK_VERSION=<framework version>`. Both keys are fixed: an
@@ -708,8 +709,8 @@ The Dockerfile installs the base image, the apt packages, the pinned torch, the
 project requirements, the framework wheel or `neurogen==<version>` source, the
 local dependency wheels with `--no-deps`, the project wheel with `--no-deps`,
 and the generated project marker, then writes the labels, the env, and the
-command. The marker is copied to `/root/neurogen.toml` and `/root` is the
-working directory. The image has no
+command. The marker is copied to `/root/neurogen.toml`, `NEUROGEN_PROJECT`
+points at it, and `/root` is the working directory. The image has no
 `ENTRYPOINT`, and its default `CMD` blocks, so a start with no command stays up
 for the provider's start script. A provider command replaces the default and
 runs as PID 1, so it names the program: `neurogen train --name smoke`.

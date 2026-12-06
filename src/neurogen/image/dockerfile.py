@@ -22,6 +22,7 @@ from neurogen.image.plan import (
     image_labels,
     torch_pin,
 )
+from neurogen.project import PROJECT_ENV_VAR
 
 #: The installation layers in the order the generated Dockerfile emits them.
 INSTALL_ORDER: tuple[str, ...] = (
@@ -100,6 +101,7 @@ def _project_marker_instructions(plan: ImagePlan) -> list[str]:
     remote = f"{_PROJECT_ROOT}/{PROJECT_MARKER_NAME}"
     return [
         f"COPY {_quote(PROJECT_MARKER_NAME)} {_quote(remote)}",
+        f"ENV {PROJECT_ENV_VAR}={_quote(remote)}",
         f"WORKDIR {_PROJECT_ROOT}",
     ]
 
