@@ -26,7 +26,6 @@ def _build(
     source_opts: list[str] | None = None,
     source_base_dir: Path | None = None,
     source_volume: str | None = None,
-    purpose: str = "output",
 ):
     return build_source_from_cli(
         env,
@@ -35,7 +34,6 @@ def _build(
         source_opts=source_opts or [],
         source_base_dir=source_base_dir,
         source_volume=source_volume,
-        purpose=purpose,
     )
 
 

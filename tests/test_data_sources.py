@@ -46,7 +46,6 @@ def test_local_handler_requires_an_existing_base_dir(tmp_path: Path) -> None:
         loc="foo",
         name="foo",
         config={"base_dir": str(tmp_path / "missing")},
-        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match=r"base_dir does not exist"):
@@ -59,7 +58,6 @@ def test_local_handler_rejects_an_empty_base_dir(tmp_path: Path) -> None:
             loc="foo",
             name="foo",
             config={"base_dir": ""},
-            purpose="output",
         )
 
 
@@ -73,12 +71,11 @@ def test_local_input_requires_the_dataset_but_output_does_not(tmp_path: Path) ->
         loc="foo",
         name="foo",
         config={"base_dir": str(base)},
-        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match="dataset directory does not exist"):
         missing.resolve()
-    assert output.resolve() == (base / "foo").resolve()
+    assert output.resolve_output() == (base / "foo").resolve()
 
 
 def test_local_handler_rejects_absolute_names_and_parent_escapes(
@@ -124,7 +121,6 @@ def test_modal_handler_reports_a_missing_mount() -> None:
         loc="modal:foo",
         name="foo",
         config={"volume": "definitely-not-mounted"},
-        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match="not mounted"):
@@ -309,8 +305,7 @@ def test_s3_output_reports_unimplemented_upload(tmp_path: Path) -> None:
         loc="s3://bucket/prefix",
         name="prefix",
         config={"endpoint_url": "https://objects.example.invalid"},
-        purpose="output",
     )
 
-    with pytest.raises(SourceConfigError, match="upload is not implemented"):
-        handler.resolve()
+    with pytest.raises(NotImplementedError, match="upload is not implemented"):
+        handler.resolve_output()

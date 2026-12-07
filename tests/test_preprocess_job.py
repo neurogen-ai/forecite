@@ -68,8 +68,8 @@ def sources(tmp_path) -> tuple[LocalDataSource, LocalDataSource]:
 
 def _read_output(destination: LocalDataSource) -> pl.DataFrame:
     """Read the partition parquet(s) the pipeline wrote (UUID filenames)."""
-    files = sorted(destination.resolve().glob("*.parquet"))
-    assert files, f"no parquet output in {destination.resolve()}"
+    files = sorted(destination.resolve_output().glob("*.parquet"))
+    assert files, f"no parquet output in {destination.resolve_output()}"
     return pl.read_parquet(files)
 
 
