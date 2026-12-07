@@ -597,26 +597,30 @@ def test_project_source_snapshot_applies_the_config_exclude(
     assert "secret.txt" in snapshot.excluded
 
 
-def test_project_source_snapshot_applies_exclude_roots(
+def test_project_source_snapshot_rejects_a_src_layout_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = _demo_project(tmp_path)
-    generated = project.root / "generated"
-    generated.mkdir()
-    (generated / "export.json").write_text("{}", encoding="utf-8")
+    root = _write_pyproject(tmp_path / "demo", "demo")
+    (root / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\nexperiments = "demo.experiments"\n',
+        encoding="utf-8",
+    )
+    nested = root / "src" / "demo"
+    nested.mkdir(parents=True)
+    (nested / "__init__.py").write_text("", encoding="utf-8")
+    project = Project(
+        root=root,
+        package="demo",
+        experiments="demo.experiments",
+        marker=root / "neurogen.toml",
+    )
     _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
-    plan = resolve_image_plan(
-        _config(),
-        project=project,
-        work_dir=tmp_path / "work",
-        exclude_roots=(generated,),
-    )
-
-    snapshot = plan.project.snapshot
-    assert snapshot is not None
-    assert not (snapshot.root / "generated").exists()
+    with pytest.raises(ValueError, match="does not contain the package"):
+        resolve_image_plan(
+            _config(), project=project, work_dir=tmp_path / "work"
+        )
 
 
 def test_source_plan_still_builds_local_dependency_wheels(

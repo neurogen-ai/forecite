@@ -243,22 +243,19 @@ def _project_inputs(
 def _check_snapshot_package(snapshot: ProjectSnapshot, package: str) -> None:
     """Check the snapshot carries the package the project marker names.
 
-    The package may sit at the snapshot root or under a ``src`` layout; the CLI
-    discovers the project from ``/workspace`` and prepends it to ``sys.path``,
-    so a snapshot without the package would import the wrong code or none.
+    The package must sit at the snapshot root: the container copies the
+    snapshot into ``/workspace`` and prepends it to ``sys.path``, so a package
+    nested elsewhere would import the wrong code or none.
     """
     if not package:
         return
     root = snapshot.root
     if (root / package / "__init__.py").is_file():
         return
-    if (root / "src" / package / "__init__.py").is_file():
-        return
     raise ValueError(
         f"project source snapshot does not contain the package {package!r} "
-        "named in the project marker; expected "
-        f"{package}/__init__.py or src/{package}/__init__.py in the project "
-        "root"
+        "named in the project marker; expected the package path "
+        f"{package}/__init__.py in the project root"
     )
 
 
