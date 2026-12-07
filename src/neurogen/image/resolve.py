@@ -155,8 +155,14 @@ def _requirement_source(
     *,
     cli_requirements: Path | None,
     external: tuple[str, ...],
-) -> RequirementSource:
-    """Apply CLI > ``[image].requirements`` > generated precedence."""
+) -> RequirementSource | None:
+    """Apply CLI > ``[image].requirements`` > generated precedence.
+
+    An explicit CLI or ``[image].requirements`` file always yields a
+    ``RequirementSource``, even when it lists no entries. The generated path
+    yields ``None`` when the project has no external dependencies, so the
+    image omits the requirements layer instead of writing an empty file.
+    """
     if cli_requirements is not None:
         return _explicit_requirements(Path(cli_requirements).expanduser().resolve())
     if config.requirements is not None:
@@ -164,6 +170,8 @@ def _requirement_source(
         if not configured.is_absolute():
             configured = project.root / configured
         return _explicit_requirements(configured.resolve())
+    if not external:
+        return None
     for entry in external:
         _check_requirement_entry(entry)
     return RequirementSource(kind="generated", entries=external)
@@ -325,11 +333,14 @@ def resolve_image_plan(
         cli_requirements=requirements,
         external=external,
     )
-    log.info(
-        "requirements check: source=%s entries=%d",
-        requirements_source.kind,
-        len(requirements_source.entries),
-    )
+    if requirements_source is None:
+        log.info("requirements check: source=none entries=0")
+    else:
+        log.info(
+            "requirements check: source=%s entries=%d",
+            requirements_source.kind,
+            len(requirements_source.entries),
+        )
 
     torch = None
     if config.torch_version is not None:

@@ -13,6 +13,7 @@ import pytest
 from neurogen import __version__
 from neurogen.image import build as build_mod
 from neurogen.image import resolve as resolve_mod
+from neurogen.image.context import CONTEXT_DIR, write_image_context
 from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
     FRAMEWORK_VERSION_ENV,
@@ -356,6 +357,48 @@ def test_generated_requirements_exclude_framework_torch_and_local_deps(
     assert plan.requirements.kind == "generated"
     assert plan.requirements.path is None
     assert plan.requirements.entries == ("polars==1",)
+
+
+def test_project_without_dependencies_has_no_requirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _write_pyproject(tmp_path / "demo", "demo")
+    project = _project(root)
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(), project=project, work_dir=tmp_path / "work"
+    )
+
+    assert plan.requirements is None
+    dockerfile = render_dockerfile(plan)
+    assert "requirements.txt" not in dockerfile
+    assert "pip install --no-cache-dir -r" not in dockerfile
+
+    output = tmp_path / "out"
+    write_image_context(plan, reference="demo-image:0.1.0-py3.12", output=output)
+    assert not (output / CONTEXT_DIR / "requirements.txt").exists()
+
+
+def test_explicit_requirements_with_no_entries_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    _stub_local_dependencies(monkeypatch, external=("generated==3",))
+    _stub_framework_pypi(monkeypatch)
+    cli = _write_requirements(tmp_path / "empty.txt", "# only a comment")
+
+    plan = resolve_image_plan(
+        _config(),
+        project=project,
+        requirements=cli,
+        work_dir=tmp_path / "work",
+    )
+
+    assert plan.requirements is not None
+    assert plan.requirements.kind == "explicit"
+    assert plan.requirements.entries == ()
 
 
 def test_cli_requirements_win_over_config_and_generated(
