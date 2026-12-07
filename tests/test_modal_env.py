@@ -193,9 +193,9 @@ def test_container_env_leaves_s3_dataset_locations_on_the_s3_backend() -> None:
     )
 
     assert isinstance(source, S3SourceHandler)
-    assert source.max_workers == 7
-    assert source.retries == 2
-    assert source.staging_dir == Path("/modal/openalex-staged/remote")
+    assert source.config.max_workers == 7
+    assert source.config.retries == 2
+    assert source.config.staging_dir == Path("/modal/openalex-staged/remote")
 
 
 def test_container_env_wire_payload_carries_no_pathlib_values() -> None:

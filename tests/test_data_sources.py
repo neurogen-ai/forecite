@@ -161,7 +161,7 @@ def test_modal_scheme_uses_source_modal_volume(tmp_path: Path) -> None:
     source = resolve_source("modal:my-dataset", _env(tmp_path))
 
     assert isinstance(source, ModalSourceHandler)
-    assert source.config["volume"] == "test-volume"
+    assert source.config.volume == "test-volume"
     assert source.name == "my-dataset"
 
 
@@ -169,7 +169,7 @@ def test_modal_uri_overrides_the_configured_volume(tmp_path: Path) -> None:
     source = resolve_source("modal://other-volume/my-dataset", _env(tmp_path))
 
     assert isinstance(source, ModalSourceHandler)
-    assert source.config["volume"] == "other-volume"
+    assert source.config.volume == "other-volume"
     assert source.name == "my-dataset"
 
 
@@ -201,9 +201,9 @@ def test_s3_loc_carries_staging_tuning(tmp_path: Path) -> None:
     )
 
     assert isinstance(source, S3SourceHandler)
-    assert source.max_workers == 7
-    assert source.retries == 2
-    assert source.disk_reserve == 1024**2
+    assert source.config.max_workers == 7
+    assert source.config.retries == 2
+    assert source.config.disk_reserve == 1024**2
 
 
 def test_unsupported_uri_scheme_fails(tmp_path: Path) -> None:
@@ -276,3 +276,31 @@ def test_s3_missing_split_lists_available_splits(tmp_path: Path) -> None:
 
     with pytest.raises(SourceNotFoundError, match="available staged splits: val"):
         handler._select_dataset(tmp_path)
+
+
+def test_source_config_objects_carry_the_documented_defaults(tmp_path: Path) -> None:
+    from neurogen.data.sources import (
+        LocalSourceConfig,
+        ModalSourceConfig,
+        S3SourceConfig,
+    )
+
+    assert LocalSourceConfig(base_dir=tmp_path).base_dir == tmp_path
+    assert ModalSourceConfig(volume="test-volume").volume == "test-volume"
+
+    s3 = S3SourceConfig(endpoint_url="https://objects.example.invalid")
+    assert s3.region == "auto"
+    assert s3.path_style is True
+    assert s3.staging_dir is None
+    assert s3.max_workers == 4
+    assert s3.retries == 3
+    assert s3.disk_reserve == 10 * 1024**3
+
+
+def test_source_config_objects_reject_unknown_keys(tmp_path: Path) -> None:
+    from neurogen.data.sources import LocalSourceConfig
+
+    with pytest.raises(SourceConfigError, match="unknown config key"):
+        LocalSourceConfig.from_mapping(
+            {"base_dir": str(tmp_path), "unexpected": "value"}
+        )

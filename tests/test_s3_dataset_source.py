@@ -141,11 +141,11 @@ def test_s3_handler_takes_constructor_tuning(tmp_path: Path) -> None:
     )
 
     assert backend.backend == "s3"
-    assert backend.region == "auto"
-    assert backend.path_style is False
-    assert backend.max_workers == 2
-    assert backend.retries == 1
-    assert backend.disk_reserve == 1024**2
+    assert backend.config.region == "auto"
+    assert backend.config.path_style is False
+    assert backend.config.max_workers == 2
+    assert backend.config.retries == 1
+    assert backend.config.disk_reserve == 1024**2
 
 
 def test_s3_handler_requires_transport_endpoint() -> None:

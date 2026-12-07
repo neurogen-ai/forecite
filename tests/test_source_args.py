@@ -52,7 +52,7 @@ def test_build_source_selects_modal(env: Env) -> None:
 
     assert isinstance(source, ModalSourceHandler)
     assert source.name == "foo"
-    assert source.config["volume"] == "test-volume"
+    assert source.config.volume == "test-volume"
 
 
 def test_source_base_dir_shortcut(env: Env, tmp_path: Path) -> None:
@@ -69,7 +69,7 @@ def test_source_volume_shortcut(env: Env) -> None:
     source = _build(env, source_volume="other-volume")
 
     assert isinstance(source, ModalSourceHandler)
-    assert source.config["volume"] == "other-volume"
+    assert source.config.volume == "other-volume"
 
 
 def test_source_opt_override(env: Env, tmp_path: Path) -> None:
