@@ -177,7 +177,7 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
         "secret check: ok",
         f"output: {output}",
         f"manifest: {output / MANIFEST_NAME}",
-        f"docker build -t {reference} {output / 'context'}",
+        f"docker build -t {reference} {output / CONTEXT_DIR}",
     ]
 
 

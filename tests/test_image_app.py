@@ -19,6 +19,7 @@ from typer.testing import CliRunner, Result
 
 from neurogen import __version__
 from neurogen.cli import app as cli_app
+from neurogen.image.context import CONTEXT_DIR
 from neurogen.image.plan import (
     FrameworkSource,
     ImagePlan,
@@ -701,7 +702,10 @@ def test_success_echoes_the_reference_and_build_line(
     reference = f"{PROJECT_NAME}-image:{tag}"
     image_output = output / tag
     assert f"image: {reference}" in result.output
-    assert f"docker build -t {reference} {image_output}/context" in result.output
+    assert (
+        f"docker build -t {reference} {image_output / CONTEXT_DIR}"
+        in result.output
+    )
     assert "secret check: ok" in result.output
     assert "framework: source=pypi" in result.output
     assert (
