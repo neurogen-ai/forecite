@@ -35,7 +35,6 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator
 
 from neurogen.data.sources.base import (
-    Purpose,
     SourceConfig,
     SourceConfigError,
     SourceHandler,
@@ -282,7 +281,6 @@ class S3SourceHandler(SourceHandler):
         name: str | None = None,
         config: dict[str, Any] | S3SourceConfig | None = None,
         dataset: str | None = None,
-        purpose: Purpose = "input",
     ) -> None:
         bucket, prefix = _parse_s3_location(loc)
         super().__init__(
@@ -290,7 +288,6 @@ class S3SourceHandler(SourceHandler):
             name=name if name is not None else prefix,
             config=config,
             dataset=dataset,
-            purpose=purpose,
         )
         self.bucket = bucket
         self.prefix = prefix
@@ -311,14 +308,6 @@ class S3SourceHandler(SourceHandler):
         return self._client_obj
 
     def resolve(self) -> Path:
-        if self.purpose == "output":
-            raise self.config_error(
-                "S3 dataset upload is not implemented yet",
-                hint=(
-                    "write ETL outputs to a local or Modal source. Artifact "
-                    "uploads are handled separately by artifact processors."
-                ),
-            )
         if self._resolved_path is not None:
             return self._resolved_path
         from neurogen.data.datasets.staging import staging_root
@@ -340,6 +329,13 @@ class S3SourceHandler(SourceHandler):
         )
         self._resolved_path = selected
         return selected
+
+    def resolve_output(self) -> Path:
+        raise NotImplementedError(
+            "S3 dataset upload is not implemented yet. Write ETL outputs to a "
+            "local or Modal source. Artifact uploads are handled separately "
+            "by artifact processors."
+        )
 
     def _select_dataset(self, root: Path) -> Path:
         """Pick the dataset split below a staged prefix when one exists.

@@ -2,7 +2,6 @@
 
 from .base import (
     DataSource,
-    Purpose,
     SourceConfig,
     SourceConfigError,
     SourceHandler,
@@ -25,7 +24,6 @@ from .s3 import S3SourceConfig, S3SourceHandler
 
 __all__ = [
     "DataSource",
-    "Purpose",
     "SourceConfig",
     "SourceConfigError",
     "SourceHandler",

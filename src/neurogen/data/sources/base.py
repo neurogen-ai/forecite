@@ -15,7 +15,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -26,9 +26,6 @@ class SourceConfigError(ValueError):
 
 class SourceNotFoundError(FileNotFoundError):
     """The selected source resolved, but the data or mount is not present."""
-
-
-Purpose = Literal["input", "output"]
 
 
 def _validation_reason(exc: ValidationError) -> str:
@@ -78,9 +75,9 @@ def source_error_message(
 class SourceHandler(ABC):
     """A dataset source or destination that resolves to a local path.
 
-    ``purpose="input"`` acquires and validates data. ``purpose="output"``
-    names a destination for the ETL pipeline. Artifact processors own artifact
-    transport and are a separate concern.
+    ``resolve()`` acquires and validates input data. ``resolve_output()``
+    returns the local path an ETL pipeline writes. Artifact processors own
+    artifact transport and are a separate concern.
     """
 
     backend: str
@@ -94,12 +91,10 @@ class SourceHandler(ABC):
         name: str,
         config: Mapping[str, Any] | SourceConfig | None = None,
         dataset: str | None = None,
-        purpose: Purpose = "input",
     ) -> None:
         self.loc = loc
         self.name = name
         self.dataset = dataset
-        self.purpose = purpose
         if isinstance(config, self.config_type):
             self.config = config
         else:
@@ -133,6 +128,12 @@ class SourceHandler(ABC):
     def resolve(self) -> Path:
         """Validate this source and return the local path holding its data."""
 
+    def resolve_output(self) -> Path:
+        """Return a local output path for this dataset destination."""
+        raise NotImplementedError(
+            f"{self.backend} dataset output is not implemented"
+        )
+
     def source_identity(self) -> Mapping[Path, object] | None:
         """Optional identity map used by the dataset IPC cache stamp."""
         return None
@@ -145,7 +146,6 @@ class SourceHandler(ABC):
             "name": self.name,
             "dataset": self.dataset,
             "config_section": self.config_section,
-            "purpose": self.purpose,
         }
 
 

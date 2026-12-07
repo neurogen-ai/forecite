@@ -80,7 +80,7 @@ class ModalSourceHandler(SourceHandler):
                 )
             )
         path = mount / self._relative_name()
-        if self.purpose == "input" and not path.exists():
+        if not path.exists():
             raise SourceNotFoundError(
                 source_error_message(
                     backend=self.backend,
@@ -94,6 +94,27 @@ class ModalSourceHandler(SourceHandler):
                 )
             )
         return path
+
+    def resolve_output(self) -> Path:
+        mount = Path("/modal") / self._volume()
+        if not mount.exists():
+            raise SourceNotFoundError(
+                source_error_message(
+                    backend=self.backend,
+                    loc=self.loc,
+                    name=self.name,
+                    dataset=self.dataset,
+                    config_section=self.config_section,
+                    resolved_path=mount,
+                    reason="Modal volume is not mounted at the expected path",
+                    hint=(
+                        "the runtime mounts volumes at function/image build "
+                        "time; check [source.modal].volume and the dispatched "
+                        "function's volume configuration"
+                    ),
+                )
+            )
+        return mount / self._relative_name()
 
     def describe(self) -> dict[str, object]:
         info = super().describe()
@@ -112,12 +133,10 @@ class ModalDataSource(ModalSourceHandler):
         volume: str,
         name: str,
         dataset: str | None = None,
-        require_exists: bool = False,
     ) -> None:
         super().__init__(
             loc=f"modal:{name}",
             name=name,
             config=ModalSourceConfig(volume=volume),
             dataset=dataset,
-            purpose="input" if require_exists else "output",
         )

@@ -105,7 +105,7 @@ class LocalSourceHandler(SourceHandler):
     def resolve(self) -> Path:
         base_dir = self._base_dir()
         path = (base_dir / self._relative_name()).resolve()
-        if self.purpose == "input" and not path.exists():
+        if not path.exists():
             raise SourceNotFoundError(
                 source_error_message(
                     backend=self.backend,
@@ -122,6 +122,9 @@ class LocalSourceHandler(SourceHandler):
                 )
             )
         return path
+
+    def resolve_output(self) -> Path:
+        return (self._base_dir() / self._relative_name()).resolve()
 
     def describe(self) -> dict[str, object]:
         info = super().describe()
@@ -142,12 +145,10 @@ class LocalDataSource(LocalSourceHandler):
         base_dir: str | Path,
         name: str,
         dataset: str | None = None,
-        require_exists: bool = False,
     ) -> None:
         super().__init__(
             loc=name,
             name=name,
             config=LocalSourceConfig(base_dir=Path(str(base_dir)).expanduser()),
             dataset=dataset,
-            purpose="input" if require_exists else "output",
         )

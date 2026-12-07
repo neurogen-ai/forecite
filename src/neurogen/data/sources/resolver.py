@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from .base import Purpose, SourceConfigError, SourceHandler, source_error_message
+from .base import SourceConfigError, SourceHandler, source_error_message
 from .local import LocalSourceHandler
 from .modal import ModalSourceHandler
 from .s3 import S3SourceConfig, S3SourceHandler
@@ -45,7 +45,6 @@ class SourceSpec:
     config_section: str
     config: dict[str, Any]
     dataset: str | None = None
-    purpose: Purpose = "input"
 
 
 def _deep_update(base: dict[str, Any], updates: dict[str, Any]) -> None:
@@ -85,16 +84,11 @@ class SourceResolver:
         self,
         loc: str,
         *,
-        purpose: Purpose = "input",
         dataset: str | None = None,
         backend: str | None = None,
         source_options: dict[str, Any] | None = None,
         staging: dict[str, Any] | None = None,
     ) -> SourceSpec:
-        if purpose not in {"input", "output"}:
-            raise SourceConfigError(
-                f"Source purpose must be 'input' or 'output', got {purpose!r}"
-            )
         raw = loc.strip()
         if not raw:
             raise SourceConfigError("Source loc must be a non-empty string")
@@ -127,7 +121,6 @@ class SourceResolver:
                 config_section="[source.s3]",
                 config=config,
                 dataset=dataset,
-                purpose=purpose,
             )
 
         if scheme == "local":
@@ -150,7 +143,6 @@ class SourceResolver:
                 config_section="[source.local]",
                 config=config,
                 dataset=dataset,
-                purpose=purpose,
             )
 
         if scheme == "modal":
@@ -185,7 +177,6 @@ class SourceResolver:
                 config_section="[source.modal]",
                 config=config,
                 dataset=dataset,
-                purpose=purpose,
             )
 
         if scheme and "://" in raw:
@@ -224,7 +215,6 @@ class SourceResolver:
             config_section=f"[source.{selected}]",
             config=config,
             dataset=dataset,
-            purpose=purpose,
         )
 
     def handler(self, spec: SourceSpec) -> SourceHandler:
@@ -239,14 +229,12 @@ class SourceResolver:
             name=spec.name,
             config=spec.config,
             dataset=spec.dataset,
-            purpose=spec.purpose,
         )
 
     def resolve(
         self,
         loc: str,
         *,
-        purpose: Purpose = "input",
         dataset: str | None = None,
         backend: str | None = None,
         source_options: dict[str, Any] | None = None,
@@ -254,7 +242,6 @@ class SourceResolver:
     ) -> SourceHandler:
         spec = self.parse(
             loc,
-            purpose=purpose,
             dataset=dataset,
             backend=backend,
             source_options=source_options,
@@ -267,7 +254,6 @@ def resolve_source(
     loc: str,
     env: "Env",
     *,
-    purpose: Purpose = "input",
     dataset: str | None = None,
     backend: str | None = None,
     source_options: dict[str, Any] | None = None,
@@ -276,7 +262,6 @@ def resolve_source(
     """Resolve one loc through the selected backend."""
     return SourceResolver(env).resolve(
         loc,
-        purpose=purpose,
         dataset=dataset,
         backend=backend,
         source_options=source_options,
@@ -297,7 +282,6 @@ def resolve_dataset_source(
     return resolve_source(
         loc,
         env,
-        purpose="input",
         dataset=dataset,
         staging={
             "max_workers": max_workers,
@@ -315,7 +299,6 @@ def build_source_from_cli(
     source_opts: list[str],
     source_base_dir: Path | None,
     source_volume: str | None,
-    purpose: Purpose = "input",
     dataset: str | None = None,
 ) -> SourceHandler:
     """Resolve data-app source flags through the same lazy resolver."""
@@ -347,7 +330,6 @@ def build_source_from_cli(
     return resolve_source(
         loc,
         env,
-        purpose=purpose,
         dataset=dataset,
         backend=explicit_backend,
         source_options=overrides.get(effective, {}),
