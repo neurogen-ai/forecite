@@ -804,8 +804,9 @@ exact `--tag` when those variants need distinct tags.
 framework source kind and version, the framework wheel filename and SHA-256,
 the project name, version, and mode, the project source snapshot path, file
 count, byte count, digest, and applied exclusions, the requirements source and
-SHA-256, the Python, torch, accelerator, and base image values, the install
-order, and the env and label names. A PyPI framework source records `null` for
+SHA-256 (or `null` when the run has no requirements source), the Python, torch,
+accelerator, and base image values, the install order, and the env and label
+names. A PyPI framework source records `null` for
 its wheel filename and SHA-256, and the project wheel fields are `null` for a
 source snapshot. Filenames are relative. The manifest holds no timestamp,
 absolute path, config byte, secret value, or presigned URL, so identical
