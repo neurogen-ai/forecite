@@ -172,6 +172,25 @@ def test_digest_is_deterministic_across_destinations(tmp_path: Path) -> None:
     assert first.bytes == second.bytes
 
 
+def test_large_file_digest_is_deterministic(tmp_path: Path) -> None:
+    project = _write_project(tmp_path / "demo")
+    payload = bytes(range(256)) * 32768  # 8 MiB, well past one hash chunk.
+    (project.root / "demo" / "payload.bin").write_bytes(payload)
+
+    first = snapshot_project(project, tmp_path / "one")
+    second = snapshot_project(project, tmp_path / "two")
+
+    source_bytes = sum(
+        path.stat().st_size
+        for path in project.root.rglob("*")
+        if path.is_file()
+    )
+    assert first.digest == second.digest
+    assert first.bytes == second.bytes == source_bytes
+    assert first.files == second.files == 6
+    assert (first.root / "demo" / "payload.bin").read_bytes() == payload
+
+
 def test_digest_changes_with_content(tmp_path: Path) -> None:
     project = _write_project(tmp_path / "demo")
     before = snapshot_project(project, tmp_path / "before")

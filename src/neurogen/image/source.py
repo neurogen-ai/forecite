@@ -7,10 +7,12 @@ directories normalised to ``0755``, files to ``0644`` or ``0755`` when they
 carry an executable bit, every mtime pinned, and the payload exclusion of
 build output, caches, logs, and secrets applied while copying.
 
-The digest covers the sorted relative POSIX path, the normalised mode, and
-the file bytes with NUL delimiters, so two snapshots of the same inputs into
-different destinations produce the same digest. Directories are not hashed;
-empty directories are still copied, so they do not affect the digest.
+Files are copied and hashed in chunks, so peak memory stays bounded by the
+chunk size instead of the snapshot size. The digest covers the sorted relative
+POSIX path, the normalised mode, the byte size, and the per-file SHA-256, each
+followed by a NUL delimiter, so two snapshots of the same inputs into different
+destinations produce the same digest. Directories are not hashed; empty
+directories are still copied, so they do not affect the digest.
 
 Import-light: the standard library only at module scope, so
 :mod:`neurogen.image.plan` can import :class:`ProjectSnapshot` without
@@ -65,9 +67,21 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
 
 #: Timestamp written to every staged file and directory (1980-01-01 UTC).
 _FIXED_MTIME = 315532800
+#: Bytes read, hashed, and written per step while copying a file.
+_CHUNK_SIZE = 1 << 20
 _DIR_MODE = 0o755
 _FILE_MODE = 0o644
 _EXECUTABLE_MODE = 0o755
+
+
+@dataclass(frozen=True)
+class _StagedFile:
+    """Metadata for one copied file: the digest covers exactly these fields."""
+
+    relative: str
+    mode: int
+    size: int
+    digest: str
 
 
 @dataclass(frozen=True)
@@ -173,18 +187,23 @@ class _Stager:
         self.root = root
         self.destination = destination
         self.patterns = patterns
-        self.files: list[tuple[str, int, bytes]] = []
-
-    def _excluded(self, relative: str, name: str) -> bool:
-        return _matches(relative, name, self.patterns)
+        self.files: list[_StagedFile] = []
 
     def _copy_file(self, source: Path, relative: str, mode: int) -> None:
-        data = source.read_bytes()
+        """Copy ``source`` in chunks, hashing it while it is written."""
+        hasher = hashlib.sha256()
+        size = 0
         target = self.destination / relative
-        target.write_bytes(data)
+        with source.open("rb") as reader, target.open("wb") as writer:
+            while chunk := reader.read(_CHUNK_SIZE):
+                hasher.update(chunk)
+                writer.write(chunk)
+                size += len(chunk)
         target.chmod(mode)
         os.utime(target, (_FIXED_MTIME, _FIXED_MTIME))
-        self.files.append((relative, mode, data))
+        self.files.append(
+            _StagedFile(relative, mode, size, hasher.hexdigest())
+        )
 
     def _copy_symlink(
         self, source: Path, relative: str, ancestors: frozenset[Path]
@@ -226,7 +245,7 @@ class _Stager:
             for entry in sorted(entries, key=lambda item: item.name):
                 name = entry.name
                 child = f"{relative}/{name}" if relative else name
-                if self._excluded(child, name):
+                if _matches(child, name, self.patterns):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if entry.is_symlink():
@@ -244,14 +263,14 @@ class _Stager:
 
     def digest(self) -> str:
         hasher = hashlib.sha256()
-        for relative, mode, data in sorted(self.files):
-            hasher.update(relative.encode("utf-8"))
+        for staged in sorted(self.files, key=lambda item: item.relative):
+            hasher.update(staged.relative.encode("utf-8"))
             hasher.update(b"\0")
-            hasher.update(f"{mode:04o}".encode("ascii"))
+            hasher.update(f"{staged.mode:04o}".encode("ascii"))
             hasher.update(b"\0")
-            hasher.update(str(len(data)).encode("ascii"))
+            hasher.update(str(staged.size).encode("ascii"))
             hasher.update(b"\0")
-            hasher.update(data)
+            hasher.update(staged.digest.encode("ascii"))
             hasher.update(b"\0")
         return hasher.hexdigest()
 
@@ -283,7 +302,7 @@ def snapshot_project(
         root=destination,
         digest=stager.digest(),
         files=len(stager.files),
-        bytes=sum(len(data) for _, _, data in stager.files),
+        bytes=sum(staged.size for staged in stager.files),
         excluded=patterns,
     )
 
