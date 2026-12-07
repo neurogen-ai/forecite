@@ -26,7 +26,7 @@ from neurogen.image.plan import (
     RequirementSource,
     TorchSpec,
 )
-from neurogen.image.source import ProjectSnapshot
+from neurogen.image.source import ProjectSnapshot, snapshot_project
 
 runner = CliRunner()
 
@@ -240,7 +240,7 @@ def test_build_succeeds_with_an_image_section(
     assert calls["write"]["output"] == output / f"{__version__}-py3.12"
 
 
-def test_resolve_excludes_the_generated_output_artifacts(
+def test_output_parent_outside_the_project_adds_no_generated_excludes(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _install_fakes(monkeypatch)
@@ -248,35 +248,111 @@ def test_resolve_excludes_the_generated_output_artifacts(
     result = _invoke("--output", str(tmp_path / "out"))
 
     assert result.exit_code == 0, result.output
-    assert calls["resolve"]["config"].exclude == (
-        "docs",
-        "context",
-        "image.manifest.json",
-    )
+    assert calls["resolve"]["config"].exclude == ("docs",)
     assert "exclude_roots" not in calls["resolve"]
 
 
-def test_generated_artifacts_do_not_duplicate_existing_excludes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_in_project_output_adds_only_scoped_generated_excludes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = _write_project(
-        tmp_path / "demo",
-        config=CONFIG_WITH_IMAGE.replace(
-            'exclude = ["docs"]',
-            'exclude = ["image.manifest.json", "context", "docs"]',
-        ),
-    )
-    monkeypatch.chdir(root)
     calls = _install_fakes(monkeypatch)
 
-    result = _invoke("--output", str(tmp_path / "out"))
+    result = _invoke("--output", "dist/images")
 
     assert result.exit_code == 0, result.output
     assert calls["resolve"]["config"].exclude == (
-        "image.manifest.json",
-        "context",
+        "docs",
+        "dist/images/*/context",
+        "dist/images/*/image.manifest.json",
+        "dist/images/.*.tmp-*",
+        "dist/images/.*.replaced-*",
+    )
+
+
+def test_generated_excludes_do_not_duplicate_existing_patterns(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output",
+        "dist/images",
+        "--exclude",
+        "dist/images/*/context",
+        "--exclude",
         "docs",
     )
+
+    assert result.exit_code == 0, result.output
+    assert calls["resolve"]["config"].exclude == (
+        "dist/images/*/context",
+        "docs",
+        "dist/images/*/image.manifest.json",
+        "dist/images/.*.tmp-*",
+        "dist/images/.*.replaced-*",
+    )
+
+
+def test_generated_output_excludes_are_scoped_to_the_output_parent(
+    project: Path,
+) -> None:
+    assert (
+        image._generated_output_excludes(project, project.parent / "out") == ()
+    )
+    assert image._generated_output_excludes(project, project) == ()
+    assert image._generated_output_excludes(
+        project, project / "out/images"
+    ) == (
+        "out/images/*/context",
+        "out/images/*/image.manifest.json",
+        "out/images/.*.tmp-*",
+        "out/images/.*.replaced-*",
+    )
+
+
+def test_scoped_generated_excludes_keep_same_named_project_entries(
+    project: Path, tmp_path: Path
+) -> None:
+    (project / "context").mkdir()
+    (project / "context" / "notes.txt").write_text("keep", encoding="utf-8")
+    (project / "image.manifest.json").write_text("{}", encoding="utf-8")
+    other_staging = project / "other" / ".fake.tmp-deadbeef"
+    other_staging.mkdir(parents=True)
+    (other_staging / "keep.txt").write_text("keep", encoding="utf-8")
+
+    output_parent = project / "out/images"
+    generated = output_parent / "custom"
+    (generated / "context").mkdir(parents=True)
+    (generated / "context" / "Dockerfile").write_text(
+        "FROM scratch\n", encoding="utf-8"
+    )
+    (generated / "image.manifest.json").write_text(
+        "{}", encoding="utf-8"
+    )
+    staging = output_parent / ".custom.tmp-deadbeef"
+    staging.mkdir()
+    (staging / "partial.txt").write_text("partial", encoding="utf-8")
+    replacement = output_parent / ".custom.replaced-deadbeef"
+    replacement.mkdir()
+    (replacement / "old.txt").write_text("old", encoding="utf-8")
+
+    patterns = image._generated_output_excludes(project, output_parent)
+    snapshot = snapshot_project(
+        project, tmp_path / "snapshot", excludes=patterns
+    )
+    kept = {
+        path.relative_to(snapshot.root).as_posix()
+        for path in snapshot.root.rglob("*")
+        if path.is_file()
+    }
+
+    assert "context/notes.txt" in kept
+    assert "image.manifest.json" in kept
+    assert "other/.fake.tmp-deadbeef/keep.txt" in kept
+    assert "out/images/custom/context/Dockerfile" not in kept
+    assert "out/images/custom/image.manifest.json" not in kept
+    assert not any("out/images/.custom.tmp-" in path for path in kept)
+    assert not any("out/images/.custom.replaced-" in path for path in kept)
 
 
 def test_project_wheel_option_is_gone(
@@ -403,13 +479,8 @@ def test_every_flag_reaches_the_resolved_config(
     assert config.platform == "linux/arm64"
     # --apt-package replaces the section list instead of extending it.
     assert config.apt_packages == ("build-essential",)
-    # --exclude replaces the section list; the generated artifacts are added.
-    assert config.exclude == (
-        "generated",
-        "caches",
-        "context",
-        "image.manifest.json",
-    )
+    # --exclude replaces the section list; an outside output adds nothing.
+    assert config.exclude == ("generated", "caches")
     # --env/--label merge with the section, the CLI winning on a shared key.
     assert config.env == {"LOG_LEVEL": "debug", "SHARED": "cli"}
     assert config.labels == {
@@ -419,18 +490,24 @@ def test_every_flag_reaches_the_resolved_config(
 
 
 def test_section_values_survive_without_overrides(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _install_fakes(monkeypatch)
 
-    result = _invoke("--output", str(tmp_path / "out"))
+    result = _invoke("--output", "dist/images")
 
     assert result.exit_code == 0, result.output
     config = calls["resolve"]["config"]
     assert config.python_version == "3.12"
     assert config.torch_version == "2.6.0+cu124"
     assert config.apt_packages == ("git",)
-    assert config.exclude == ("docs", "context", "image.manifest.json")
+    assert config.exclude == (
+        "docs",
+        "dist/images/*/context",
+        "dist/images/*/image.manifest.json",
+        "dist/images/.*.tmp-*",
+        "dist/images/.*.replaced-*",
+    )
     assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
 
 

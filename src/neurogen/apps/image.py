@@ -110,6 +110,36 @@ def _apply_overrides(
     return dataclasses.replace(config, **changes) if changes else config
 
 
+def _generated_output_excludes(
+    project_root: Path, output_parent: Path
+) -> tuple[str, ...]:
+    """Return snapshot excludes scoped to ``output_parent``.
+
+    The patterns are scoped to the output parent and cover the context
+    directory and manifest of every image directory below it, plus the staging
+    and replacement directories the writer creates there. They are returned
+    only when the output parent is a proper descendant of the project root, so
+    a project directory or file that merely shares a generated name is kept.
+    An outside or equal output parent returns no patterns: the former cannot
+    appear in the snapshot, and the latter is rejected by output validation.
+    """
+    root = Path(project_root).expanduser().resolve()
+    parent = Path(output_parent).expanduser().resolve()
+    if parent == root:
+        return ()
+    try:
+        relative = parent.relative_to(root)
+    except ValueError:
+        return ()
+    prefix = relative.as_posix()
+    return (
+        f"{prefix}/*/{CONTEXT_DIR}",
+        f"{prefix}/*/{MANIFEST_NAME}",
+        f"{prefix}/.*.tmp-*",
+        f"{prefix}/.*.replaced-*",
+    )
+
+
 def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
     """Return the export summary lines echoed after a successful write.
 
@@ -266,13 +296,18 @@ def export(
             env=_parse_pairs("env", env),
             labels=_parse_pairs("label", labels),
         )
-        # The generated output lives under --output, which may sit inside the
-        # project, so the snapshot always drops the context directory and the
-        # manifest by name rather than the whole output parent.
+        # --output may sit inside the project, so drop the generated artifacts
+        # and leftover staging directories there without excluding the whole
+        # output parent or matching their names elsewhere in the project.
         config = dataclasses.replace(
             config,
             exclude=tuple(
-                dict.fromkeys((*config.exclude, CONTEXT_DIR, MANIFEST_NAME))
+                dict.fromkeys(
+                    (
+                        *config.exclude,
+                        *_generated_output_excludes(project.root, output),
+                    )
+                )
             ),
         )
     except ValueError as exc:
