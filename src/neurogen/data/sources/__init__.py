@@ -12,6 +12,7 @@ from .base import (
 from .local import LocalDataSource, LocalSourceHandler
 from .modal import ModalDataSource, ModalSourceHandler
 from .resolver import (
+    SOURCE_HANDLERS,
     SourceResolver,
     SourceSpec,
     build_source_from_cli,
@@ -27,6 +28,7 @@ __all__ = [
     "SourceConfigError",
     "SourceHandler",
     "SourceNotFoundError",
+    "SOURCE_HANDLERS",
     "SourceResolver",
     "SourceSpec",
     "LocalDataSource",

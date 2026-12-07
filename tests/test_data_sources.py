@@ -219,3 +219,53 @@ def test_bare_name_cannot_select_s3(tmp_path: Path) -> None:
 def test_empty_loc_fails(tmp_path: Path) -> None:
     with pytest.raises(SourceConfigError, match="non-empty"):
         resolve_source("   ", _env(tmp_path))
+
+
+def test_source_handler_table_maps_each_scheme_to_its_class() -> None:
+    from neurogen.data.sources import SOURCE_HANDLERS
+
+    assert SOURCE_HANDLERS == {
+        "local": LocalSourceHandler,
+        "modal": ModalSourceHandler,
+        "s3": S3SourceHandler,
+    }
+
+
+def test_s3_invalid_numeric_config_names_the_option(tmp_path: Path) -> None:
+    with pytest.raises(SourceConfigError, match="max_workers must be an integer"):
+        S3SourceHandler(
+            loc="s3://bucket/prefix",
+            name="prefix",
+            config={
+                "endpoint_url": "https://objects.example.invalid",
+                "max_workers": "many",
+            },
+        )
+
+
+def test_s3_dataset_split_must_stay_inside_the_staged_prefix(
+    tmp_path: Path,
+) -> None:
+    handler = S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={"endpoint_url": "https://objects.example.invalid"},
+        dataset="../escape",
+    )
+
+    with pytest.raises(SourceConfigError, match="relative name inside"):
+        handler._select_dataset(tmp_path)
+
+
+def test_s3_missing_split_lists_available_splits(tmp_path: Path) -> None:
+    (tmp_path / "val").mkdir()
+    (tmp_path / "val" / "part.0.parquet").write_bytes(b"x")
+    handler = S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={"endpoint_url": "https://objects.example.invalid"},
+        dataset="train",
+    )
+
+    with pytest.raises(SourceNotFoundError, match="available staged splits: val"):
+        handler._select_dataset(tmp_path)

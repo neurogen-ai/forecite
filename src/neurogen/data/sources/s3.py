@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from neurogen.data.sources.base import (
     SourceConfigError,
     SourceHandler,
+    SourceNotFoundError,
     source_error_message,
 )
 from neurogen.utils.logging import setup_logger
@@ -221,6 +222,22 @@ class S3SourceHandler(SourceHandler):
     backend = "s3"
     config_section = "[source.s3]"
 
+    def _config_error(
+        self, reason: str, *, hint: str | None = None
+    ) -> SourceConfigError:
+        """A config error that names the loc and the section to edit."""
+        return SourceConfigError(
+            source_error_message(
+                backend=self.backend,
+                loc=self.loc,
+                name=self.name,
+                dataset=self.dataset,
+                config_section=self.config_section,
+                reason=reason,
+                hint=hint,
+            )
+        )
+
     def __init__(
         self,
         *,
@@ -243,37 +260,56 @@ class S3SourceHandler(SourceHandler):
         self.prefix = prefix
         self.endpoint_url = str(config.get("endpoint_url") or "")
         if not self.endpoint_url:
-            raise SourceConfigError(
-                source_error_message(
-                    backend=self.backend,
-                    loc=self.loc,
-                    name=self.name,
-                    dataset=self.dataset,
-                    config_section=self.config_section,
-                    reason="endpoint_url is required for an s3:// source",
-                    hint="add [source.s3].endpoint_url to the machine settings",
-                )
+            raise self._config_error(
+                "endpoint_url is required for an s3:// source",
+                hint="add [source.s3].endpoint_url to the machine settings",
             )
         self.region = str(config.get("region") or "auto")
         self.path_style = bool(config.get("path_style", True))
         self.staging_dir = (
             None if config.get("staging_dir") is None else Path(config["staging_dir"])
         )
-        self.max_workers = int(config.get("max_workers", DEFAULT_MAX_WORKERS))
+        raw_workers = config.get("max_workers", DEFAULT_MAX_WORKERS)
+        try:
+            self.max_workers = int(raw_workers)
+        except (TypeError, ValueError) as exc:
+            raise self._config_error(
+                f"max_workers must be an integer, got {raw_workers!r}",
+                hint="set [source.s3].max_workers to a positive integer",
+            ) from exc
         if self.max_workers < 1:
-            raise SourceConfigError("S3 dataset source max_workers must be >= 1")
-        self.retries = int(config.get("retries", DEFAULT_RETRIES))
+            raise self._config_error(
+                f"max_workers must be >= 1, got {self.max_workers}",
+                hint="set [source.s3].max_workers to a positive integer",
+            )
+        raw_retries = config.get("retries", DEFAULT_RETRIES)
+        try:
+            self.retries = int(raw_retries)
+        except (TypeError, ValueError) as exc:
+            raise self._config_error(
+                f"retries must be an integer, got {raw_retries!r}",
+                hint="set [source.s3].retries to a non-negative integer",
+            ) from exc
         if self.retries < 0:
-            raise SourceConfigError("S3 dataset source retries must be >= 0")
+            raise self._config_error(
+                f"retries must be >= 0, got {self.retries}",
+                hint="set [source.s3].retries to a non-negative integer",
+            )
         from neurogen.data.datasets.staging import parse_byte_size
 
-        self.disk_reserve = parse_byte_size(
-            config.get("disk_reserve", DEFAULT_DISK_RESERVE)
-        )
+        raw_reserve = config.get("disk_reserve", DEFAULT_DISK_RESERVE)
+        try:
+            self.disk_reserve = parse_byte_size(raw_reserve)
+        except (TypeError, ValueError) as exc:
+            raise self._config_error(
+                f"disk_reserve must be a byte size, got {raw_reserve!r}",
+                hint='set [source.s3].disk_reserve such as "10 GiB"',
+            ) from exc
         self._client_obj: Any = config.get("client")
         self._client_factory = config.get("client_factory")
         self.manifest: StagingManifest | None = None
         self.staging_path: Path | None = None
+        self._resolved_path: Path | None = None
 
     def _client(self) -> Any:
         if self._client_obj is None:
@@ -287,17 +323,12 @@ class S3SourceHandler(SourceHandler):
 
     def resolve(self) -> Path:
         if not self.require_exists:
-            raise SourceConfigError(
-                source_error_message(
-                    backend=self.backend,
-                    loc=self.loc,
-                    name=self.name,
-                    dataset=self.dataset,
-                    config_section=self.config_section,
-                    reason="the S3 source backend is read-only and cannot be an output",
-                    hint="write outputs to a local or Modal source",
-                )
+            raise self._config_error(
+                "the S3 source backend is read-only and cannot be an output",
+                hint="write outputs to a local or Modal source",
             )
+        if self._resolved_path is not None:
+            return self._resolved_path
         from neurogen.data.datasets.staging import staging_root
 
         root = staging_root(
@@ -315,16 +346,51 @@ class S3SourceHandler(SourceHandler):
             root,
             len(self.manifest.objects),
         )
+        self._resolved_path = selected
         return selected
 
     def _select_dataset(self, root: Path) -> Path:
-        """Pick the dataset split below a staged prefix when one exists."""
+        """Pick the dataset split below a staged prefix when one exists.
+
+        A flat prefix remains supported for backward compatibility. When a
+        split label is supplied and neither that split nor the flat prefix has
+        parquet files, fail with the available labels instead of silently
+        reading an empty directory.
+        """
         if not self.dataset:
             return root
-        candidate = root / self.dataset
+        split = Path(self.dataset)
+        if split.is_absolute() or any(part == ".." for part in split.parts):
+            raise self._config_error(
+                "dataset split must be a relative name inside the staged prefix",
+                hint="use a split label such as train or val",
+            )
+        candidate = root / split
         if candidate.is_dir() and any(candidate.rglob("*.parquet")):
             return candidate
-        return root
+        if any(root.rglob("*.parquet")):
+            return root
+        available = sorted(
+            child.name
+            for child in root.iterdir()
+            if child.is_dir() and any(child.rglob("*.parquet"))
+        )
+        available_text = ", ".join(available) if available else "<none>"
+        raise SourceNotFoundError(
+            source_error_message(
+                backend=self.backend,
+                loc=self.loc,
+                name=self.name,
+                dataset=self.dataset,
+                config_section=self.config_section,
+                resolved_path=candidate,
+                reason=(
+                    f"dataset split {self.dataset!r} was not found under the "
+                    "staged prefix and the prefix has no flat parquet files"
+                ),
+                hint=f"available staged splits: {available_text}",
+            )
+        )
 
     def remote_identity(self) -> dict[Path, StagedObject]:
         """Remote identity for staged files, used by the IPC cache stamp."""
@@ -392,8 +458,22 @@ class S3SourceHandler(SourceHandler):
         ]
         listed.sort(key=lambda entry: str(entry["Key"]))
         if not listed:
-            raise FileNotFoundError(
-                f"No parquet objects found at s3://{bucket}/{prefix.strip('/')}"
+            raise SourceNotFoundError(
+                source_error_message(
+                    backend=self.backend,
+                    loc=self.loc,
+                    name=self.name,
+                    dataset=self.dataset,
+                    config_section=self.config_section,
+                    reason=(
+                        "no parquet objects were found at "
+                        f"s3://{bucket}/{prefix.strip('/')}"
+                    ),
+                    hint=(
+                        "check the bucket and prefix, and upload parquet "
+                        "objects before resolving the dataset"
+                    ),
+                )
             )
         return listed
 
@@ -674,16 +754,39 @@ class S3SourceHandler(SourceHandler):
                 continue
 
 
+def _s3_loc_error(
+    loc: str, reason: str, *, hint: str | None = None
+) -> SourceConfigError:
+    return SourceConfigError(
+        source_error_message(
+            backend="s3",
+            loc=loc,
+            name="",
+            config_section="[source.s3]",
+            reason=reason,
+            hint=hint,
+        )
+    )
+
+
 def _parse_s3_location(loc: str) -> tuple[str, str]:
     parts = urlsplit(loc)
     if parts.scheme.lower() != "s3":
-        raise SourceConfigError(f"Expected an s3:// dataset location, got {loc!r}")
+        raise _s3_loc_error(
+            loc,
+            "expected an s3:// dataset location",
+            hint="use s3://<bucket>[/<prefix>]",
+        )
     if not parts.netloc:
-        raise SourceConfigError(
-            f"S3 dataset location must name a bucket, got {loc!r}"
+        raise _s3_loc_error(
+            loc,
+            "the location does not name a bucket",
+            hint="use s3://<bucket>[/<prefix>]",
         )
     if parts.query or parts.fragment:
-        raise SourceConfigError(
-            f"S3 dataset location {loc!r} must not carry a query or fragment"
+        raise _s3_loc_error(
+            loc,
+            "the location carries a query string or fragment",
+            hint="use s3://<bucket>[/<prefix>] with no ?query or #fragment",
         )
     return parts.netloc, parts.path.strip("/")

@@ -21,6 +21,15 @@ if TYPE_CHECKING:
     from neurogen.config.env import Env
 
 
+#: Scheme to handler class. Explicit locs dispatch through this table; a bare
+#: name is first resolved to a backend through ``[source].default``.
+SOURCE_HANDLERS: dict[str, type[SourceHandler]] = {
+    "local": LocalSourceHandler,
+    "modal": ModalSourceHandler,
+    "s3": S3SourceHandler,
+}
+
+
 @dataclass(frozen=True)
 class SourceSpec:
     """Parsed, not-yet-validated source location."""
@@ -191,9 +200,10 @@ class SourceResolver:
                     hint="use s3://<bucket>[/<prefix>]",
                 )
             )
-        if selected not in {"local", "modal"}:
+        if selected not in SOURCE_HANDLERS:
             raise SourceConfigError(
-                f"Unknown source backend {selected!r}; use local, modal, or s3://"
+                f"Unknown source backend {selected!r}; use one of "
+                f"{sorted(SOURCE_HANDLERS)} or an explicit s3:// loc"
             )
         config = dict(self.env.source.get(selected) or {})
         _deep_update(config, options)
@@ -208,31 +218,19 @@ class SourceResolver:
         )
 
     def handler(self, spec: SourceSpec) -> SourceHandler:
-        if spec.backend == "local":
-            return LocalSourceHandler(
-                loc=spec.loc,
-                name=spec.name,
-                config=spec.config,
-                dataset=spec.dataset,
-                require_exists=spec.require_exists,
+        handler_cls = SOURCE_HANDLERS.get(spec.backend)
+        if handler_cls is None:
+            raise SourceConfigError(
+                f"Unknown source backend {spec.backend!r}; use one of "
+                f"{sorted(SOURCE_HANDLERS)}"
             )
-        if spec.backend == "modal":
-            return ModalSourceHandler(
-                loc=spec.loc,
-                name=spec.name,
-                config=spec.config,
-                dataset=spec.dataset,
-                require_exists=spec.require_exists,
-            )
-        if spec.backend == "s3":
-            return S3SourceHandler(
-                loc=spec.loc,
-                name=spec.name,
-                config=spec.config,
-                dataset=spec.dataset,
-                require_exists=spec.require_exists,
-            )
-        raise SourceConfigError(f"Unknown source backend {spec.backend!r}")
+        return handler_cls(
+            loc=spec.loc,
+            name=spec.name,
+            config=spec.config,
+            dataset=spec.dataset,
+            require_exists=spec.require_exists,
+        )
 
     def resolve(
         self,
