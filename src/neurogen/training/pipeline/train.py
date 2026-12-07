@@ -37,6 +37,7 @@ from neurogen.training.tracking import (
     log_resolved_batch_sizes,
     resolve_keys,
 )
+from neurogen.utils.logging import setup_logger
 
 from dataclasses import dataclass, is_dataclass, replace
 from contextlib import nullcontext
@@ -46,6 +47,7 @@ from typing import Any
 from neurogen.config.override import config_override
 
 logger = getLogger(__name__)
+_ = setup_logger(logger)
 
 #: Stable artifact name of the per-run config artifact. It carries the
 #: instance-config bytes that produced the run (nothing when the run has no
@@ -524,6 +526,7 @@ def run_train_pipeline(
             logger.warning(
                 "--diagnose-nan disables torch.compile for this run"
             )
+        logger.info("Train pipeline: building run context")
         runtime = build_run_context(
             gpu=job.gpu,
             compile_mode=effective_compile_mode(
@@ -533,9 +536,13 @@ def run_train_pipeline(
             fullgraph=job.fullgraph,
             dtype=job.dtype,
         )
+        logger.info(
+            "Train pipeline: building experiment %s", job.experiment_name
+        )
         exp, top_directions = _load_experiment_with_override(
             job, path, runtime, env=job.env
         )
+        logger.info("Train pipeline: experiment built")
         _install_rng_isolation(exp)
 
         if runtime.compile_mode:

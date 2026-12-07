@@ -182,12 +182,17 @@ def main(
         },
     )
 
+    logger.info(
+        "Train: environment loaded; building %s runtime",
+        runtime_name or env.runtime.get("default", "local"),
+    )
     runtime = build_runtime(runtime_name, env)
     try:
         ref = experiment_ref_from_ctx(root_obj, experiment)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     experiment_name: str = ref.name
+    logger.info("Train: resolved experiment %s", experiment_name)
 
     if config is not None and ref.config_module is None:
         # An explicit override needs a module to pin; an inline-config
@@ -203,6 +208,7 @@ def main(
     config_source = ""
     config_sha256 = ""
     if config is not None:
+        logger.info("Train: resolving --config override")
         try:
             resolved = resolve_config_source(config, env=env)
         except (ValueError, OSError) as exc:
@@ -210,6 +216,11 @@ def main(
         config_override = resolved.data
         config_source = resolved.location
         config_sha256 = resolved.sha256
+        logger.info(
+            "Train: resolved --config override from %s (%d bytes)",
+            config_source,
+            len(config_override),
+        )
     else:
         # The Modal image no longer bakes instance configs, so the trigger
         # always carries them in the job payload: an explicit --config when
@@ -224,6 +235,11 @@ def main(
             config_override = base.data
             config_source = base.location
             config_sha256 = base.sha256
+            logger.info(
+                "Train: using base config from %s (%d bytes)",
+                config_source,
+                len(base.data),
+            )
 
     early_stop_config = None
     if early_stop:
@@ -287,6 +303,11 @@ def main(
         early_stop=early_stop_config,
     )
 
+    logger.info(
+        "Train: dispatching job for %s via %s",
+        experiment_name,
+        type(runtime).__name__,
+    )
     result = runtime.run_train(job)
     logger.info(
         f"Run {result.run_id} {result.status}"
