@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from neurogen.image.dependencies import normalize_distribution
+from neurogen.image.source import ProjectSnapshot
 from neurogen.project import MARKER_NAME
 
 #: Filename of the generated project marker copied into the image context.
@@ -70,7 +71,9 @@ class ProjectSource:
     A project is always present: there is no framework-only image. ``wheel``
     stays ``None`` only while the plan is being resolved. ``local_wheels``
     holds the built local-dependency wheels, which install before the project
-    wheel.
+    wheel. ``mode`` is ``"wheel"`` for a wheel install and selects the other
+    project-copy modes; ``snapshot`` carries the staged project tree when the
+    plan copies sources instead of installing a wheel.
     """
 
     name: str
@@ -78,6 +81,8 @@ class ProjectSource:
     root: Path
     wheel: Path | None = None
     local_wheels: tuple[Path, ...] = ()
+    snapshot: ProjectSnapshot | None = None
+    mode: str = "wheel"
     #: Importable project package named by the project marker, and the module
     #: its experiments live in. The image writes these to a generated marker
     #: so bare experiment names resolve inside the container.
@@ -124,6 +129,8 @@ class ImageConfig:
 
     ``torch_version`` and ``torch_index_url`` are ``None`` when unset, so an
     image built without a torch pin carries no torch layer at all.
+    ``exclude`` holds extra project-snapshot exclusion patterns; the snapshot
+    defaults always apply.
     """
 
     base_image: str
@@ -133,6 +140,7 @@ class ImageConfig:
     torch_index_url: str | None = None
     apt_packages: tuple[str, ...] = ()
     requirements: str | None = None
+    exclude: tuple[str, ...] = ()
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
 
@@ -389,6 +397,12 @@ def validate_image_config(config: ImageConfig) -> None:
     ):
         raise ValueError("[image].apt_packages must be a list of package names")
 
+    exclude = config.exclude
+    if not isinstance(exclude, tuple) or any(
+        not isinstance(pattern, str) or not pattern for pattern in exclude
+    ):
+        raise ValueError("[image].exclude must be a list of non-empty patterns")
+
     _string_table(config.env, name="env")
     _string_table(config.labels, name="labels")
 
@@ -414,6 +428,12 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
     ):
         raise ValueError("[image].apt_packages must be a list of package names")
 
+    exclude = raw.get("exclude", [])
+    if not isinstance(exclude, list) or any(
+        not isinstance(pattern, str) or not pattern for pattern in exclude
+    ):
+        raise ValueError("[image].exclude must be a list of non-empty patterns")
+
     config = ImageConfig(
         base_image=raw.get("base_image"),
         python_version=raw.get("python_version"),
@@ -422,6 +442,7 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
         torch_index_url=raw.get("torch_index_url"),
         apt_packages=tuple(apt_packages),
         requirements=raw.get("requirements"),
+        exclude=tuple(exclude),
         env=raw.get("env", {}),
         labels=raw.get("labels", {}),
     )

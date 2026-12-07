@@ -26,6 +26,7 @@ from neurogen.image.plan import (
     image_tag,
     torch_pin,
 )
+from neurogen.image.source import ProjectSnapshot
 
 FRAMEWORK_VERSION = "0.13.0"
 PROJECT_WHEEL = Path("/tmp/demo-0.1.0-py3-none-any.whl")
@@ -81,6 +82,31 @@ def test_plan_keeps_the_resolved_inputs_and_is_frozen() -> None:
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         plan.python_version = "3.11"  # type: ignore[misc]
+
+
+def test_project_source_defaults_to_the_wheel_mode() -> None:
+    project = _project()
+
+    assert project.mode == "wheel"
+    assert project.snapshot is None
+
+
+def test_project_source_can_carry_a_source_snapshot() -> None:
+    snapshot = ProjectSnapshot(
+        root=Path("/tmp/staged-demo"),
+        digest="0" * 64,
+        files=3,
+        bytes=12,
+        excluded=("*.pyc",),
+    )
+
+    project = dataclasses.replace(
+        _project(), mode="source", snapshot=snapshot
+    )
+
+    assert project.mode == "source"
+    assert project.snapshot is snapshot
+    assert project.snapshot.digest == "0" * 64
 
 
 def test_checkout_plan_carries_wheels_and_local_dependency_wheels() -> None:

@@ -12,6 +12,7 @@ from neurogen.image.plan import (
     DEFAULT_PLATFORM,
     ImageConfig,
     image_config_from_section,
+    validate_image_config,
 )
 
 CONFIG_EXAMPLE = (
@@ -28,6 +29,7 @@ FULL = {
     "torch_index_url": "https://download.pytorch.org/whl/cu124",
     "apt_packages": ["ffmpeg", "git"],
     "requirements": "requirements.txt",
+    "exclude": ["data", "*.csv"],
     "env": {"NEUROGEN_DEBUG": "0"},
     "labels": {"org.opencontainers.image.title": "demo"},
 }
@@ -43,6 +45,7 @@ def test_minimal_section_uses_the_documented_defaults() -> None:
     assert config.torch_index_url is None
     assert config.apt_packages == ()
     assert config.requirements is None
+    assert config.exclude == ()
     assert config.env == {}
     assert config.labels == {}
 
@@ -58,6 +61,7 @@ def test_full_section_is_parsed() -> None:
         torch_index_url="https://download.pytorch.org/whl/cu124",
         apt_packages=("ffmpeg", "git"),
         requirements="requirements.txt",
+        exclude=("data", "*.csv"),
         env={"NEUROGEN_DEBUG": "0"},
         labels={"org.opencontainers.image.title": "demo"},
     )
@@ -141,6 +145,28 @@ def test_non_list_apt_packages_is_rejected() -> None:
 def test_apt_packages_must_hold_strings() -> None:
     with pytest.raises(ValueError, match=r"\[image\].apt_packages"):
         image_config_from_section({**MINIMAL, "apt_packages": ["ffmpeg", 3]})
+
+
+def test_non_list_exclude_is_rejected() -> None:
+    with pytest.raises(ValueError, match=r"\[image\].exclude must be a list"):
+        image_config_from_section({**MINIMAL, "exclude": "data"})
+
+
+@pytest.mark.parametrize("exclude", [["data", 3], [""]])
+def test_exclude_must_hold_non_empty_patterns(exclude: list[object]) -> None:
+    with pytest.raises(ValueError, match=r"\[image\].exclude must be a list"):
+        image_config_from_section({**MINIMAL, "exclude": exclude})
+
+
+def test_validate_image_config_checks_exclude() -> None:
+    config = ImageConfig(
+        base_image="python:3.12-slim", python_version="3.12", exclude=("data",)
+    )
+
+    validate_image_config(config)
+
+    with pytest.raises(ValueError, match=r"\[image\].exclude"):
+        validate_image_config(dataclasses.replace(config, exclude=("",)))
 
 
 @pytest.mark.parametrize("name", ["env", "labels"])
