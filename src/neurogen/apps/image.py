@@ -23,6 +23,7 @@ import typer
 
 from neurogen.config.env import load_env_for_ctx
 from neurogen.image.context import (
+    CONTEXT_DIR,
     DEFAULT_OUTPUT_PARENT,
     MANIFEST_NAME,
     image_output_directory,
@@ -265,6 +266,15 @@ def export(
             env=_parse_pairs("env", env),
             labels=_parse_pairs("label", labels),
         )
+        # The generated output lives under --output, which may sit inside the
+        # project, so the snapshot always drops the context directory and the
+        # manifest by name rather than the whole output parent.
+        config = dataclasses.replace(
+            config,
+            exclude=tuple(
+                dict.fromkeys((*config.exclude, CONTEXT_DIR, MANIFEST_NAME))
+            ),
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
@@ -278,7 +288,6 @@ def export(
                 framework_wheel=framework_wheel,
                 requirements=requirements,
                 work_dir=work_dir,
-                exclude_roots=(Path(output).expanduser().resolve(),),
                 logger=logger,
             )
             reference = image_reference(plan, tag)

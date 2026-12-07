@@ -224,7 +224,6 @@ def _project_inputs(
     project: Project,
     config: ImageConfig,
     work_dir: Path,
-    exclude_roots: tuple[Path, ...],
 ) -> tuple[ProjectSnapshot, tuple[Path, ...], tuple[str, ...]]:
     """Build the local dependency wheels and stage the project source tree."""
     local, external = build_local_dependency_wheels(
@@ -234,7 +233,6 @@ def _project_inputs(
         project,
         work_dir / "source",
         excludes=config.exclude,
-        exclude_roots=exclude_roots,
     )
     _check_snapshot_package(snapshot, project.package)
     return snapshot, local, external
@@ -267,7 +265,6 @@ def resolve_image_plan(
     framework_wheel: Path | None = None,
     requirements: Path | None = None,
     work_dir: Path | None = None,
-    exclude_roots: tuple[Path, ...] = (),
     logger: logging.Logger | None = None,
 ) -> ImagePlan:
     """Resolve and validate every input of an image build.
@@ -279,8 +276,6 @@ def resolve_image_plan(
     requirements generated from ``pyproject.toml``. ``work_dir`` is required
     because the framework wheel, local dependency wheels, and project source
     snapshot are built or staged into it and the plan carries those paths.
-    ``exclude_roots`` are directories left out of the source snapshot, so an
-    output directory inside the project does not copy itself.
 
     Raises :class:`ValueError` with a message naming the offending artefact for
     every failed check, including a credential found by
@@ -315,7 +310,7 @@ def resolve_image_plan(
     )
 
     snapshot, local_wheels, external = _project_inputs(
-        project, config, work_dir, exclude_roots
+        project, config, work_dir
     )
     log.info(
         "project source check: files=%d bytes=%d local_wheels=%d",

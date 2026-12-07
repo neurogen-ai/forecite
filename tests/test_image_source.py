@@ -158,36 +158,6 @@ def test_user_excludes_add_patterns(tmp_path: Path) -> None:
     assert snapshot.excluded == tuple(sorted(snapshot.excluded))
 
 
-def test_exclude_roots_drop_the_whole_subtree(tmp_path: Path) -> None:
-    project = _write_project(tmp_path / "demo")
-    excluded = project.root / "scratch"
-    excluded.mkdir()
-    (excluded / "notes.txt").write_text("notes\n", encoding="utf-8")
-    (excluded / "keep.txt").write_text("keep\n", encoding="utf-8")
-
-    snapshot = snapshot_project(
-        project, tmp_path / "snapshot", exclude_roots=(excluded,)
-    )
-
-    assert not (snapshot.root / "scratch").exists()
-    assert _files(snapshot.root) == [
-        "config.toml",
-        "config/instance.toml",
-        "demo/__init__.py",
-        "neurogen.toml",
-        "pyproject.toml",
-    ]
-
-
-def test_exclude_root_equal_to_project_root_is_rejected(tmp_path: Path) -> None:
-    project = _write_project(tmp_path / "demo")
-
-    with pytest.raises(ValueError, match="is the project root"):
-        snapshot_project(
-            project, tmp_path / "snapshot", exclude_roots=(project.root,)
-        )
-
-
 # --- determinism, modes, and mtimes ---------------------------------------
 
 

@@ -597,6 +597,34 @@ def test_project_source_snapshot_applies_the_config_exclude(
     assert "secret.txt" in snapshot.excluded
 
 
+def test_project_source_snapshot_applies_generated_artifact_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    generated = project.root / "out" / "demo-image"
+    (generated / "context").mkdir(parents=True)
+    (generated / "context" / "Dockerfile").write_text(
+        "FROM scratch\n", encoding="utf-8"
+    )
+    (generated / "image.manifest.json").write_text("{}\n", encoding="utf-8")
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(exclude=("context", "image.manifest.json")),
+        project=project,
+        work_dir=tmp_path / "work",
+    )
+
+    snapshot = plan.project.snapshot
+    assert snapshot is not None
+    assert not (snapshot.root / "out" / "demo-image" / "context").exists()
+    assert not (
+        snapshot.root / "out" / "demo-image" / "image.manifest.json"
+    ).exists()
+    assert (snapshot.root / "demo" / "__init__.py").is_file()
+
+
 def test_project_source_snapshot_rejects_a_src_layout_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

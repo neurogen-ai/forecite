@@ -118,18 +118,6 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
-def _check_roots(root: Path, exclude_roots: tuple[Path, ...]) -> tuple[Path, ...]:
-    """Resolve ``exclude_roots`` and reject the project root itself."""
-    resolved = tuple(Path(entry).expanduser().resolve() for entry in exclude_roots)
-    for entry in resolved:
-        if entry == root:
-            raise ValueError(
-                f"exclude root {entry} is the project root; exclude patterns "
-                "select individual paths instead"
-            )
-    return resolved
-
-
 def _prepare_destination(root: Path, destination: Path) -> Path:
     """Create an empty ``destination`` that does not overlap the project tree."""
     destination = Path(destination).expanduser().resolve()
@@ -181,19 +169,14 @@ class _Stager:
         root: Path,
         destination: Path,
         patterns: tuple[str, ...],
-        exclude_roots: tuple[Path, ...],
     ) -> None:
         self.root = root
         self.destination = destination
         self.patterns = patterns
-        self.exclude_roots = exclude_roots
         self.files: list[tuple[str, int, bytes]] = []
 
-    def _excluded(self, path: Path, relative: str, name: str) -> bool:
-        if _matches(relative, name, self.patterns):
-            return True
-        resolved = path.resolve()
-        return any(_inside(resolved, entry) for entry in self.exclude_roots)
+    def _excluded(self, relative: str, name: str) -> bool:
+        return _matches(relative, name, self.patterns)
 
     def _copy_file(self, source: Path, relative: str, mode: int) -> None:
         data = source.read_bytes()
@@ -243,7 +226,7 @@ class _Stager:
             for entry in sorted(entries, key=lambda item: item.name):
                 name = entry.name
                 child = f"{relative}/{name}" if relative else name
-                if self._excluded(Path(entry.path), child, name):
+                if self._excluded(child, name):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if entry.is_symlink():
@@ -278,27 +261,23 @@ def snapshot_project(
     destination: Path,
     *,
     excludes: tuple[str, ...] = (),
-    exclude_roots: tuple[Path, ...] = (),
 ) -> ProjectSnapshot:
     """Copy ``project`` into ``destination`` and return its snapshot.
 
     ``project`` is a :class:`neurogen.project.Project`, a project root
     directory, or a marker file. The tree is copied with the default and user
-    exclusion patterns applied at any depth, plus every path inside
-    ``exclude_roots``; an ``exclude_root`` equal to the project root is
-    rejected. Excluded directories are not descended into, symlinks that stay
-    inside the project are copied as their target content, and symlinks that
-    escape it are rejected. Empty directories are copied even though only
-    files enter the digest.
+    exclusion patterns applied at any depth. Excluded directories are not
+    descended into, symlinks that stay inside the project are copied as their
+    target content, and symlinks that escape it are rejected. Empty directories
+    are copied even though only files enter the digest.
     """
     root = Path(_resolve_project(project)).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"project root {root} is not a directory")
     destination = _prepare_destination(root, Path(destination))
     patterns = _combined_excludes(tuple(excludes))
-    roots = _check_roots(root, exclude_roots)
 
-    stager = _Stager(root, destination, patterns, roots)
+    stager = _Stager(root, destination, patterns)
     stager._copy_directory(root, "", frozenset())
     return ProjectSnapshot(
         root=destination,

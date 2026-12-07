@@ -10,6 +10,7 @@ command echoes. The real plan, resolver, and context behaviour is covered by
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 from pathlib import Path
 
@@ -239,16 +240,43 @@ def test_build_succeeds_with_an_image_section(
     assert calls["write"]["output"] == output / f"{__version__}-py3.12"
 
 
-def test_resolve_receives_the_output_parent_as_an_exclude_root(
+def test_resolve_excludes_the_generated_output_artifacts(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _install_fakes(monkeypatch)
-    output = tmp_path / "out"
 
-    result = _invoke("--output", str(output))
+    result = _invoke("--output", str(tmp_path / "out"))
 
     assert result.exit_code == 0, result.output
-    assert calls["resolve"]["exclude_roots"] == (output.resolve(),)
+    assert calls["resolve"]["config"].exclude == (
+        "docs",
+        "context",
+        "image.manifest.json",
+    )
+    assert "exclude_roots" not in calls["resolve"]
+
+
+def test_generated_artifacts_do_not_duplicate_existing_excludes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _write_project(
+        tmp_path / "demo",
+        config=CONFIG_WITH_IMAGE.replace(
+            'exclude = ["docs"]',
+            'exclude = ["image.manifest.json", "context", "docs"]',
+        ),
+    )
+    monkeypatch.chdir(root)
+    calls = _install_fakes(monkeypatch)
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    assert calls["resolve"]["config"].exclude == (
+        "image.manifest.json",
+        "context",
+        "docs",
+    )
 
 
 def test_project_wheel_option_is_gone(
@@ -375,8 +403,13 @@ def test_every_flag_reaches_the_resolved_config(
     assert config.platform == "linux/arm64"
     # --apt-package replaces the section list instead of extending it.
     assert config.apt_packages == ("build-essential",)
-    # --exclude replaces the section list instead of extending it.
-    assert config.exclude == ("generated", "caches")
+    # --exclude replaces the section list; the generated artifacts are added.
+    assert config.exclude == (
+        "generated",
+        "caches",
+        "context",
+        "image.manifest.json",
+    )
     # --env/--label merge with the section, the CLI winning on a shared key.
     assert config.env == {"LOG_LEVEL": "debug", "SHARED": "cli"}
     assert config.labels == {
@@ -397,7 +430,7 @@ def test_section_values_survive_without_overrides(
     assert config.python_version == "3.12"
     assert config.torch_version == "2.6.0+cu124"
     assert config.apt_packages == ("git",)
-    assert config.exclude == ("docs",)
+    assert config.exclude == ("docs", "context", "image.manifest.json")
     assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
 
 
@@ -601,6 +634,19 @@ def test_success_echoes_the_reference_and_build_line(
     assert "requirements: source=generated entries=1" in result.output
     assert f"output: {image_output}" in result.output
     assert f"manifest: {image_output}/image.manifest.json" in result.output
+
+
+def test_summary_reports_no_requirements_as_none(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(
+        monkeypatch, plan=dataclasses.replace(_plan(), requirements=None)
+    )
+
+    result = _invoke("--output", str(tmp_path / "out"))
+
+    assert result.exit_code == 0, result.output
+    assert "requirements: none" in result.output
 
 
 def test_help_documents_the_tag_forms() -> None:
