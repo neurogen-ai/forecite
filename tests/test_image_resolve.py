@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import logging
 import zipfile
 from pathlib import Path
@@ -12,7 +13,6 @@ import pytest
 from neurogen import __version__
 from neurogen.image import build as build_mod
 from neurogen.image import resolve as resolve_mod
-from neurogen.image.build import ProjectWheels
 from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
     FRAMEWORK_VERSION_ENV,
@@ -64,6 +64,9 @@ def _project(root: Path, package: str = "demo") -> Project:
         f'experiments = "{package}.experiments"\n',
         encoding="utf-8",
     )
+    package_dir = root / package
+    package_dir.mkdir(parents=True, exist_ok=True)
+    (package_dir / "__init__.py").write_text("", encoding="utf-8")
     return Project(
         root=root,
         package=package,
@@ -103,30 +106,18 @@ def _stub_framework_pypi(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _stub_project_wheels(
+def _stub_local_dependencies(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
     *,
-    name: str = "demo",
-    version: str = "0.1.0",
-    packages: tuple[str, ...] = ("demo",),
     local: tuple[Path, ...] = (),
     external: tuple[str, ...] = (),
-) -> Path:
-    wheel = _write_wheel(
-        tmp_path / "built" / f"{name.replace('-', '_')}-{version}-py3-none-any.whl",
-        name=name,
-        version=version,
-        packages=packages,
-    )
+) -> None:
+    """Replace the local dependency wheel build, which the image still ships."""
     monkeypatch.setattr(
         resolve_mod,
-        "build_project_wheels",
-        lambda project, *, out_dir=None: ProjectWheels(
-            project=wheel, local=tuple(local), external=tuple(external)
-        ),
+        "build_local_dependency_wheels",
+        lambda project, *, out_dir=None: (tuple(local), tuple(external)),
     )
-    return wheel
 
 
 def _write_requirements(path: Path, *entries: str) -> Path:
@@ -198,7 +189,7 @@ def test_explicit_framework_wheel_version_mismatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     wheel = _write_wheel(
         tmp_path / "wheels" / "neurogen-9.9.9-py3-none-any.whl",
         name="neurogen",
@@ -219,7 +210,7 @@ def test_explicit_framework_wheel_must_be_neurogen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     wheel = _write_wheel(
         tmp_path / "wheels" / "other-0.1.0-py3-none-any.whl", name="other"
     )
@@ -240,7 +231,7 @@ def test_checkout_framework_is_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     monkeypatch.setattr(
@@ -277,7 +268,7 @@ def test_explicit_framework_wheel_is_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     wheel = _write_wheel(
         tmp_path / "wheels" / f"neurogen-{__version__}-py3-none-any.whl",
         name="neurogen",
@@ -302,7 +293,7 @@ def test_pypi_framework_has_no_wheel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     plan = resolve_image_plan(
@@ -354,8 +345,10 @@ def test_generated_requirements_exclude_framework_torch_and_local_deps(
     assert plan.project.version == "0.1.0"
     assert plan.project.package == "demo"
     assert plan.project.experiments == "demo.experiments"
-    assert plan.project.wheel is not None
-    assert plan.project.wheel.is_file()
+    assert plan.project.mode == "source"
+    assert plan.project.wheel is None
+    assert plan.project.snapshot is not None
+    assert (plan.project.snapshot.root / "demo" / "__init__.py").is_file()
     assert [wheel.name for wheel in plan.project.local_wheels] == [
         "local_dep-0.1.0-py3-none-any.whl"
     ]
@@ -369,7 +362,7 @@ def test_cli_requirements_win_over_config_and_generated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path, external=("generated==3",))
+    _stub_local_dependencies(monkeypatch, external=("generated==3",))
     _stub_framework_pypi(monkeypatch)
     configured = _write_requirements(
         project.root / "requirements.txt", "config-dep==1"
@@ -393,7 +386,7 @@ def test_config_requirements_win_over_generated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path, external=("generated==3",))
+    _stub_local_dependencies(monkeypatch, external=("generated==3",))
     _stub_framework_pypi(monkeypatch)
     _write_requirements(
         project.root / "requirements-dev.txt", "# pinned\n", "config-dep==1", ""
@@ -415,7 +408,7 @@ def test_missing_config_requirements_file_names_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     with pytest.raises(ValueError, match="missing.txt"):
@@ -447,7 +440,7 @@ def test_rejects_uninstallable_requirements_entries(
     pattern: str,
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
     cli = _write_requirements(tmp_path / "requirements.txt", entry)
 
@@ -464,7 +457,7 @@ def test_accepts_a_pinned_git_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
     sha = "a" * 40
     entry = f"dep @ git+https://example.invalid/repo@{sha}"
@@ -485,7 +478,7 @@ def test_credentialed_requirement_is_not_echoed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
     cli = _write_requirements(
         tmp_path / "requirements.txt",
@@ -509,7 +502,7 @@ def test_requirements_fragment_survives_and_trailing_comment_is_stripped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
     sha = "b" * 40
     fragment = (
@@ -534,10 +527,99 @@ def test_requirements_fragment_survives_and_trailing_comment_is_stripped(
     assert plan.requirements.entries == (fragment, "polars==1")
 
 
-# --- project wheel validation ---------------------------------------------
+# --- project source snapshot ---------------------------------------------
 
 
-def test_project_wheel_still_builds_local_dependency_wheels(
+def test_resolve_has_no_project_wheel_option() -> None:
+    assert "project_wheel" not in inspect.signature(
+        resolve_image_plan
+    ).parameters
+
+
+def test_project_source_snapshot_is_the_project_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(), project=project, work_dir=tmp_path / "work"
+    )
+
+    snapshot = plan.project.snapshot
+    assert plan.project.mode == "source"
+    assert plan.project.wheel is None
+    assert snapshot is not None
+    assert snapshot.root == tmp_path / "work" / "source"
+    assert (snapshot.root / "demo" / "__init__.py").is_file()
+    assert (snapshot.root / "neurogen.toml").is_file()
+    assert snapshot.files >= 3
+    assert snapshot.bytes > 0
+    assert len(snapshot.digest) == 64
+
+    dockerfile = render_dockerfile(plan)
+    assert 'COPY "source/" "/workspace/"' in dockerfile
+    assert "demo-0.1.0-py3-none-any.whl" not in dockerfile
+
+
+def test_project_source_snapshot_must_contain_the_marked_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    (project.root / "demo" / "__init__.py").unlink()
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    with pytest.raises(ValueError, match="does not contain the package"):
+        resolve_image_plan(
+            _config(), project=project, work_dir=tmp_path / "work"
+        )
+
+
+def test_project_source_snapshot_applies_the_config_exclude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    (project.root / "secret.txt").write_text("hidden", encoding="utf-8")
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(exclude=("secret.txt",)),
+        project=project,
+        work_dir=tmp_path / "work",
+    )
+
+    snapshot = plan.project.snapshot
+    assert snapshot is not None
+    assert not (snapshot.root / "secret.txt").exists()
+    assert "secret.txt" in snapshot.excluded
+
+
+def test_project_source_snapshot_applies_exclude_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _demo_project(tmp_path)
+    generated = project.root / "generated"
+    generated.mkdir()
+    (generated / "export.json").write_text("{}", encoding="utf-8")
+    _stub_local_dependencies(monkeypatch)
+    _stub_framework_pypi(monkeypatch)
+
+    plan = resolve_image_plan(
+        _config(),
+        project=project,
+        work_dir=tmp_path / "work",
+        exclude_roots=(generated,),
+    )
+
+    snapshot = plan.project.snapshot
+    assert snapshot is not None
+    assert not (snapshot.root / "generated").exists()
+
+
+def test_source_plan_still_builds_local_dependency_wheels(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     local = _write_pyproject(tmp_path / "local", "local-dep")
@@ -548,9 +630,6 @@ def test_project_wheel_still_builds_local_dependency_wheels(
     )
     project = _project(root)
     _stub_framework_pypi(monkeypatch)
-    incoming = _write_wheel(
-        tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl"
-    )
 
     def fake_build(source_root: Path, out_dir: Path) -> Path:
         manifest = build_mod.read_project_manifest(source_root)
@@ -566,91 +645,16 @@ def test_project_wheel_still_builds_local_dependency_wheels(
     monkeypatch.setattr(build_mod, "build_wheel", fake_build)
 
     plan = resolve_image_plan(
-        _config(),
-        project=project,
-        project_wheel=incoming,
-        work_dir=tmp_path / "work",
+        _config(), project=project, work_dir=tmp_path / "work"
     )
 
+    assert plan.project.wheel is None
     assert [wheel.name for wheel in plan.project.local_wheels] == [
         "local_dep-0.1.0-py3-none-any.whl"
     ]
     dockerfile = render_dockerfile(plan)
     assert "local_dep-0.1.0-py3-none-any.whl" in dockerfile
-    assert dockerfile.count("pip install --no-cache-dir --no-deps") == 2
-
-
-def test_project_wheel_version_must_match_the_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _demo_project(tmp_path, version="0.2.0")
-    _stub_framework_pypi(monkeypatch)
-    wheel = _write_wheel(
-        tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl", version="0.1.0"
-    )
-    monkeypatch.setattr(
-        resolve_mod, "stage_project_wheel", lambda *args, **kwargs: wheel
-    )
-    monkeypatch.setattr(
-        resolve_mod, "build_local_dependency_wheels", lambda *args, **kwargs: ((), ())
-    )
-
-    with pytest.raises(ValueError, match="declares"):
-        resolve_image_plan(
-            _config(),
-            project=project,
-            project_wheel=tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl",
-            work_dir=tmp_path / "work",
-        )
-
-
-def test_project_wheel_name_must_match_the_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _demo_project(tmp_path)
-    _stub_framework_pypi(monkeypatch)
-    wheel = _write_wheel(
-        tmp_path / "incoming" / "other-0.1.0-py3-none-any.whl", name="other"
-    )
-    monkeypatch.setattr(
-        resolve_mod, "stage_project_wheel", lambda *args, **kwargs: wheel
-    )
-    monkeypatch.setattr(
-        resolve_mod, "build_local_dependency_wheels", lambda *args, **kwargs: ((), ())
-    )
-
-    with pytest.raises(ValueError, match="provides distribution"):
-        resolve_image_plan(
-            _config(),
-            project=project,
-            project_wheel=tmp_path / "incoming" / "other-0.1.0-py3-none-any.whl",
-            work_dir=tmp_path / "work",
-        )
-
-
-def test_project_wheel_must_contain_the_marked_package(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _demo_project(tmp_path)
-    _stub_framework_pypi(monkeypatch)
-    wheel = _write_wheel(
-        tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl",
-        packages=("other",),
-    )
-    monkeypatch.setattr(
-        resolve_mod, "stage_project_wheel", lambda *args, **kwargs: wheel
-    )
-    monkeypatch.setattr(
-        resolve_mod, "build_local_dependency_wheels", lambda *args, **kwargs: ((), ())
-    )
-
-    with pytest.raises(ValueError, match="does not contain the package"):
-        resolve_image_plan(
-            _config(),
-            project=project,
-            project_wheel=tmp_path / "incoming" / "demo-0.1.0-py3-none-any.whl",
-            work_dir=tmp_path / "work",
-        )
+    assert dockerfile.count("pip install --no-cache-dir --no-deps") == 1
 
 
 # --- torch, env, labels, secrets ------------------------------------------
@@ -660,7 +664,7 @@ def test_defaults_carry_fixed_env_and_project_labels(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     plan = resolve_image_plan(
@@ -687,7 +691,7 @@ def test_config_env_and_labels_merge_over_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
     source = "https://example.invalid/project"
 
@@ -710,7 +714,7 @@ def test_torch_pin_becomes_a_torch_spec(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     plan = resolve_image_plan(
@@ -733,7 +737,7 @@ def test_config_env_cannot_change_the_fixed_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     with pytest.raises(ValueError, match=key):
@@ -749,7 +753,7 @@ def test_config_env_may_restate_a_fixed_key_value(
 ) -> None:
     # The release record's [image.env] example restates the format version.
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     plan = resolve_image_plan(
@@ -766,7 +770,7 @@ def test_secret_guard_rejects_credential_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path)
+    _stub_local_dependencies(monkeypatch)
     _stub_framework_pypi(monkeypatch)
 
     with pytest.raises(ValueError, match="credentials"):
@@ -784,7 +788,7 @@ def test_logs_one_info_line_per_check_without_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     project = _demo_project(tmp_path)
-    _stub_project_wheels(monkeypatch, tmp_path, external=("polars==1",))
+    _stub_local_dependencies(monkeypatch, external=("polars==1",))
     _stub_framework_pypi(monkeypatch)
     caplog.set_level(logging.INFO, logger="neurogen.image.resolve")
 
@@ -797,7 +801,7 @@ def test_logs_one_info_line_per_check_without_values(
     text = caplog.text
     assert "framework check:" in text
     assert "project check:" in text
-    assert "project wheel check:" in text
+    assert "project source check:" in text
     assert "requirements check:" in text
     assert "tag check:" in text
     assert "secret check:" in text

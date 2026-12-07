@@ -35,6 +35,7 @@ from neurogen.image.plan import (
     RequirementSource,
     TorchSpec,
 )
+from neurogen.image.source import ProjectSnapshot
 from neurogen.image.wheels import wheel_sha256
 
 FRAMEWORK_VERSION = "0.13.0"
@@ -92,6 +93,50 @@ def _plan(
         requirements=requirements,
         env=env or {},
         labels=labels or {},
+    )
+
+
+def _source_snapshot(tmp_path: Path) -> ProjectSnapshot:
+    root = tmp_path / "staged"
+    package = root / "demo"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    experiments = package / "experiments"
+    experiments.mkdir()
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    (root / "neurogen.toml").write_text(
+        '[project]\npackage = "demo"\n', encoding="utf-8"
+    )
+    script = root / "scripts" / "run.sh"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+    script.chmod(0o755)
+    return ProjectSnapshot(
+        root=root,
+        digest="a" * 64,
+        files=5,
+        bytes=123,
+        excluded=("build", "dist"),
+    )
+
+
+def _source_plan(tmp_path: Path) -> ImagePlan:
+    plan = _plan(tmp_path, requirements=RequirementSource(kind="generated", entries=()))
+    return ImagePlan(
+        framework=plan.framework,
+        project=ProjectSource(
+            name="demo",
+            version="0.1.0",
+            root=tmp_path / "project",
+            snapshot=_source_snapshot(tmp_path),
+            mode="source",
+            package="demo",
+            experiments="demo.experiments",
+        ),
+        python_version=plan.python_version,
+        base_image=plan.base_image,
+        platform=plan.platform,
+        requirements=plan.requirements,
     )
 
 
@@ -190,7 +235,7 @@ def test_context_dockerignore_is_the_fixed_allowlist(tmp_path: Path) -> None:
     assert dockerignore == render_dockerignore()
     assert (
         dockerignore
-        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!.dockerignore\n!Dockerfile\n"
+        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!source/\n!source/**\n!.dockerignore\n!Dockerfile\n"
     )
 
 
@@ -330,6 +375,107 @@ def test_wheels_keep_their_basenames(tmp_path: Path) -> None:
     assert (context / DEPENDENCY_WHEEL_NAME).read_bytes() == b"dependency-wheel"
 
 
+# --- source mode -----------------------------------------------------------
+
+
+def test_source_plan_copies_the_snapshot_and_no_project_wheel(
+    tmp_path: Path,
+) -> None:
+    plan = _source_plan(tmp_path)
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    files = _files(output)
+    assert f"{CONTEXT_DIR}/source/neurogen.toml" in files
+    assert f"{CONTEXT_DIR}/source/demo/__init__.py" in files
+    assert f"{CONTEXT_DIR}/source/scripts/run.sh" in files
+    assert f"{CONTEXT_DIR}/{PROJECT_WHEEL_NAME}" not in files
+    assert f"{CONTEXT_DIR}/{PROJECT_MARKER_NAME}" not in files
+
+
+def test_source_plan_copies_the_package_before_the_manifest(
+    tmp_path: Path,
+) -> None:
+    plan = _source_plan(tmp_path)
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    assert _dirs(output) == {
+        CONTEXT_DIR,
+        f"{CONTEXT_DIR}/source",
+        f"{CONTEXT_DIR}/source/demo",
+        f"{CONTEXT_DIR}/source/demo/experiments",
+        f"{CONTEXT_DIR}/source/scripts",
+    }
+
+
+def test_source_files_keep_the_modes_the_snapshot_recorded(
+    tmp_path: Path,
+) -> None:
+    plan = _source_plan(tmp_path)
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    source = output / CONTEXT_DIR / "source"
+    assert stat.S_IMODE((source / "scripts" / "run.sh").stat().st_mode) == 0o755
+    assert stat.S_IMODE((source / "neurogen.toml").stat().st_mode) == 0o644
+    assert stat.S_IMODE((source / "demo").stat().st_mode) == 0o755
+
+
+def test_source_manifest_records_the_snapshot(tmp_path: Path) -> None:
+    plan = _source_plan(tmp_path)
+    output = tmp_path / "out"
+
+    write_image_context(plan, reference=REFERENCE, output=output)
+
+    manifest = json.loads(
+        (output / MANIFEST_NAME).read_text(encoding="utf-8")
+    )
+    assert manifest["project"] == {
+        "name": "demo",
+        "version": "0.1.0",
+        "mode": "source",
+        "wheel": None,
+        "sha256": None,
+        "source": {
+            "path": "source",
+            "files": 5,
+            "bytes": 123,
+            "sha256": "a" * 64,
+            "excluded": ["build", "dist"],
+        },
+    }
+
+
+def test_source_manifest_is_deterministic_and_free_of_paths(
+    tmp_path: Path,
+) -> None:
+    plan = _source_plan(tmp_path)
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+
+    write_image_context(plan, reference=REFERENCE, output=first)
+    write_image_context(plan, reference=REFERENCE, output=second)
+
+    first_bytes = (first / MANIFEST_NAME).read_bytes()
+    assert first_bytes == (second / MANIFEST_NAME).read_bytes()
+    assert str(tmp_path) not in first_bytes.decode("utf-8")
+
+
+def test_a_source_plan_without_a_project_wheel_is_accepted(
+    tmp_path: Path,
+) -> None:
+    plan = _source_plan(tmp_path)
+
+    assert plan.project.wheel is None
+    write_image_context(
+        plan, reference=REFERENCE, output=tmp_path / "out"
+    )
+
+
 # --- manifest --------------------------------------------------------------
 
 
@@ -365,8 +511,10 @@ def test_manifest_records_the_plan_and_digests(tmp_path: Path) -> None:
         "project": {
             "name": "demo",
             "version": "0.1.0",
+            "mode": "wheel",
             "wheel": PROJECT_WHEEL_NAME,
             "sha256": wheel_sha256(project_wheel),
+            "source": None,
         },
         "requirements": {
             "source": "generated",
@@ -407,7 +555,14 @@ def test_manifest_keeps_the_fixed_key_order(tmp_path: Path) -> None:
         "label_keys",
     ]
     assert list(manifest["framework"]) == ["source", "version", "wheel", "sha256"]
-    assert list(manifest["project"]) == ["name", "version", "wheel", "sha256"]
+    assert list(manifest["project"]) == [
+        "name",
+        "version",
+        "mode",
+        "wheel",
+        "sha256",
+        "source",
+    ]
     assert list(manifest["requirements"]) == ["source", "sha256"]
 
 

@@ -3,14 +3,15 @@
 The resolver turns configuration plus a resolved
 :class:`neurogen.project.Project` into a complete
 :class:`neurogen.image.plan.ImagePlan`: it checks the static project metadata,
-selects the framework source, builds or stages the project and local
-dependency wheels, and selects the requirements file. Everything that can fail
-does so here, before any output directory is written.
+selects the framework source, builds the local dependency wheels, stages the
+project source snapshot, and selects the requirements file. Everything that can
+fail does so here, before any output directory is written.
 
-``work_dir`` is required: the framework, project, and local dependency wheels
-are built or staged into it, and the returned plan carries those paths. A
-caller that deletes the directory before the plan is rendered invalidates the
-plan, so the CLI owns the temporary directory for the whole invocation.
+``work_dir`` is required: the framework and local dependency wheels are built
+into it, the project source is snapshotted into it, and the returned plan
+carries those paths. A caller that deletes the directory before the plan is
+rendered invalidates the plan, so the CLI owns the temporary directory for the
+whole invocation.
 
 Import-light: the standard library plus already import-light ``neurogen``
 helpers at module scope.
@@ -24,11 +25,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from neurogen import __version__
-from neurogen.image.build import (
-    build_local_dependency_wheels,
-    build_project_wheels,
-    stage_project_wheel,
-)
+from neurogen.image.build import build_local_dependency_wheels
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
@@ -43,11 +40,11 @@ from neurogen.image.plan import (
     image_tag,
     validate_image_config,
 )
+from neurogen.image.source import ProjectSnapshot, snapshot_project
 from neurogen.image.wheels import (
     build_wheel,
     distribution_source_root,
     read_wheel_metadata,
-    wheel_contains_package,
 )
 from neurogen.project import Project
 
@@ -58,8 +55,9 @@ MISSING_PROJECT = (
     "root --project option."
 )
 _MISSING_WORK_DIR = (
-    "image resolution needs a work_dir to build or stage the framework, "
-    "project, and local dependency wheels; pass a temporary directory"
+    "image resolution needs a work_dir to build the framework and local "
+    "dependency wheels and stage the project source; pass a temporary "
+    "directory"
 )
 _EDITABLE = re.compile(r"^(?:-e|--editable)(?:\s|=|$)")
 _DIRECT_REFERENCE = re.compile(r"\s@\s")
@@ -180,8 +178,8 @@ def _explicit_framework_source(framework_wheel: Path) -> FrameworkSource:
     if normalize_distribution(metadata.name) != "neurogen":
         raise ValueError(
             f"--framework-wheel expects the neurogen framework wheel, but "
-            f"{wheel.name} provides distribution {metadata.name!r}. Pass a "
-            "project wheel with --project-wheel instead."
+            f"{wheel.name} provides distribution {metadata.name!r}. Pass "
+            "the neurogen framework wheel from the installed checkout."
         )
     if metadata.version != __version__:
         raise ValueError(
@@ -222,45 +220,46 @@ def _framework_source(
     )
 
 
-def _project_wheels(
-    project: Project, project_wheel: Path | None, work_dir: Path
-):
-    """Stage or build the project wheel and its local dependency wheels."""
-    out_dir = work_dir / "project"
-    if project_wheel is not None:
-        canonical = stage_project_wheel(
-            project, Path(project_wheel).expanduser(), out_dir=out_dir
-        )
-        local, external = build_local_dependency_wheels(project, out_dir=out_dir)
-        return canonical, local, external
-    wheels = build_project_wheels(project, out_dir=out_dir)
-    return wheels.project, wheels.local, wheels.external
+def _project_inputs(
+    project: Project,
+    config: ImageConfig,
+    work_dir: Path,
+    exclude_roots: tuple[Path, ...],
+) -> tuple[ProjectSnapshot, tuple[Path, ...], tuple[str, ...]]:
+    """Build the local dependency wheels and stage the project source tree."""
+    local, external = build_local_dependency_wheels(
+        project, out_dir=work_dir / "project"
+    )
+    snapshot = snapshot_project(
+        project,
+        work_dir / "source",
+        excludes=config.exclude,
+        exclude_roots=exclude_roots,
+    )
+    _check_snapshot_package(snapshot, project.package)
+    return snapshot, local, external
 
 
-def _check_project_wheel(
-    wheel: Path, *, expected_name: str, expected_version: str, package: str
-) -> None:
-    """Check the built or staged wheel against the static project manifest."""
-    metadata = read_wheel_metadata(wheel)
-    if normalize_distribution(metadata.name) != normalize_distribution(
-        expected_name
-    ):
-        raise ValueError(
-            f"Project wheel {wheel.name} provides distribution "
-            f"{metadata.name!r}, not the project distribution "
-            f"{expected_name!r}."
-        )
-    if metadata.version != expected_version:
-        raise ValueError(
-            f"Project wheel {wheel.name} is version {metadata.version!r} but "
-            f"the project pyproject.toml declares {expected_version!r}. Bump "
-            "the manifest version before building the image."
-        )
-    if package and not wheel_contains_package(wheel, package):
-        raise ValueError(
-            f"Wheel {wheel.name} does not contain the package {package!r} "
-            "named in the project marker"
-        )
+def _check_snapshot_package(snapshot: ProjectSnapshot, package: str) -> None:
+    """Check the snapshot carries the package the project marker names.
+
+    The package may sit at the snapshot root or under a ``src`` layout; the CLI
+    discovers the project from ``/workspace`` and prepends it to ``sys.path``,
+    so a snapshot without the package would import the wrong code or none.
+    """
+    if not package:
+        return
+    root = snapshot.root
+    if (root / package / "__init__.py").is_file():
+        return
+    if (root / "src" / package / "__init__.py").is_file():
+        return
+    raise ValueError(
+        f"project source snapshot does not contain the package {package!r} "
+        "named in the project marker; expected "
+        f"{package}/__init__.py or src/{package}/__init__.py in the project "
+        "root"
+    )
 
 
 def resolve_image_plan(
@@ -269,9 +268,9 @@ def resolve_image_plan(
     project: Project | None = None,
     framework: str = "auto",
     framework_wheel: Path | None = None,
-    project_wheel: Path | None = None,
     requirements: Path | None = None,
     work_dir: Path | None = None,
+    exclude_roots: tuple[Path, ...] = (),
     logger: logging.Logger | None = None,
 ) -> ImagePlan:
     """Resolve and validate every input of an image build.
@@ -281,8 +280,10 @@ def resolve_image_plan(
     ``framework_wheel``, which wins over the automatic checkout/PyPI choice.
     ``requirements`` replaces ``[image].requirements``, which replaces the
     requirements generated from ``pyproject.toml``. ``work_dir`` is required
-    because the framework, project, and local dependency wheels are built or
-    staged into it and the plan carries those paths.
+    because the framework wheel, local dependency wheels, and project source
+    snapshot are built or staged into it and the plan carries those paths.
+    ``exclude_roots`` are directories left out of the source snapshot, so an
+    output directory inside the project does not copy itself.
 
     Raises :class:`ValueError` with a message naming the offending artefact for
     every failed check, including a credential found by
@@ -316,18 +317,13 @@ def resolve_image_plan(
         framework_source.wheel.name if framework_source.wheel else "-",
     )
 
-    project_wheel_path, local_wheels, external = _project_wheels(
-        project, project_wheel, work_dir
-    )
-    _check_project_wheel(
-        project_wheel_path,
-        expected_name=manifest.name,
-        expected_version=manifest.version,
-        package=project.package,
+    snapshot, local_wheels, external = _project_inputs(
+        project, config, work_dir, exclude_roots
     )
     log.info(
-        "project wheel check: wheel=%s local_wheels=%d",
-        project_wheel_path.name,
+        "project source check: files=%d bytes=%d local_wheels=%d",
+        snapshot.files,
+        snapshot.bytes,
         len(local_wheels),
     )
 
@@ -353,8 +349,10 @@ def resolve_image_plan(
             name=manifest.name,
             version=manifest.version,
             root=project.root,
-            wheel=project_wheel_path,
+            wheel=None,
             local_wheels=tuple(local_wheels),
+            snapshot=snapshot,
+            mode="source",
             package=project.package,
             experiments=project.experiments,
         ),

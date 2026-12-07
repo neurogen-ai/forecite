@@ -29,6 +29,7 @@ from neurogen.image.plan import (
     TorchSpec,
     check_image_secrets,
 )
+from neurogen.image.source import ProjectSnapshot
 
 FRAMEWORK_VERSION = "0.13.0"
 FRAMEWORK_WHEEL = Path("/tmp/build/neurogen-0.13.0-py3-none-any.whl")
@@ -71,6 +72,25 @@ def _project(local_wheels: tuple[Path, ...] = ()) -> ProjectSource:
     )
 
 
+def _source_project(local_wheels: tuple[Path, ...] = ()) -> ProjectSource:
+    return ProjectSource(
+        name="demo",
+        version="0.1.0",
+        root=PROJECT_ROOT,
+        local_wheels=local_wheels,
+        snapshot=ProjectSnapshot(
+            root=Path("/tmp/snapshot"),
+            digest="0" * 64,
+            files=3,
+            bytes=42,
+            excluded=("build", "dist"),
+        ),
+        mode="source",
+        package="demo",
+        experiments="demo.experiments",
+    )
+
+
 def _plan(**overrides: object) -> ImagePlan:
     plan = ImagePlan(
         framework=_pypi_framework(),
@@ -101,6 +121,7 @@ def test_install_order_names_every_layer_in_sequence() -> None:
         "requirements",
         "framework",
         "local_dependencies",
+        "project_source",
         "project",
         "project_marker",
         "labels",
@@ -184,6 +205,52 @@ def test_minimal_dockerfile_installs_the_pypi_framework_and_project() -> None:
         'ENV NEUROGEN_IMAGE_FORMAT="1"',
         COMMAND,
     ]
+
+
+def test_a_source_plan_copies_the_snapshot_and_sets_the_workdir() -> None:
+    instructions = _instructions(render_dockerfile(_plan(project=_source_project())))
+
+    assert instructions == [
+        "FROM python:3.12-slim",
+        'RUN pip install --no-cache-dir "neurogen==0.13.0"',
+        'COPY "source/" "/workspace/"',
+        'ENV NEUROGEN_PROJECT="/workspace"',
+        "WORKDIR /workspace",
+        'ENV NEUROGEN_FRAMEWORK_VERSION="0.13.0"',
+        'ENV NEUROGEN_IMAGE_FORMAT="1"',
+        COMMAND,
+    ]
+
+
+def test_a_source_plan_installs_local_wheels_before_the_source_copy() -> None:
+    project = _source_project(local_wheels=(DEPENDENCY_WHEEL,))
+
+    instructions = _instructions(render_dockerfile(_plan(project=project)))
+
+    local_install = instructions.index(
+        "RUN pip install --no-cache-dir --no-deps "
+        '"/root/wheels/demo_utils-0.2.0-py3-none-any.whl"'
+    )
+    assert local_install < instructions.index('COPY "source/" "/workspace/"')
+
+
+def test_a_source_plan_omits_the_project_wheel_and_generated_marker() -> None:
+    dockerfile = render_dockerfile(_plan(project=_source_project()))
+
+    assert PROJECT_WHEEL.name not in dockerfile
+    assert 'COPY "neurogen.toml"' not in dockerfile
+    assert 'ENV NEUROGEN_PROJECT="/root/neurogen.toml"' not in dockerfile
+    assert "WORKDIR /root" not in dockerfile
+
+
+def test_a_source_plan_without_a_wheel_is_not_rejected() -> None:
+    project = ProjectSource(
+        name="demo", version="0.1.0", root=PROJECT_ROOT, mode="source"
+    )
+
+    dockerfile = render_dockerfile(_plan(project=project))
+
+    assert 'COPY "source/" "/workspace/"' in dockerfile
 
 
 def test_layers_without_a_source_are_omitted() -> None:
@@ -371,6 +438,8 @@ def test_dockerignore_lines_are_fixed_and_ordered() -> None:
         "!*.whl",
         "!requirements.txt",
         "!neurogen.toml",
+        "!source/",
+        "!source/**",
         "!.dockerignore",
         "!Dockerfile",
     )
@@ -379,5 +448,5 @@ def test_dockerignore_lines_are_fixed_and_ordered() -> None:
 def test_render_dockerignore_is_exact() -> None:
     assert (
         render_dockerignore()
-        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!.dockerignore\n!Dockerfile\n"
+        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!source/\n!source/**\n!.dockerignore\n!Dockerfile\n"
     )

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -38,6 +39,8 @@ from neurogen.image.wheels import wheel_sha256
 
 #: Name of the directory holding the Docker build context.
 CONTEXT_DIR = "context"
+#: Name of the directory inside the context holding the project source.
+SOURCE_DIR = "source"
 #: Name of the manifest file written next to the context directory.
 MANIFEST_NAME = "image.manifest.json"
 #: Parent directory used when ``--output`` is not supplied.
@@ -67,9 +70,13 @@ def render_project_marker(plan: ImagePlan) -> str | None:
     The project wheel is installed into site-packages, so the image does not
     carry the host project tree. A marker with the package and experiments
     module lets the CLI resolve a bare ``-e name`` inside the container just as
-    it does in the host project. A hand-built plan without a package keeps
-    rendering no marker, which is useful for context tests and older callers.
+    it does in the host project. A source-mode project already carries its own
+    marker, so it gets no generated one. A hand-built plan without a package
+    keeps rendering no marker, which is useful for context tests and older
+    callers.
     """
+    if plan.project.mode == "source":
+        return None
     package = plan.project.package
     if not package:
         return None
@@ -90,6 +97,20 @@ def _wheel_fields(wheel: Path | None) -> dict[str, Any]:
     if wheel is None:
         return {"wheel": None, "sha256": None}
     return {"wheel": Path(wheel).name, "sha256": wheel_sha256(Path(wheel))}
+
+
+def _source_fields(plan: ImagePlan) -> dict[str, Any] | None:
+    """Return the manifest ``source`` object, or ``None`` for a wheel plan."""
+    snapshot = plan.project.snapshot
+    if snapshot is None:
+        return None
+    return {
+        "path": SOURCE_DIR,
+        "files": snapshot.files,
+        "bytes": snapshot.bytes,
+        "sha256": snapshot.digest,
+        "excluded": list(snapshot.excluded),
+    }
 
 
 def render_manifest(
@@ -132,7 +153,9 @@ def render_manifest(
         "project": {
             "name": plan.project.name,
             "version": plan.project.version,
+            "mode": plan.project.mode,
             **_wheel_fields(plan.project.wheel),
+            "source": _source_fields(plan),
         },
         "requirements": requirements,
         "python_version": plan.python_version,
@@ -163,12 +186,13 @@ def _wheel_sources(plan: ImagePlan) -> dict[str, Path]:
     sources: list[Path] = []
     if plan.framework.kind != "pypi" and plan.framework.wheel is not None:
         sources.append(Path(plan.framework.wheel))
-    if plan.project.wheel is None:
+    if plan.project.wheel is not None:
+        sources.append(Path(plan.project.wheel))
+    elif plan.project.mode != "source":
         raise ValueError(
             f"project {plan.project.name!r} has no wheel; resolve the image "
             "plan before writing the context"
         )
-    sources.append(Path(plan.project.wheel))
     sources.extend(Path(wheel) for wheel in plan.project.local_wheels)
     for source in sources:
         if source.name in wheels:
@@ -178,6 +202,35 @@ def _wheel_sources(plan: ImagePlan) -> dict[str, Path]:
             )
         wheels[source.name] = source
     return wheels
+
+
+def _copy_source_tree(source: Path, destination: Path) -> None:
+    """Copy a staged snapshot tree, preserving the modes it recorded.
+
+    The snapshot contains only regular files and directories, so a symlink or
+    special file here means the caller built the plan by hand; reject it instead
+    of following it out of the staged tree.
+    """
+    source = Path(source)
+    destination.mkdir(parents=True, exist_ok=False)
+    with os.scandir(source) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            target = destination / entry.name
+            if entry.is_symlink():
+                raise ValueError(
+                    f"project source snapshot {entry.path} is a symlink; "
+                    "snapshot_project resolves symlinks before staging"
+                )
+            if entry.is_dir(follow_symlinks=False):
+                _copy_source_tree(Path(entry.path), target)
+            elif entry.is_file(follow_symlinks=False):
+                shutil.copy2(entry.path, target)
+            else:
+                raise ValueError(
+                    f"project source snapshot {entry.path} is not a regular "
+                    "file or directory"
+                )
+    shutil.copystat(source, destination)
 
 
 def _write_context(
@@ -204,6 +257,8 @@ def _write_context(
         )
     for name, source in _wheel_sources(plan).items():
         _copy_wheel(source, context / name)
+    if plan.project.snapshot is not None:
+        _copy_source_tree(plan.project.snapshot.root, context / SOURCE_DIR)
     marker = render_project_marker(plan)
     if marker is not None:
         _write_bytes(
@@ -333,6 +388,7 @@ __all__ = [
     "DEFAULT_OUTPUT_PARENT",
     "MANIFEST_NAME",
     "PROJECT_MARKER_NAME",
+    "SOURCE_DIR",
     "image_directory_name",
     "image_output_directory",
     "render_manifest",
