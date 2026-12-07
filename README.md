@@ -145,7 +145,7 @@ one. The full list is in
 | `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
-| `[image]` | Build context inputs for `neurogen image export`: base image, Python version, platform, torch pin, apt packages, requirements, env, and labels. It is independent of `[runtime.modal]` | none |
+| `[image]` | Build context inputs for `neurogen image export`: base image, Python version, platform, torch pin, apt packages, requirements, project snapshot exclusions, env, and labels. It is independent of `[runtime.modal]` | none |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 | `--settings` (root option) | Machine settings document: a path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. It replaces the project `config.toml` | project `config.toml` |
 

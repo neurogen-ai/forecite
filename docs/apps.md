@@ -611,7 +611,7 @@ and a missing section fails the export even when the flags supply every value.
 | `--torch-index-url URL` | `[image].torch_index_url` | Wheel index for the torch pin |
 | `--platform PLATFORM` | `[image].platform` | Target platform, for example `linux/arm64` |
 | `--apt-package PACKAGE` | `[image].apt_packages` | Extra apt package, repeatable. Replaces the section list when supplied |
-| `--exclude PATTERN` | `[image].exclude` | Project snapshot exclusion pattern, repeatable. Replaces the section list when supplied; the default exclusions always apply |
+| `--exclude PATTERN` | `[image].exclude` | Project snapshot exclusion pattern, repeatable. Replaces the section list when supplied; the default exclusions and the generated `context/` and `image.manifest.json` entries always apply |
 | `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
 | `--label KEY=VALUE` | none | Image label, repeatable. Merges with `[image.labels]` and wins on a shared key |
 | `--tag REF` | none | Repository prefix, or an exact `repo:tag` reference |
@@ -633,7 +633,7 @@ name in the message.
 | `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
 | `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
 | `apt_packages` | empty list | Apt packages installed after the base image and before torch |
-| `exclude` | empty list | Extra project-snapshot exclusion patterns. They add to the default exclusions, which include VCS data, virtualenvs, caches, build output, logs, `.env`, `.env.*`, and key and database files |
+| `exclude` | empty list | Extra project-snapshot exclusion patterns. They add to the default exclusions, which include VCS data, virtualenvs, caches, build output, logs, `.env`, `.env.*`, and key and database files. The generated `context/` directory and `image.manifest.json` are always excluded too |
 | `requirements` | none | Requirements file that replaces the generated one. A relative path resolves against the project root |
 | `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
 | `[image.labels]` | empty table | Image labels, as `KEY = "value"` string pairs |
@@ -676,8 +676,10 @@ apt_packages = ["git"]
 after its tag. A non-empty image directory is refused unless `--force` is
 passed. The tree is staged in a temporary directory beside the image directory
 and renamed into place, so a failed export leaves the previous image directory
-unchanged. The export parent is excluded from the project snapshot, so an
-output directory inside the project does not copy itself.
+unchanged. The default `dist` exclusion covers the default output parent, and
+the generated `context/` directory and `image.manifest.json` are always added
+to the snapshot exclusions, so an output directory inside the project does not
+copy itself. The whole output parent is not excluded.
 
 ```text
 OUT/
