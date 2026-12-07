@@ -15,6 +15,7 @@ training stack.
 from __future__ import annotations
 
 import dataclasses
+import glob
 import tempfile
 from logging import getLogger
 from pathlib import Path
@@ -121,7 +122,7 @@ def _generated_output_excludes(
     only when the output parent is a proper descendant of the project root, so
     a project directory or file that merely shares a generated name is kept.
     An outside or equal output parent returns no patterns: the former cannot
-    appear in the snapshot, and the latter is rejected by output validation.
+    appear in the snapshot, and the latter is rejected by the export command.
     """
     root = Path(project_root).expanduser().resolve()
     parent = Path(output_parent).expanduser().resolve()
@@ -131,7 +132,7 @@ def _generated_output_excludes(
         relative = parent.relative_to(root)
     except ValueError:
         return ()
-    prefix = relative.as_posix()
+    prefix = glob.escape(relative.as_posix())
     return (
         f"{prefix}/*/{CONTEXT_DIR}",
         f"{prefix}/*/{MANIFEST_NAME}",
@@ -280,6 +281,12 @@ def export(
     project = resolve_project()
     if project is None:
         raise typer.BadParameter(MISSING_PROJECT)
+    project_root = project.root.expanduser().resolve()
+    if Path(output).expanduser().resolve() == project_root:
+        raise typer.BadParameter(
+            f"--output must not be the project root {project_root}; choose a "
+            "directory below it"
+        )
 
     try:
         machine_env = load_env_for_ctx(ctx.find_root().obj)

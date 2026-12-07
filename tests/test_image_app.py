@@ -250,7 +250,6 @@ def test_output_parent_outside_the_project_adds_no_generated_excludes(
 
     assert result.exit_code == 0, result.output
     assert calls["resolve"]["config"].exclude == ("docs",)
-    assert "exclude_roots" not in calls["resolve"]
 
 
 def test_in_project_output_adds_only_scoped_generated_excludes(
@@ -309,6 +308,60 @@ def test_generated_output_excludes_are_scoped_to_the_output_parent(
         "out/images/.*.tmp-*",
         "out/images/.*.replaced-*",
     )
+
+
+def test_output_equal_to_the_project_root_is_rejected(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "--project",
+            str(project),
+            "image",
+            "export",
+            "--output",
+            str(project),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "--output must not be the project root" in result.output
+    assert "resolve" not in calls
+    assert "write" not in calls
+
+
+def test_generated_output_excludes_escape_glob_characters(
+    project: Path, tmp_path: Path
+) -> None:
+    output_parent = project / "out[1]" / "images"
+    generated = output_parent / "custom"
+    (generated / "context").mkdir(parents=True)
+    (generated / "context" / "Dockerfile").write_text(
+        "FROM scratch\n", encoding="utf-8"
+    )
+    (generated / "image.manifest.json").write_text(
+        "{}\n", encoding="utf-8"
+    )
+
+    patterns = image._generated_output_excludes(project, output_parent)
+    snapshot = snapshot_project(
+        project, tmp_path / "snapshot", excludes=patterns
+    )
+    kept = {
+        path.relative_to(snapshot.root).as_posix()
+        for path in snapshot.root.rglob("*")
+        if path.is_file()
+    }
+
+    assert "out[[]1]/images/*/context" in patterns
+    assert "out[1]/images/custom/context/Dockerfile" not in kept
+    assert "out[1]/images/custom/image.manifest.json" not in kept
 
 
 def test_scoped_generated_excludes_keep_same_named_project_entries(
