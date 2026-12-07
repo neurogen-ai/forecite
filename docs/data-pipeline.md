@@ -12,36 +12,46 @@ Code: src/neurogen/data/
 
 ## Sources
 
-Two protocols define the interface:
+`SourceHandler` is the abstract source type. Each backend implements one
+`resolve()`, and that call is the only place its config is validated and its
+data is made available on the local disk:
 
-- `DataSource` - a handle that resolves to a path readable by the current
-  process. Local files resolve to `base_dir / name`; Modal volumes resolve to
-  `/modal/<volume>/<name>` inside a container.
-- `SourceBackend` - a named factory for data sources, built from a config dict.
+- `LocalSourceHandler` resolves `base_dir / name` and checks the dataset
+  directory for an input.
+- `ModalSourceHandler` resolves `/modal/<volume>/<name>` and checks that the
+  runtime mounted the volume. The handler does not mount anything; Modal
+  attaches volumes when the image and function are built.
+- `S3SourceHandler` lists and stages `s3://<bucket>/<prefix>` into a local
+  directory, then returns that directory. It is read-only.
 
-Backends register themselves via
-`@register_source_backend("local" | "modal" | "s3")`. The CLI selects one with
-`--source-backend`; see [apps.md](apps.md) for the flags. Adding a backend means
-implementing both classes and registering them. Dataset `loc` values bypass
-`--source-backend`: their scheme selects the backend, as described below.
+`SourceResolver` parses one loc and builds only the selected handler. Loading
+the environment does not validate every `[source.*]` section, so an `s3://`
+dataset never fails because `[source.local].base_dir` is missing or empty.
+The data-pipeline apps still accept `--source-backend`; see
+[apps.md](apps.md) for the flags.
 
-Code: src/neurogen/data/sources/base.py, src/neurogen/data/sources/registry.py,
+Code: src/neurogen/data/sources/base.py, src/neurogen/data/sources/resolver.py,
 src/neurogen/data/sources/local.py, src/neurogen/data/sources/modal.py,
 src/neurogen/data/sources/s3.py
 
 ## Dataset locations
 
 `resolve_dataset_source(loc, env, ...)` decides the backend from the dataset
-`loc`, so the location wins over `[source].default`:
+`loc`. An explicit scheme wins; a bare name follows `[source].default`:
 
 | `loc` | Backend |
 | --- | --- |
 | `s3://<bucket>[/<prefix>]` | S3-compatible object storage, staged into a local directory |
-| `local:<name>` | the local backend |
-| `<name>` | the local backend, for backward compatibility |
+| `local:<name>` | the local backend, under `[source.local].base_dir` |
+| `modal:<name>` | the Modal backend, under `[source.modal].volume` |
+| `modal://<volume>/<name>` | the Modal backend with an explicit volume |
+| `<name>` | the backend named by `[source].default` |
 
 A URI-looking value with any other scheme raises instead of resolving as a
-dataset name. `[source.local].base_dir` remains local-only.
+dataset name. The selected handler validates only its own section. Passing
+`dataset="train"` or `dataset="val"` lets the S3 handler use a matching split
+directory below the staged prefix when one exists; a flat prefix keeps the
+previous whole-prefix behaviour.
 
 `[source.s3]` carries the machine transport identity. The bucket and prefix come
 from the dataset `loc`; none of these keys names a secret.
@@ -86,6 +96,11 @@ The default staging root is `<CACHE_ROOT>/remote/<bucket>/<prefix>/`. Setting
 `[source.s3].staging_dir` replaces `<CACHE_ROOT>/remote` and keeps the bucket and
 prefix path below it. The dataset IPC cache stays under
 `<CACHE_ROOT>/hot/<name>/`.
+
+For a Modal job, the container environment rewrites an absent or host-path
+`staging_dir` to `/modal/<staged_volume>/remote`. That keeps staged data on the
+mounted staged volume instead of an ephemeral container path or the checkpoint
+volume. An explicitly configured `/modal/...` staging path is preserved.
 
 `source_stamp` in `neurogen.data.datasets.ipc_cache` uses the manifest size and
 ETag rather than the staged file `mtime_ns`. Re-downloading unchanged bytes

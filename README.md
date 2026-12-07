@@ -139,15 +139,22 @@ one. The full list is in
 | `experiment` | Experiment to use when `--experiment` is omitted | none |
 | `[env].tracking_uri` | MLflow store: a SQLite path or an HTTP server URL | `sqlite:///mlflow.db` |
 | `[env].artifact_uri` | Artifact destination: `mlflow://` or `s3://<bucket>[/<prefix>]`. `mlflow://` uses `tracking_uri` for the server | `mlflow://` |
-| `[source].default` | Dataset backend when `--source-backend` is omitted: `local` or `modal` | `local` |
-| `[source.local].base_dir` | Directory that local dataset names resolve under | `./data` |
-| `[source.s3]` | S3-compatible `endpoint_url`, `region`, `path_style`, and dataset `staging_dir` for `s3://` artifacts and datasets | none |
-| `[source.modal].volume` | Modal volume for dataset names. Must match `[runtime.modal].staged_volume` | none |
+| `[source].default` | Backend for bare dataset names and data-app default: `local` or `modal` | `local` |
+| `[source.local].base_dir` | Directory that local dataset names resolve under. Read only when a local source is selected | `./data` |
+| `[source.s3]` | S3-compatible `endpoint_url`, `region`, `path_style`, and dataset `staging_dir` for `s3://` artifacts and datasets. Read only for an `s3://` loc or artifact URI | none |
+| `[source.modal].volume` | Modal volume for `modal:` sources. Read only when a Modal source is selected. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
 | `[image]` | Build context inputs for `neurogen image export`: base image, Python version, platform, torch pin, apt packages, requirements, env, and labels. It is independent of `[runtime.modal]` | none |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 | `--settings` (root option) | Machine settings document: a path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. It replaces the project `config.toml` | project `config.toml` |
+
+Source sections are lazy. A bare dataset name uses `[source].default`;
+`local:<name>`, `modal:<name>`, and `modal://<volume>/<name>` override it, and
+`s3://<bucket>[/<prefix>]` selects S3 staging. Only the selected section is
+read, so an S3 dataset does not need `[source.local].base_dir` to exist. Run
+`neurogen source list` to inspect the definitions and
+`neurogen source check <loc>` to see where one dataset lands.
 
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
 tracking, `mlflow://` for artifacts, and no Modal section. A Modal run
@@ -176,6 +183,7 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | `eval` | Evaluate a run over sliding time windows, or once over the validation split |
 | `tune` | Run a grid sweep from the project's sweep spec |
 | `cache` | List, build, and remove the shared dataset cache |
+| `source` | List configured sources or check where one dataset loc resolves |
 | `deploy` | Build the framework and project wheels and deploy the project Modal app |
 | `image` | Write a portable Docker build context and manifest for the project |
 

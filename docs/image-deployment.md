@@ -39,8 +39,10 @@ name under the project root.
 Because the snapshot is the project tree, it normally includes the project
 `config.toml` and its instance configs. Those files are copied verbatim.
 Absolute host paths in `config.toml`, such as a `[source.local]` `base_dir`,
-point at the host and do not exist in the container. Use relative paths, a
-remote URI, or pass the machine settings with `--settings` at run time instead.
+point at the host and do not exist in the container. The local section is read
+only when a local source is selected, so use a `modal:` or `s3://` dataset loc
+in the container, a relative path, or pass machine settings with `--settings`
+at run time instead.
 
 ## Build and push
 

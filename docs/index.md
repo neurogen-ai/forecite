@@ -29,6 +29,7 @@ serverless GPUs.
      generic Engine, with optional early stopping
    - `tune` - grid sweeps over experiment config values
    - `cache` - list, build, and remove dataset IPC caches
+   - `source` - list configured sources and check one dataset loc
    - `image` - write a portable Docker build context
 3. The Engine (`src/neurogen/training/engine.py`) runs the epoch/batch loop,
    calling into trackers, artifact processors, and callbacks.
@@ -73,7 +74,7 @@ experiment module at that dataset name. See
 | tracker | The object that buffers step outputs and computes an epoch's metrics. |
 | Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and artifact processors. |
 | runtime | The backend that executes a job, either in the local process or in a Modal container. |
-| source | A handle that resolves a dataset name to a path the current process can read. |
+| source | A backend-specific handler (local, Modal, or S3) that resolves a dataset loc to a path the current process can read. |
 | staged dataset | A dataset written to the source location and ready for a run. |
 | IPC cache | Per-column Arrow IPC files that a dataset reuses instead of rescanning the source. |
 | checkpoint | The model, optimizer, scheduler, and RNG state saved at an epoch boundary. |
@@ -85,7 +86,7 @@ experiment module at that dataset name. See
 
 ## Layout
 
-- `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, init, deploy, image)
+- `src/neurogen/apps/` - Typer CLI apps (train, eval, preprocess, describe, engineer, tune, cache, source, init, deploy, image)
 - `src/neurogen/builders/` - factory helpers for progress bars and run components
 - `src/neurogen/config/` - Pydantic schemas, env/runtime config, loader, and the shipped default experiment configs
 - `src/neurogen/data/`
