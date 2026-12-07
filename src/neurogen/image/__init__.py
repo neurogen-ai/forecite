@@ -60,6 +60,11 @@ from neurogen.image.plan import (
     validate_image_config,
 )
 from neurogen.image.resolve import MISSING_PROJECT, resolve_image_plan
+from neurogen.image.source import (
+    DEFAULT_EXCLUDES,
+    ProjectSnapshot,
+    snapshot_project,
+)
 from neurogen.image.wheels import (
     WheelMetadata,
     build_wheel,
@@ -73,6 +78,7 @@ from neurogen.image.wheels import (
 __all__ = [
     "BUILTIN_APP_NAME",
     "CONTEXT_DIR",
+    "DEFAULT_EXCLUDES",
     "DEFAULT_PLATFORM",
     "DOCKERIGNORE",
     "FRAMEWORK_VERSION_ENV",
@@ -87,6 +93,7 @@ __all__ = [
     "MISSING_PROJECT",
     "ProjectManifest",
     "PROJECT_MARKER_NAME",
+    "ProjectSnapshot",
     "ProjectSource",
     "ProjectWheels",
     "RequirementSource",
@@ -118,6 +125,7 @@ __all__ = [
     "requirement_name",
     "resolve_app_name",
     "resolve_image_plan",
+    "snapshot_project",
     "stage_project_wheel",
     "torch_pin",
     "validate_image_config",
