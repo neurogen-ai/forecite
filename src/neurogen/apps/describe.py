@@ -6,8 +6,7 @@ from pathlib import Path
 
 import typer
 
-from neurogen.apps.source_args import (
-    build_source_backend_from_cli,
+from neurogen.apps.source_options import (
     source_backend_arg,
     source_base_dir_arg,
     source_opt_arg,
@@ -94,26 +93,30 @@ def main(
         },
     )
 
-    source_backend_obj = build_source_backend_from_cli(
-        env=env,
-        source_backend=source_backend,
-        source_opts=source_opts,
-        source_base_dir=source_base_dir,
-        source_volume=source_volume,
-    )
+    from neurogen.data.sources import SourceConfigError, build_source_from_cli
+
+    try:
+        source = build_source_from_cli(
+            env,
+            loc=dataset,
+            source_backend=source_backend,
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=source_volume,
+        )
+    except SourceConfigError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     if runtime_name is None:
         runtime_name = env.runtime.get("default", "local")
     runtime = build_runtime(runtime_name, env)
 
     supported = getattr(runtime, "supported_source_backends", {"local"})
-    if source_backend_obj.name not in supported:
+    if source.backend not in supported:
         raise typer.BadParameter(
             f"Runtime {runtime_name!r} does not support source backend "
-            f"{source_backend_obj.name!r}"
+            f"{source.backend!r}"
         )
-
-    source = source_backend_obj.get_source(dataset)
 
     job = DescribeJob(
         source=source,

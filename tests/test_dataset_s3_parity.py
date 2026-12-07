@@ -1,6 +1,6 @@
 """An S3-staged dataset builds the same frame as the equivalent local one.
 
-The staged source is just a local directory after ``get_source`` returns, so
+The staged source is just a local directory after ``resolve`` returns, so
 row order and IPC cache content must be identical to reading the same parquet
 files directly. Staging adds no ordering or schema change of its own.
 """
@@ -107,15 +107,18 @@ def test_staged_and_local_rows_and_ipc_content_match(
         }
     )
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
-    backend = s3_module.S3SourceBackend(
-        {
+    backend = s3_module.S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={
             "endpoint_url": "https://objects.example.invalid",
             "staging_dir": str(tmp_path / "staging"),
             "client": fake,
             "max_workers": 1,
-        }
+        },
     )
-    staged_source = backend.get_source("s3://bucket/prefix")
+    backend.resolve()
+    staged_source = backend
     local_source = LocalDataSource(base_dir=local_root, name="my-dataset")
 
     local = TextSequenceDataset(config=_config("local"), source=local_source)

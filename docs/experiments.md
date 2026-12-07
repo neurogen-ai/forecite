@@ -56,16 +56,20 @@ Runtime concerns stay out of the module where possible. `build()` receives:
 - `Env` - tracking URI, artifact URI (`mlflow://` or
   `s3://<bucket>[/<prefix>]`), and source config
 
-Dataset resolution also arrives through `env.source`, but the dataset `loc`
-wins over `[source].default`. Call
+Dataset resolution also arrives through `env.source`. Call
 `resolve_dataset_source(loc, env, max_workers=..., retries=...,
-disk_reserve=...)` from `neurogen.data.sources`: a bare name or
-`local:<name>` resolves under `[source.local].base_dir`, and
-`s3://<bucket>[/<prefix>]` stages the remote prefix. The dataset *loc* stays in
-the experiment config. Per-run staging tuning (`max_workers`, `retries`,
+disk_reserve=...)` from `neurogen.data.sources`. A bare name follows
+`[source].default`; use `local:<name>`, `modal:<name>`, or
+`modal://<volume>/<name>` to select a backend explicitly, and
+`s3://<bucket>[/<prefix>]` to stage the remote prefix. The dataset *loc* stays
+in the experiment config. Per-run staging tuning (`max_workers`, `retries`,
 `disk_reserve`) is a run parameter there too, logged with the run; it is not a
-machine setting. `build_default_source_backend(env)` remains the selector for
-non-dataset data-pipeline apps.
+machine setting.
+
+Only the selected source section is read. An experiment whose loc is `s3://...`
+does not care whether `[source.local].base_dir` exists, and a `modal:` loc does
+not need `[source.s3]` transport settings. Resolution errors name the selected
+backend, config section, and resolved path so a bad loc is easy to spot.
 
 Code: src/neurogen/config/experiment.py, src/neurogen/config/env.py
 
@@ -111,7 +115,7 @@ targets `autocast_dtype` independently of the compute `dtype`.
 ```python
 # Instance config: <package>/config/my_experiment.py
 experiment_name = "My-experiment-v1"
-dataset_loc = "my-dataset"  # or "s3://<bucket>/<prefix>"
+dataset_loc = "my-dataset"  # bare name follows [source].default; also local:, modal:, or s3://
 
 # Experiment module: <package>/experiments/my_experiment.py
 from <package>.config.my_experiment import *

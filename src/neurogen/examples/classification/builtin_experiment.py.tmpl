@@ -105,9 +105,18 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
     """Build the builtin-only classification experiment."""
     device = runtime.device
     dtype = NUMERICS.torch_dtype
-    source = resolve_dataset_source(
+    train_source = resolve_dataset_source(
         str(base_dataset_kwargs["loc"]),
         env,
+        dataset="train",
+        max_workers=STAGING_MAX_WORKERS,
+        retries=STAGING_RETRIES,
+        disk_reserve=STAGING_DISK_RESERVE,
+    )
+    val_source = resolve_dataset_source(
+        str(base_dataset_kwargs["loc"]),
+        env,
+        dataset="val",
         max_workers=STAGING_MAX_WORKERS,
         retries=STAGING_RETRIES,
         disk_reserve=STAGING_DISK_RESERVE,
@@ -115,11 +124,11 @@ def build(runtime: RunContext, env: Env) -> Experiment[TokenBatch]:
 
     train_dataset = TextScalarDataset(
         config=_dataset_config(split="train"),
-        source=source,
+        source=train_source,
     )
     val_dataset = TextScalarDataset(
         config=_dataset_config(split="val"),
-        source=source,
+        source=val_source,
     )
 
     model = TransformerClass(MODEL_CONFIG, device=device, dtype=dtype)

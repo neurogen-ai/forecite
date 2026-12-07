@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from neurogen.data.sources.base import DataSource
@@ -49,8 +48,6 @@ class Runtime(Protocol):
 
     @property
     def supported_source_backends(self) -> set[str]: ...
-
-    def get_source(self, root: str | Path, name: str) -> DataSource: ...
 
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
         """Build an embedder from a ``<scheme>:<name>`` reference."""

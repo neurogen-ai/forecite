@@ -55,8 +55,8 @@ class _MatrixStubRuntime:
 
 def _read_output(result: LocalDataSource) -> pl.DataFrame:
     """Read the partition parquet(s) the pipeline wrote (UUID filenames)."""
-    files = sorted(result.resolve().glob("*.parquet"))
-    assert files, f"no parquet output in {result.resolve()}"
+    files = sorted(result.resolve_output().glob("*.parquet"))
+    assert files, f"no parquet output in {result.resolve_output()}"
     return pl.read_parquet(files)
 
 
@@ -134,7 +134,7 @@ def test_run_preprocess_pipeline_non_hf_scheme_skips_wrapping(fixture_dirs) -> N
     df = _read_output(result)
     assert df.schema["text_embedding"] == pl.Array(pl.Float32, 4)
     # The full scheme-prefixed reference must survive into metadata.json.
-    metadata = json.loads((result.resolve() / "metadata.json").read_text())
+    metadata = json.loads((result.resolve_output() / "metadata.json").read_text())
     assert metadata["embedder"] == "local:rhlm-small"
 
 

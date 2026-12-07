@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from neurogen.builders import build_eval_example_progress, build_progress_bars
@@ -36,12 +35,6 @@ class LocalRuntime:
             from neurogen.data.preprocess.models import register_models
 
             register_models(models)
-
-    def get_source(self, root: str | Path, name: str) -> DataSource:
-        # No existence check: output sources do not exist until written.
-        from neurogen.data.sources.local import LocalDataSource
-
-        return LocalDataSource(base_dir=Path(root), name=name)
 
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
         """Build an embedder from a ``<scheme>:<name>`` reference."""

@@ -81,15 +81,22 @@ class FakeS3:
 
 
 def _backend(tmp_path: Path, fake: FakeS3, **tuning: object):
-    return s3_module.S3SourceBackend(
-        {
+    return s3_module.S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={
             "endpoint_url": "https://objects.example.invalid",
             "staging_dir": str(tmp_path / "staging"),
             "client": fake,
             "max_workers": 1,
             **tuning,
-        }
+        },
     )
+
+
+def _resolve(handler: s3_module.S3SourceHandler) -> s3_module.S3SourceHandler:
+    handler.resolve()
+    return handler
 
 
 def _manifest(path: Path) -> dict[str, object]:
@@ -129,7 +136,7 @@ def test_manifest_records_the_remote_identity(
     fake = FakeS3({"prefix/nested/a.parquet": b"abc"})
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
 
-    source = _backend(tmp_path, fake).get_source("s3://bucket/prefix")
+    source = _resolve(_backend(tmp_path, fake))
 
     raw = _manifest(source.resolve())
     assert raw["bucket"] == "bucket"
@@ -157,7 +164,7 @@ def test_disk_preflight_names_required_and_available_bytes(
     backend = _backend(tmp_path, fake, disk_reserve="1 GiB")
 
     with pytest.raises(OSError) as exc_info:
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     message = str(exc_info.value)
     assert "required 3 bytes" in message
@@ -173,7 +180,7 @@ def test_failed_stage_preserves_every_previous_file_and_manifest(
     )
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     manifest_before = (first.resolve() / "manifest.json").read_bytes()
 
     fake.objects["prefix/a.parquet"] = b"new-a"
@@ -183,7 +190,7 @@ def test_failed_stage_preserves_every_previous_file_and_manifest(
     fake.failures["prefix/b.parquet"] = [OSError("connection reset")] * 10
 
     with pytest.raises(OSError):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     # Both object downloads happen before any rename, so the failed stage
     # leaves the entire previous complete cache untouched.
@@ -201,11 +208,11 @@ def test_resume_downloads_only_the_missing_file(
     )
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     (first.resolve() / "b.parquet").unlink()
     fake.get_calls.clear()
 
-    second = backend.get_source("s3://bucket/prefix")
+    second = _resolve(backend)
 
     assert fake.get_calls == ["prefix/b.parquet"]
     assert (second.resolve() / "b.parquet").read_bytes() == b"b"
@@ -219,12 +226,12 @@ def test_stage_cleans_stale_temp_and_deleted_remote_files(
     )
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     stale_part = first.resolve() / "a.parquet.part"
     stale_part.write_bytes(b"partial")
 
     del fake.objects["prefix/b.parquet"]
-    second = backend.get_source("s3://bucket/prefix")
+    second = _resolve(backend)
 
     assert not stale_part.exists()
     assert not (second.resolve() / "b.parquet").exists()
@@ -239,7 +246,7 @@ def test_partial_manifest_resumes_from_its_complete_entries(
     fake = FakeS3({"prefix/a.parquet": b"a"})
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
 
     # A previous partial manifest has one complete object and one incomplete
     # entry that has no file yet. The complete one must not be downloaded.
@@ -267,7 +274,7 @@ def test_partial_manifest_resumes_from_its_complete_entries(
     fake.etags["prefix/c.parquet"] = _md5(b"c")
     fake.get_calls.clear()
 
-    second = backend.get_source("s3://bucket/prefix")
+    second = _resolve(backend)
 
     assert fake.get_calls == ["prefix/c.parquet"]
     assert [entry.key for entry in second.manifest.objects] == [
@@ -285,13 +292,13 @@ def test_multipart_etag_is_accepted_and_checked(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
     assert source.manifest.objects[0].etag == multipart
 
     fake.objects["prefix/a.parquet"] = b"changed body"
     fake.response_etags["prefix/a.parquet"] = f"{_md5(b'other')}-2"
     with pytest.raises(RuntimeError, match="ETag"):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
 
 def test_downloaded_size_mismatch_aborts(
@@ -310,4 +317,4 @@ def test_downloaded_size_mismatch_aborts(
     fake.get_object = wrong_length  # type: ignore[method-assign]
 
     with pytest.raises(RuntimeError, match="ContentLength"):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)

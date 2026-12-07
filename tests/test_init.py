@@ -552,21 +552,12 @@ def test_generated_experiment_resolves_its_configured_dataset_loc(
     from types import SimpleNamespace
 
     from neurogen.config.env import Env
-    from neurogen.data.sources import LocalDataSource
-    from neurogen.data.sources.s3 import S3SourceBackend
+    from neurogen.data.sources import LocalSourceHandler, S3SourceHandler
 
     _init(tmp_path, "demo", monkeypatch=monkeypatch)
     root = tmp_path / "demo"
     _clean_demo_modules()
     monkeypatch.syspath_prepend(str(root))
-    sentinel = object()
-    s3_names: list[str] = []
-
-    def fake_s3_get_source(self: S3SourceBackend, name: str) -> object:
-        s3_names.append(name)
-        return sentinel
-
-    monkeypatch.setattr(S3SourceBackend, "get_source", fake_s3_get_source)
     try:
         importlib.import_module("demo")
         experiment = importlib.import_module(module_name)
@@ -623,24 +614,35 @@ def test_generated_experiment_resolves_its_configured_dataset_loc(
             (
                 loc,
                 {
+                    "dataset": "train",
                     "max_workers": 4,
                     "retries": 3,
                     "disk_reserve": "10 GiB",
                 },
-            )
+            ),
+            (
+                loc,
+                {
+                    "dataset": "val",
+                    "max_workers": 4,
+                    "retries": 3,
+                    "disk_reserve": "10 GiB",
+                },
+            ),
         ]
         assert experiment.STAGING_MAX_WORKERS == 4
         assert experiment.STAGING_RETRIES == 3
         assert experiment.STAGING_DISK_RESERVE == "10 GiB"
         assert len(dataset_sources) == 2
         if loc.startswith("s3://"):
-            assert s3_names == [loc]
-            assert dataset_sources == [sentinel, sentinel]
+            for source, dataset in zip(dataset_sources, ("train", "val")):
+                assert isinstance(source, S3SourceHandler)
+                assert source.loc == loc
+                assert source.dataset == dataset
         else:
-            assert s3_names == []
-            # The bare name stays local under ``[source.local].base_dir``.
+            # A bare name follows [source].default, which is local here.
             for source in dataset_sources:
-                assert isinstance(source, LocalDataSource)
+                assert isinstance(source, LocalSourceHandler)
                 assert source.resolve() == root / "data" / "example"
     finally:
         _clean_demo_modules()

@@ -206,7 +206,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     os.environ["POLARS_MAX_THREADS"] = f"{job.max_threads}"
 
     source_path = job.origin.resolve()
-    destination_path = job.destination.resolve()
+    destination_path = job.destination.resolve_output()
     os.makedirs(destination_path, exist_ok=True)
     logger.info(f"Preprocessing {source_path} -> {destination_path}")
     # Sorted for a stable scan order across runs (glob order is not guaranteed).

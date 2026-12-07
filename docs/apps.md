@@ -16,7 +16,8 @@ Code: src/neurogen/apps/, src/neurogen/cli.py
 
 The data-pipeline apps (preprocess, describe, engineer) accept source/env flags:
 
-- `--source-backend` - `local` (default) or `modal`; defaults to `[source].default`
+- `--source-backend` - force `local` or `modal` for a bare loc; a loc with its
+  own scheme wins. S3 is dataset-only, and the data apps reject it.
 - `--source-opt key=value` - backend option overrides, repeatable; dotted keys nest
 - `--source-base-dir` / `--source-volume` - shortcuts for local/modal backends
 - `--tracking-uri`, `--artifact-uri` - override MLflow and artifact settings
@@ -30,14 +31,19 @@ merging with it. `--tracking-uri` or `MLFLOW_TRACKING_URI` is resolved first; an
 
 `train` and `eval` do not take source flags. An experiment resolves its
 dataset location from the dataset `loc` in its config through
-`resolve_dataset_source`: a bare name or `local:<name>` reads
-`[source.local].base_dir`, while `s3://<bucket>[/<prefix>]` stages the remote
-prefix. `[source].default` chooses the backend only for the non-dataset
-data-pipeline apps; it does not override a dataset `loc`. The dataset name and
-location live in the experiment config; the local root and S3 transport
-identity live in the environment.
+`resolve_dataset_source`. A bare name follows `[source].default`; `local:<name>`,
+`modal:<name>`, and `modal://<volume>/<name>` select those backends explicitly;
+`s3://<bucket>[/<prefix>]` stages the remote prefix. The dataset name and
+location stay in the experiment config; the source definitions and transport
+identity stay in the environment.
 
-Code: src/neurogen/apps/source_args.py, src/neurogen/config/env.py
+The resolver reads only the section for the selected backend. An `s3://` loc
+does not require `[source.local].base_dir` to exist, and a `modal:` loc does not
+require S3 transport settings. This is what makes source switching safe across
+a workstation and a Modal container.
+
+Code: src/neurogen/data/sources/resolver.py, src/neurogen/apps/source_options.py,
+src/neurogen/config/env.py
 
 ## Defaults
 
@@ -852,7 +858,9 @@ message is quoted from the code that writes it.
 | `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
 | `Artifact URI '<uri>' requires [source.s3].endpoint_url in machine settings` | Eval resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
 | `s3:// artifact_uri requires [source.s3].endpoint_url in machine settings` | A builtin experiment resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
-| `S3 dataset source requires [source.s3].endpoint_url in machine settings` | A dataset `loc` uses `s3://` without the S3 transport section. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
+| `Source resolution failed.` with `reason: endpoint_url is required for an s3:// source` | A dataset `loc` uses `s3://` without `[source.s3]` transport settings. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
+| `Source resolution failed.` with `reason: base_dir is missing or empty` | A local source was selected and `[source.local].base_dir` is unset. | Set `[source.local].base_dir`, or select a `modal:` or `s3://` loc so the local section is not used. |
+| `Source resolution failed.` with `reason: dataset directory does not exist` | The selected backend resolved, but the dataset is absent at that path. | Inspect the reported resolved path, then stage or preprocess the dataset there. |
 | `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |
 | `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |

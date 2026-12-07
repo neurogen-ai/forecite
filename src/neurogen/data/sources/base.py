@@ -1,41 +1,161 @@
+"""Common source-handler contract and shared error formatting.
+
+A source handler is a lazy, backend-specific description of where a dataset
+lives. It owns dataset input and output paths, not artifact transport.
+Constructing one never touches another backend's config; ``resolve()`` is the
+single place that validates the selected backend and returns the local dataset
+path. Input resolution acquires the data. Output resolution only names the path
+the ETL pipeline writes. S3 dataset upload is not implemented yet. Artifact and
+checkpoint uploads belong to the artifact processors and never go through this
+module.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 
-@runtime_checkable
-class DataSource(Protocol):
-    """Backend-specific handle that resolves to a path usable by the local process.
+class SourceConfigError(ValueError):
+    """The selected source section is missing or invalid."""
 
-    For local files this is simply ``base_dir / name``. For Modal it is the
-    in-container mount point. Callers that need to read should validate
-    existence themselves; ``resolve`` only returns the location.
+
+class SourceNotFoundError(FileNotFoundError):
+    """The selected source resolved, but the data or mount is not present."""
+
+
+def _validation_reason(exc: ValidationError) -> str:
+    """One concise line from a Pydantic config validation failure."""
+    error = exc.errors()[0]
+    location = ".".join(str(part) for part in error.get("loc", ()))
+    message = str(error.get("msg", "invalid value"))
+    return f"{location}: {message}" if location else message
+
+
+class SourceConfig(BaseModel):
+    """Base for typed source-section config objects."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def source_error_message(
+    *,
+    backend: str,
+    loc: str,
+    name: str,
+    config_section: str,
+    reason: str,
+    dataset: str | None = None,
+    resolved_path: Path | None = None,
+    hint: str | None = None,
+) -> str:
+    """Canonical multi-line source error shared by every backend."""
+    lines = [
+        "Source resolution failed.",
+        f"loc: {loc!r}",
+        f"backend: {backend}",
+        f"config: {config_section}",
+    ]
+    if dataset:
+        lines.append(f"dataset: {dataset!r}")
+    if name:
+        lines.append(f"name: {name!r}")
+    if resolved_path is not None:
+        lines.append(f"resolved path: {resolved_path}")
+    lines.append(f"reason: {reason}")
+    if hint:
+        lines.append(f"hint: {hint}")
+    return "\n".join(lines)
+
+
+class SourceHandler(ABC):
+    """A dataset source or destination that resolves to a local path.
+
+    ``resolve()`` acquires and validates input data. ``resolve_output()``
+    returns the local path an ETL pipeline writes. Artifact processors own
+    artifact transport and are a separate concern.
     """
 
-    @property
-    def backend(self) -> str: ...
+    backend: str
+    config_section: str
+    config_type: type[SourceConfig]
 
-    def resolve(self) -> Path: ...
+    def __init__(
+        self,
+        *,
+        loc: str,
+        name: str,
+        config: Mapping[str, Any] | SourceConfig | None = None,
+        dataset: str | None = None,
+    ) -> None:
+        self.loc = loc
+        self.name = name
+        self.dataset = dataset
+        if isinstance(config, self.config_type):
+            self.config = config
+        else:
+            try:
+                self.config = self.config_type.model_validate(config or {})
+            except ValidationError as exc:
+                raise self.config_error(_validation_reason(exc)) from exc
+
+    def config_error(
+        self,
+        reason: str,
+        *,
+        hint: str | None = None,
+        resolved_path: Path | None = None,
+    ) -> SourceConfigError:
+        """Build a canonical error for the selected source."""
+        return SourceConfigError(
+            source_error_message(
+                backend=self.backend,
+                loc=self.loc,
+                name=self.name,
+                dataset=self.dataset,
+                config_section=self.config_section,
+                resolved_path=resolved_path,
+                reason=reason,
+                hint=hint,
+            )
+        )
+
+    @abstractmethod
+    def resolve(self) -> Path:
+        """Validate this source and return the local path holding its data."""
+
+    def resolve_output(self) -> Path:
+        """Return a local output path for this dataset destination."""
+        raise NotImplementedError(
+            f"{self.backend} dataset output is not implemented"
+        )
+
+    def source_identity(self) -> Mapping[Path, object] | None:
+        """Optional identity map used by the dataset IPC cache stamp."""
+        return None
+
+    def describe(self) -> dict[str, object]:
+        """Stable source description for diagnostics and the ``source`` app."""
+        return {
+            "backend": self.backend,
+            "loc": self.loc,
+            "name": self.name,
+            "dataset": self.dataset,
+            "config_section": self.config_section,
+        }
 
 
-@runtime_checkable
-class SourceBackend(Protocol):
-    """Factory for :class:`DataSource` instances of a particular backend."""
-
-    name: str
-
-    def __init__(self, config: dict[str, Any]) -> None: ...
-
-    def get_source(self, name: str) -> DataSource: ...
+# The public API name used by dataset and pipeline type hints predates the
+# handler split. It now names the abstract handler.
+DataSource = SourceHandler
 
 
-def source_remote_identity(
-    source: DataSource,
+def get_source_identity(
+    source: SourceHandler,
 ) -> Mapping[Path, object] | None:
-    """Optional per-source remote identity mapping for the IPC cache stamp.
-
-    Only a staged remote source implements ``remote_identity()``; local and
-    Modal sources return ``None`` and the stamp keeps the mtime fallback.
-    """
-    getter = getattr(source, "remote_identity", None)
-    return getter() if callable(getter) else None
+    """Source identity mapping for a staged source, or ``None``."""
+    return source.source_identity()

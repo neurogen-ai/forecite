@@ -61,7 +61,7 @@ from neurogen.data.formaters.scalar import (
     ThresholdTargetFormater,
     cast_scalar_target,
 )
-from neurogen.data.sources import DataSource, source_remote_identity
+from neurogen.data.sources import DataSource, get_source_identity
 from neurogen.data.tokenisers import load_tokenizer
 from neurogen.utils import component
 from neurogen.utils.logging import setup_logger
@@ -315,7 +315,7 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
                 name=self.name,
                 dataset_class=type(self).__name__,
                 source=source_stamp(
-                    files, remote_identity=source_remote_identity(source)
+                    files, remote_identity=get_source_identity(source)
                 ),
             ),
             auto_remove=config.auto_remove,

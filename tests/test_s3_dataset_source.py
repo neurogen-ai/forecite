@@ -17,7 +17,7 @@ import pytest
 from botocore import exceptions as botocore_exceptions
 
 from neurogen.config.env import Env
-from neurogen.data.sources import S3DatasetSource, resolve_dataset_source
+from neurogen.data.sources import S3SourceHandler, resolve_dataset_source
 from neurogen.data.sources import s3 as s3_module
 
 
@@ -107,20 +107,29 @@ def _env(tmp_path: Path) -> Env:
 
 def _backend(
     tmp_path: Path, fake: FakeS3, **tuning: object
-) -> s3_module.S3SourceBackend:
-    return s3_module.S3SourceBackend(
-        {
+) -> s3_module.S3SourceHandler:
+    return s3_module.S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={
             "endpoint_url": "https://objects.example.invalid",
             "staging_dir": str(tmp_path / "staging"),
             "client": fake,
             **tuning,
-        }
+        },
     )
 
 
-def test_s3_backend_is_registered_with_constructor_tuning(tmp_path: Path) -> None:
-    backend = s3_module.S3SourceBackend(
-        {
+def _resolve(handler: s3_module.S3SourceHandler) -> s3_module.S3SourceHandler:
+    handler.resolve()
+    return handler
+
+
+def test_s3_handler_takes_constructor_tuning(tmp_path: Path) -> None:
+    backend = s3_module.S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={
             "endpoint_url": "https://objects.example.invalid",
             "region": "auto",
             "path_style": False,
@@ -128,20 +137,24 @@ def test_s3_backend_is_registered_with_constructor_tuning(tmp_path: Path) -> Non
             "max_workers": 2,
             "retries": 1,
             "disk_reserve": "1 MiB",
-        }
+        },
     )
 
-    assert backend.name == "s3"
-    assert backend.region == "auto"
-    assert backend.path_style is False
-    assert backend.max_workers == 2
-    assert backend.retries == 1
-    assert backend.disk_reserve == 1024**2
+    assert backend.backend == "s3"
+    assert backend.config.region == "auto"
+    assert backend.config.path_style is False
+    assert backend.config.max_workers == 2
+    assert backend.config.retries == 1
+    assert backend.config.disk_reserve == 1024**2
 
 
-def test_s3_backend_requires_transport_endpoint() -> None:
+def test_s3_handler_requires_transport_endpoint() -> None:
     with pytest.raises(ValueError, match=r"\[source\.s3\]\.endpoint_url"):
-        s3_module.S3SourceBackend({})
+        s3_module.S3SourceHandler(
+            loc="s3://bucket/prefix",
+            name="prefix",
+            config={},
+        )
 
 
 def test_listing_is_sorted_and_includes_nested_prefixes(
@@ -157,9 +170,9 @@ def test_listing_is_sorted_and_includes_nested_prefixes(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake, max_workers=1)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
 
-    assert isinstance(source, S3DatasetSource)
+    assert isinstance(source, S3SourceHandler)
     assert [entry.key for entry in source.manifest.objects] == [
         "prefix/nested/a.parquet",
         "prefix/z.parquet",
@@ -184,7 +197,7 @@ def test_downloads_are_renamed_from_temporary_files(
 
     monkeypatch.setattr(s3_module.os, "replace", tracking_replace)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
 
     part_replaces = [
         (src, dst) for src, dst in replacements if src.endswith(".part")
@@ -205,8 +218,8 @@ def test_unchanged_objects_are_skipped(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
 
-    first = backend.get_source("s3://bucket/prefix")
-    second = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
+    second = _resolve(backend)
 
     assert fake.get_calls == ["prefix/a.parquet"]
     assert first.manifest.identities() == second.manifest.identities()
@@ -219,10 +232,10 @@ def test_changed_etag_invalidates_and_redownloads(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
 
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     fake.objects["prefix/a.parquet"] = b"two"
     fake.etags["prefix/a.parquet"] = _md5(b"two")
-    second = backend.get_source("s3://bucket/prefix")
+    second = _resolve(_backend(tmp_path, fake))
 
     assert fake.get_calls == ["prefix/a.parquet", "prefix/a.parquet"]
     assert (
@@ -238,10 +251,10 @@ def test_changed_size_invalidates_and_redownloads(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
 
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     fake.objects["prefix/a.parquet"] = b"longer"
     fake.etags["prefix/a.parquet"] = _md5(b"longer")
-    second = backend.get_source("s3://bucket/prefix")
+    second = _resolve(_backend(tmp_path, fake))
 
     assert fake.get_calls == ["prefix/a.parquet", "prefix/a.parquet"]
     assert first.manifest.objects[0].size != second.manifest.objects[0].size
@@ -256,7 +269,7 @@ def test_missing_object_fails_with_its_s3_location(
     backend = _backend(tmp_path, fake, max_workers=1, retries=3)
 
     with pytest.raises(FileNotFoundError, match="prefix/b.parquet"):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
 
 _TRANSPORT_ERRORS = [
@@ -302,7 +315,7 @@ def test_botocore_transport_listing_errors_retry_with_configured_count(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake, retries=2)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
 
     assert (source.resolve() / "a.parquet").read_bytes() == b"a"
     assert len(fake.list_calls) == 3
@@ -317,7 +330,7 @@ def test_botocore_transport_download_errors_retry_with_configured_count(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake, retries=2)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
 
     assert (source.resolve() / "a.parquet").read_bytes() == b"a"
     assert len(fake.get_calls) == 3
@@ -335,7 +348,7 @@ def test_exhausted_botocore_retries_reraise_the_original_error(
     backend = _backend(tmp_path, fake, retries=2)
 
     with pytest.raises(type(error)) as exc_info:
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     assert exc_info.value is error
     assert len(fake.get_calls) == 3
@@ -357,7 +370,7 @@ def test_access_denied_client_error_is_not_retried(
     backend = _backend(tmp_path, fake, retries=3)
 
     with pytest.raises(botocore_exceptions.ClientError) as exc_info:
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     assert exc_info.value is error
     assert len(fake.list_calls) == 1
@@ -373,7 +386,7 @@ def test_local_disk_full_error_is_not_retried(
     backend = _backend(tmp_path, fake, retries=3)
 
     with pytest.raises(OSError) as exc_info:
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     assert exc_info.value is error
     assert len(fake.get_calls) == 1
@@ -390,7 +403,7 @@ def test_transient_download_errors_retry_then_succeed(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake, retries=2)
 
-    source = backend.get_source("s3://bucket/prefix")
+    source = _resolve(backend)
 
     assert (source.resolve() / "a.parquet").read_bytes() == b"a"
     assert len(fake.get_calls) == 3
@@ -405,7 +418,7 @@ def test_transient_download_errors_are_bounded(
     backend = _backend(tmp_path, fake, retries=2)
 
     with pytest.raises(OSError, match="down"):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     assert len(fake.get_calls) == 3
 
@@ -417,14 +430,14 @@ def test_download_etag_mismatch_aborts_and_keeps_previous_file(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     backend = _backend(tmp_path, fake)
 
-    first = backend.get_source("s3://bucket/prefix")
+    first = _resolve(backend)
     old_manifest = (first.resolve() / "manifest.json").read_text(encoding="utf-8")
 
     fake.objects["prefix/a.parquet"] = b"new"
     fake.etags["prefix/a.parquet"] = _md5(b"new")
     fake.response_etags["prefix/a.parquet"] = _md5(b"different")
     with pytest.raises(RuntimeError, match="ETag"):
-        backend.get_source("s3://bucket/prefix")
+        _resolve(backend)
 
     assert (first.resolve() / "a.parquet").read_bytes() == b"old"
     assert (first.resolve() / "manifest.json").read_text(
@@ -446,7 +459,7 @@ def test_resolver_stages_s3_but_keeps_bare_and_local_names_local(
     bare = resolve_dataset_source("bare", env)
     named = resolve_dataset_source("local:named", env)
 
-    assert isinstance(staged, S3DatasetSource)
+    assert isinstance(staged, S3SourceHandler)
     assert staged.resolve().is_dir()
     assert bare.resolve() == local_root / "bare"
     assert named.resolve() == local_root / "named"
@@ -459,14 +472,36 @@ def test_resolver_scheme_wins_over_a_modal_default(
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
     env = _env(tmp_path)
     env.source["default"] = "modal"
-    (tmp_path / "data" / "bare").mkdir(parents=True)
 
     bare = resolve_dataset_source("bare", env)
+    explicit_local = resolve_dataset_source("local:bare", env)
     staged = resolve_dataset_source("s3://bucket/prefix", env)
 
-    assert not isinstance(bare, S3DatasetSource)
-    assert bare.backend == "local"
-    assert isinstance(staged, S3DatasetSource)
+    assert bare.backend == "modal"
+    assert explicit_local.backend == "local"
+    assert isinstance(staged, S3SourceHandler)
+
+
+def test_resolver_selects_a_named_split_under_the_staged_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeS3(
+        {
+            "prefix/train/a.parquet": b"train",
+            "prefix/val/a.parquet": b"val",
+        }
+    )
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    env = _env(tmp_path)
+
+    train = resolve_dataset_source(
+        "s3://bucket/prefix", env, dataset="train"
+    )
+    val = resolve_dataset_source("s3://bucket/prefix", env, dataset="val")
+
+    assert isinstance(train, S3SourceHandler)
+    assert train.resolve() == tmp_path / "staging" / "bucket" / "prefix" / "train"
+    assert val.resolve() == tmp_path / "staging" / "bucket" / "prefix" / "val"
 
 
 def test_nested_keys_keep_their_relative_layout(
@@ -474,7 +509,7 @@ def test_nested_keys_keep_their_relative_layout(
 ) -> None:
     fake = FakeS3({"prefix/nested/a.parquet": b"x"})
     monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
-    source = _backend(tmp_path, fake).get_source("s3://bucket/prefix")
+    source = _resolve(_backend(tmp_path, fake))
 
     assert source.resolve() / "nested" / "a.parquet" == (
         source.manifest.objects[0].staged_path

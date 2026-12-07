@@ -7,8 +7,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from neurogen.apps.source_args import (
-    build_source_backend_from_cli,
+from neurogen.apps.source_options import (
     source_backend_arg,
     source_base_dir_arg,
     source_opt_arg,
@@ -18,20 +17,49 @@ from neurogen.config.env import load_env_for_ctx
 from neurogen.utils.logging import setup_logger
 
 if TYPE_CHECKING:
-    from neurogen.data.sources import DataSource, SourceBackend
+    from neurogen.data.sources import SourceHandler
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
 app = typer.Typer(pretty_exceptions_enable=False)
 
 
+def _build_source(
+    *,
+    env,
+    loc: str,
+    source_backend: str | None,
+    source_opts: list[str],
+    source_base_dir: Path | None,
+    source_volume: str | None,
+) -> SourceHandler:
+    from neurogen.data.sources import SourceConfigError, build_source_from_cli
+
+    try:
+        return build_source_from_cli(
+            env,
+            loc=loc,
+            source_backend=source_backend,
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=source_volume,
+        )
+    except SourceConfigError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 def _resolve_output_source(
     output_value: str,
     input_path: Path | None,
     input_dataset: str | None,
-    source_backend: SourceBackend,
-) -> DataSource:
-    """Resolve --output as explicit path or dataset name via source backend."""
+    *,
+    env,
+    source_backend: str | None,
+    source_opts: list[str],
+    source_base_dir: Path | None,
+    source_volume: str | None,
+) -> SourceHandler:
+    """Resolve --output as an explicit path or a dataset name."""
     from neurogen.data.sources import LocalDataSource
 
     if not output_value:
@@ -41,13 +69,27 @@ def _resolve_output_source(
                 name=f"{input_path.name}-engineered",
             )
         if input_dataset:
-            return source_backend.get_source(f"{input_dataset}-engineered")
+            return _build_source(
+                env=env,
+                loc=f"{input_dataset}-engineered",
+                source_backend=source_backend,
+                source_opts=source_opts,
+                source_base_dir=source_base_dir,
+                source_volume=source_volume,
+            )
         raise ValueError("Cannot derive output without input_path or input_dataset")
 
     candidate = Path(output_value)
     if candidate.is_absolute() or "/" in output_value:
         return LocalDataSource(base_dir=candidate.parent, name=candidate.name)
-    return source_backend.get_source(output_value)
+    return _build_source(
+        env=env,
+        loc=output_value,
+        source_backend=source_backend,
+        source_opts=source_opts,
+        source_base_dir=source_base_dir,
+        source_volume=source_volume,
+    )
 
 
 @app.callback(invoke_without_command=True)
@@ -123,8 +165,9 @@ def main(
         },
     )
 
-    source_backend_obj = build_source_backend_from_cli(
+    source_backend_obj = _build_source(
         env=env,
+        loc=".",
         source_backend=source_backend,
         source_opts=source_opts,
         source_base_dir=source_base_dir,
@@ -136,24 +179,35 @@ def main(
     runtime = build_runtime(runtime_name, env)
 
     supported = getattr(runtime, "supported_source_backends", {"local"})
-    if source_backend_obj.name not in supported:
+    if source_backend_obj.backend not in supported:
         raise typer.BadParameter(
             f"Runtime {runtime_name!r} does not support source backend "
-            f"{source_backend_obj.name!r}"
+            f"{source_backend_obj.backend!r}"
         )
 
     if input_path:
-        origin: DataSource = LocalDataSource(
+        origin: SourceHandler = LocalDataSource(
             base_dir=input_path.parent, name=input_path.name
         )
     else:
-        origin = source_backend_obj.get_source(input_dataset)
+        origin = _build_source(
+            env=env,
+            loc=input_dataset,
+            source_backend=source_backend,
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=source_volume,
+        )
 
     output = _resolve_output_source(
         output_value=output_path,
         input_path=input_path or None,
         input_dataset=input_dataset or None,
-        source_backend=source_backend_obj,
+        env=env,
+        source_backend=source_backend,
+        source_opts=source_opts,
+        source_base_dir=source_base_dir,
+        source_volume=source_volume,
     )
 
     job = EngineerJob(

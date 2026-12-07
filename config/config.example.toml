@@ -15,22 +15,32 @@ experiment = "rhae"
 tracking_uri = "sqlite:///mlflow.db"
 artifact_uri = "mlflow://"
 
+# Source selection. A bare dataset name uses [source].default; explicit
+# s3://, local:<name>, modal:<name>, and modal://<volume>/<name> locs override
+# it. Only the selected source section is read and validated, so an s3://
+# dataset does not care whether [source.local].base_dir exists.
 [source]
 default = "local"
 
+# Read only when a local source is selected (a bare name with default=local,
+# or an explicit local:<name> loc).
 [source.local]
 base_dir = "/path/to/data"
 
 # S3-compatible artifact and dataset transport. Cloudflare R2 is addressed as
 # s3:// with this endpoint and region, not as a separate r2:// scheme. Choose
 # the artifact destination with [env].artifact_uri; credentials come from the
-# standard AWS environment and instance chain, never from this file.
+# standard AWS environment and instance chain, never from this file. Read only
+# when an s3:// loc or artifact URI is selected. In a Modal container an absent
+# or host-path staging_dir is rewritten to /modal/<staged_volume>/remote.
 [source.s3]
 endpoint_url = "https://<account>.r2.cloudflarestorage.com"
 region = "auto"
 path_style = true
 staging_dir = "/workspace/data-staging"
 
+# Read only for a modal:<name> or modal://<volume>/<name> loc. Must equal
+# [runtime.modal].staged_volume.
 [source.modal]
 volume = "openalex-staged"
 

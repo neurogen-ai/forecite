@@ -85,9 +85,18 @@ def build(
     device = runtime.device
     dtype = NUMERICS.torch_dtype
 
-    source = resolve_dataset_source(
+    train_source = resolve_dataset_source(
         str(base_dataset_kwargs["loc"]),
         env,
+        dataset="train",
+        max_workers=STAGING_MAX_WORKERS,
+        retries=STAGING_RETRIES,
+        disk_reserve=STAGING_DISK_RESERVE,
+    )
+    val_source = resolve_dataset_source(
+        str(base_dataset_kwargs["loc"]),
+        env,
+        dataset="val",
         max_workers=STAGING_MAX_WORKERS,
         retries=STAGING_RETRIES,
         disk_reserve=STAGING_DISK_RESERVE,
@@ -110,8 +119,8 @@ def build(
         filter=VAL_EXAMPLES_FILTER_EXPR,
     )
 
-    train_dataset = TextSequenceDataset(config=train_config, source=source)
-    val_dataset = TextSequenceDataset(config=val_config, source=source)
+    train_dataset = TextSequenceDataset(config=train_config, source=train_source)
+    val_dataset = TextSequenceDataset(config=val_config, source=val_source)
 
     # Per-epoch random subset: draw TRAIN_SAMPLES_PER_EPOCH indices without
     # replacement from the full dataset, reshuffled each epoch. Gives virtual
