@@ -45,7 +45,7 @@ class SourceSpec:
     config_section: str
     config: dict[str, Any]
     dataset: str | None = None
-    require_exists: bool = True
+    purpose: Purpose = "input"
 
 
 def _deep_update(base: dict[str, Any], updates: dict[str, Any]) -> None:
@@ -100,7 +100,6 @@ class SourceResolver:
             raise SourceConfigError("Source loc must be a non-empty string")
         parts = urlsplit(raw)
         scheme = parts.scheme.lower()
-        require_exists = purpose == "input"
         options = dict(source_options or {})
 
         if scheme == "s3":
@@ -128,7 +127,7 @@ class SourceResolver:
                 config_section="[source.s3]",
                 config=config,
                 dataset=dataset,
-                require_exists=require_exists,
+                purpose=purpose,
             )
 
         if scheme == "local":
@@ -151,7 +150,7 @@ class SourceResolver:
                 config_section="[source.local]",
                 config=config,
                 dataset=dataset,
-                require_exists=require_exists,
+                purpose=purpose,
             )
 
         if scheme == "modal":
@@ -186,7 +185,7 @@ class SourceResolver:
                 config_section="[source.modal]",
                 config=config,
                 dataset=dataset,
-                require_exists=require_exists,
+                purpose=purpose,
             )
 
         if scheme and "://" in raw:
@@ -225,7 +224,7 @@ class SourceResolver:
             config_section=f"[source.{selected}]",
             config=config,
             dataset=dataset,
-            require_exists=require_exists,
+            purpose=purpose,
         )
 
     def handler(self, spec: SourceSpec) -> SourceHandler:
@@ -240,7 +239,7 @@ class SourceResolver:
             name=spec.name,
             config=spec.config,
             dataset=spec.dataset,
-            require_exists=spec.require_exists,
+            purpose=spec.purpose,
         )
 
     def resolve(
@@ -290,9 +289,9 @@ def resolve_dataset_source(
     env: "Env",
     *,
     dataset: str | None = None,
-    max_workers: int = S3SourceConfig.max_workers,
-    retries: int = S3SourceConfig.retries,
-    disk_reserve: int | str = S3SourceConfig.disk_reserve,
+    max_workers: int = S3SourceConfig.DEFAULT_MAX_WORKERS,
+    retries: int = S3SourceConfig.DEFAULT_RETRIES,
+    disk_reserve: int | str = S3SourceConfig.DEFAULT_DISK_RESERVE,
 ) -> SourceHandler:
     """Resolve an input dataset loc, keeping experiment staging options."""
     return resolve_source(

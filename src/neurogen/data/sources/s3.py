@@ -12,6 +12,10 @@ cache uses the manifest identity rather than the staged file mtime. Writes are
 transactional per stage: downloads go to temporary files and are only renamed
 into place after every object validates, so a failed stage leaves the previous
 complete files and manifest intact.
+
+Dataset upload is deliberately not implemented here. Artifact and checkpoint
+uploads belong to the artifact processors, which have their own transport and
+identity rules.
 """
 
 from __future__ import annotations
@@ -22,14 +26,16 @@ import os
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from logging import getLogger
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from pydantic import Field, field_validator
+
 from neurogen.data.sources.base import (
+    Purpose,
     SourceConfig,
     SourceConfigError,
     SourceHandler,
@@ -211,111 +217,50 @@ def _last_modified(value: object) -> str | None:
 
 
 
-
-def _config_int(
-    value: object,
-    name: str,
-    *,
-    minimum: int,
-    hint: str,
-) -> int:
-    try:
-        parsed = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
-        raise SourceConfigError(
-            f"{name} must be an integer, got {value!r}", hint=hint
-        ) from exc
-    if parsed < minimum:
-        raise SourceConfigError(
-            f"{name} must be >= {minimum}, got {parsed}", hint=hint
-        )
-    return parsed
-
-
-def _config_bool(value: object, name: str, *, hint: str) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in {"true", "1", "yes", "on"}:
-            return True
-        if lowered in {"false", "0", "no", "off"}:
-            return False
-    raise SourceConfigError(
-        f"{name} must be a boolean, got {value!r}", hint=hint
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
 class S3SourceConfig(SourceConfig):
     """Typed view of ``[source.s3]`` and its staging defaults."""
 
-    endpoint_url: str = ""
+    DEFAULT_MAX_WORKERS: ClassVar[int] = 4
+    DEFAULT_RETRIES: ClassVar[int] = 3
+    DEFAULT_DISK_RESERVE: ClassVar[int] = 10 * 1024**3
+
+    endpoint_url: str = Field(min_length=1)
     region: str = "auto"
     path_style: bool = True
     staging_dir: Path | None = None
-    max_workers: int = 4
-    retries: int = 3
-    disk_reserve: int = 10 * 1024**3
-    client: Any = field(default=None, repr=False, compare=False)
-    client_factory: Any = field(default=None, repr=False, compare=False)
+    max_workers: int = Field(default=DEFAULT_MAX_WORKERS, ge=1)
+    retries: int = Field(default=DEFAULT_RETRIES, ge=0)
+    disk_reserve: int = DEFAULT_DISK_RESERVE
+    client: Any = Field(default=None, exclude=True)
+    client_factory: Any = Field(default=None, exclude=True)
 
-    def __post_init__(self) -> None:
-        endpoint_url = str(self.endpoint_url or "").strip()
-        if not endpoint_url:
-            raise SourceConfigError(
-                "endpoint_url is required for an s3:// source",
-                hint="add [source.s3].endpoint_url to the machine settings",
-            )
-        object.__setattr__(self, "endpoint_url", endpoint_url)
-        object.__setattr__(self, "region", str(self.region or "auto"))
-        object.__setattr__(
-            self,
-            "path_style",
-            _config_bool(
-                self.path_style,
-                "path_style",
-                hint="set [source.s3].path_style to true or false",
-            ),
-        )
-        staging = self.staging_dir
-        object.__setattr__(
-            self,
-            "staging_dir",
-            None
-            if staging is None or str(staging).strip() == ""
-            else Path(str(staging)).expanduser(),
-        )
-        object.__setattr__(
-            self,
-            "max_workers",
-            _config_int(
-                self.max_workers,
-                "max_workers",
-                minimum=1,
-                hint="set [source.s3].max_workers to a positive integer",
-            ),
-        )
-        object.__setattr__(
-            self,
-            "retries",
-            _config_int(
-                self.retries,
-                "retries",
-                minimum=0,
-                hint="set [source.s3].retries to a non-negative integer",
-            ),
-        )
+    @field_validator("endpoint_url")
+    @classmethod
+    def _require_endpoint(cls, value: str) -> str:
+        endpoint = value.strip()
+        if not endpoint:
+            raise ValueError("endpoint_url is required")
+        return endpoint
+
+    @field_validator("region")
+    @classmethod
+    def _default_region(cls, value: str) -> str:
+        return value.strip() or "auto"
+
+    @field_validator("staging_dir", mode="before")
+    @classmethod
+    def _blank_staging_dir(cls, value: object) -> object:
+        if value is None or str(value).strip() == "":
+            return None
+        return value
+
+    @field_validator("disk_reserve", mode="before")
+    @classmethod
+    def _parse_disk_reserve(cls, value: object) -> int:
         from neurogen.data.datasets.staging import parse_byte_size
 
-        try:
-            disk_reserve = parse_byte_size(self.disk_reserve)
-        except (TypeError, ValueError) as exc:
-            raise SourceConfigError(
-                f"disk_reserve must be a byte size, got {self.disk_reserve!r}",
-                hint='set [source.s3].disk_reserve such as "10 GiB"',
-            ) from exc
-        object.__setattr__(self, "disk_reserve", disk_reserve)
+        return parse_byte_size(value)  # type: ignore[arg-type]
+
 
 
 class S3SourceHandler(SourceHandler):
@@ -337,7 +282,7 @@ class S3SourceHandler(SourceHandler):
         name: str | None = None,
         config: dict[str, Any] | S3SourceConfig | None = None,
         dataset: str | None = None,
-        require_exists: bool = True,
+        purpose: Purpose = "input",
     ) -> None:
         bucket, prefix = _parse_s3_location(loc)
         super().__init__(
@@ -345,7 +290,7 @@ class S3SourceHandler(SourceHandler):
             name=name if name is not None else prefix,
             config=config,
             dataset=dataset,
-            require_exists=require_exists,
+            purpose=purpose,
         )
         self.bucket = bucket
         self.prefix = prefix
@@ -366,10 +311,13 @@ class S3SourceHandler(SourceHandler):
         return self._client_obj
 
     def resolve(self) -> Path:
-        if not self.require_exists:
+        if self.purpose == "output":
             raise self.config_error(
-                "the S3 source backend is read-only and cannot be an output",
-                hint="write outputs to a local or Modal source",
+                "S3 dataset upload is not implemented yet",
+                hint=(
+                    "write ETL outputs to a local or Modal source. Artifact "
+                    "uploads are handled separately by artifact processors."
+                ),
             )
         if self._resolved_path is not None:
             return self._resolved_path

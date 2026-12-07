@@ -1,48 +1,48 @@
 """Common source-handler contract and shared error formatting.
 
 A source handler is a lazy, backend-specific description of where a dataset
-lives. Constructing one never touches another backend's config; ``resolve()``
-is the single place that validates the selected backend and makes the data
-available on the local disk.
+lives. It owns dataset input and output paths, not artifact transport.
+Constructing one never touches another backend's config; ``resolve()`` is the
+single place that validates the selected backend and returns the local dataset
+path. Input resolution acquires the data. Output resolution only names the path
+the ETL pipeline writes. S3 dataset upload is not implemented yet. Artifact and
+checkpoint uploads belong to the artifact processors and never go through this
+module.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import fields
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal
 
-Purpose = Literal["input", "output"]
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 
 class SourceConfigError(ValueError):
     """The selected source section is missing or invalid."""
-
-    def __init__(self, message: str, *, hint: str | None = None) -> None:
-        super().__init__(message)
-        self.hint = hint
 
 
 class SourceNotFoundError(FileNotFoundError):
     """The selected source resolved, but the data or mount is not present."""
 
 
-class SourceConfig:
-    """Base for typed, validated source-section config objects."""
+Purpose = Literal["input", "output"]
 
-    @classmethod
-    def from_mapping(cls, data: Mapping[str, Any] | None) -> Self:
-        """Build a config object from a raw TOML-style mapping."""
-        raw = dict(data or {})
-        allowed = {field.name for field in fields(cls)}
-        unknown = sorted(set(raw) - allowed)
-        if unknown:
-            raise SourceConfigError(
-                f"unknown config key(s): {', '.join(unknown)}"
-            )
-        return cls(**raw)
+
+def _validation_reason(exc: ValidationError) -> str:
+    """One concise line from a Pydantic config validation failure."""
+    error = exc.errors()[0]
+    location = ".".join(str(part) for part in error.get("loc", ()))
+    message = str(error.get("msg", "invalid value"))
+    return f"{location}: {message}" if location else message
+
+
+class SourceConfig(BaseModel):
+    """Base for typed source-section config objects."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 def source_error_message(
@@ -76,7 +76,12 @@ def source_error_message(
 
 
 class SourceHandler(ABC):
-    """A lazy source definition that resolves to a local path on demand."""
+    """A dataset source or destination that resolves to a local path.
+
+    ``purpose="input"`` acquires and validates data. ``purpose="output"``
+    names a destination for the ETL pipeline. Artifact processors own artifact
+    transport and are a separate concern.
+    """
 
     backend: str
     config_section: str
@@ -89,19 +94,19 @@ class SourceHandler(ABC):
         name: str,
         config: Mapping[str, Any] | SourceConfig | None = None,
         dataset: str | None = None,
-        require_exists: bool = True,
+        purpose: Purpose = "input",
     ) -> None:
         self.loc = loc
         self.name = name
         self.dataset = dataset
-        self.require_exists = require_exists
+        self.purpose = purpose
         if isinstance(config, self.config_type):
             self.config = config
         else:
             try:
-                self.config = self.config_type.from_mapping(config)
-            except SourceConfigError as exc:
-                raise self.config_error(str(exc), hint=exc.hint) from exc
+                self.config = self.config_type.model_validate(config or {})
+            except ValidationError as exc:
+                raise self.config_error(_validation_reason(exc)) from exc
 
     def config_error(
         self,
@@ -140,7 +145,7 @@ class SourceHandler(ABC):
             "name": self.name,
             "dataset": self.dataset,
             "config_section": self.config_section,
-            "purpose": "input" if self.require_exists else "output",
+            "purpose": self.purpose,
         }
 
 

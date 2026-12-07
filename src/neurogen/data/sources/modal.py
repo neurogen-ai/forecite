@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import Field, field_validator
 
 from .base import (
     SourceConfig,
@@ -14,20 +15,18 @@ from .base import (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
 class ModalSourceConfig(SourceConfig):
     """Typed view of ``[source.modal]``."""
 
-    volume: str | None = None
+    volume: str = Field(min_length=1)
 
-    def __post_init__(self) -> None:
-        raw = self.volume
-        if raw is None or str(raw).strip() == "":
-            raise SourceConfigError(
-                "volume is missing or empty, but the Modal source was selected",
-                hint="set [source.modal].volume to the staged volume label",
-            )
-        object.__setattr__(self, "volume", str(raw).strip())
+    @field_validator("volume")
+    @classmethod
+    def _strip_volume(cls, value: str) -> str:
+        volume = value.strip()
+        if not volume:
+            raise ValueError("volume is required")
+        return volume
 
 
 class ModalSourceHandler(SourceHandler):
@@ -43,9 +42,7 @@ class ModalSourceHandler(SourceHandler):
     config_type = ModalSourceConfig
 
     def _volume(self) -> str:
-        volume = self.config.volume
-        assert volume is not None  # guaranteed by ModalSourceConfig
-        return volume
+        return self.config.volume
 
     def _relative_name(self) -> Path:
         path = Path(self.name)
@@ -83,7 +80,7 @@ class ModalSourceHandler(SourceHandler):
                 )
             )
         path = mount / self._relative_name()
-        if self.require_exists and not path.exists():
+        if self.purpose == "input" and not path.exists():
             raise SourceNotFoundError(
                 source_error_message(
                     backend=self.backend,
@@ -122,5 +119,5 @@ class ModalDataSource(ModalSourceHandler):
             name=name,
             config=ModalSourceConfig(volume=volume),
             dataset=dataset,
-            require_exists=require_exists,
+            purpose="input" if require_exists else "output",
         )

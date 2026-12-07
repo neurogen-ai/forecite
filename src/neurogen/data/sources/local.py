@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import field_validator
 
 from .base import (
     SourceConfig,
@@ -14,24 +15,17 @@ from .base import (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
 class LocalSourceConfig(SourceConfig):
     """Typed view of ``[source.local]``."""
 
-    base_dir: Path | None = None
+    base_dir: Path
 
-    def __post_init__(self) -> None:
-        raw = self.base_dir
-        if raw is None or str(raw).strip() == "":
-            raise SourceConfigError(
-                "base_dir is missing or empty, but the local source backend "
-                "was selected",
-                hint=(
-                    "set [source.local].base_dir, or use an s3:// or "
-                    "modal: loc so the local section is not involved"
-                ),
-            )
-        object.__setattr__(self, "base_dir", Path(str(raw)).expanduser())
+    @field_validator("base_dir", mode="before")
+    @classmethod
+    def _require_base_dir(cls, value: object) -> object:
+        if value is None or str(value).strip() == "":
+            raise ValueError("base_dir is required")
+        return value
 
 
 class LocalSourceHandler(SourceHandler):
@@ -48,9 +42,7 @@ class LocalSourceHandler(SourceHandler):
     @property
     def base_dir(self) -> Path:
         """Return the configured local base directory."""
-        base_dir = self.config.base_dir
-        assert base_dir is not None  # guaranteed by LocalSourceConfig
-        return base_dir
+        return self.config.base_dir
 
     def _base_dir(self) -> Path:
         base_dir = self.base_dir
@@ -113,7 +105,7 @@ class LocalSourceHandler(SourceHandler):
     def resolve(self) -> Path:
         base_dir = self._base_dir()
         path = (base_dir / self._relative_name()).resolve()
-        if self.require_exists and not path.exists():
+        if self.purpose == "input" and not path.exists():
             raise SourceNotFoundError(
                 source_error_message(
                     backend=self.backend,
@@ -157,5 +149,5 @@ class LocalDataSource(LocalSourceHandler):
             name=name,
             config=LocalSourceConfig(base_dir=Path(str(base_dir)).expanduser()),
             dataset=dataset,
-            require_exists=require_exists,
+            purpose="input" if require_exists else "output",
         )
