@@ -5,13 +5,42 @@ and pushing the image, and running it on a provider, are operator steps. The
 image module stays provider-neutral: it does not talk to a provider API, it
 does not create an instance, and it does not handle registry credentials.
 
-The image holds the framework wheel, the project wheel, the experiments, and a
-generated `neurogen.toml` marker. The marker carries the project package and
-experiments module, so `-e <name>` resolves a project experiment without a
-host checkout. The image does not hold a dataset, a checkpoint, or the project
-`config.toml`, so an instance reads data through the settings document it is
-given. Flags and `[image]` keys are in [apps.md#image](apps.md#image); this
-page covers what happens after the context exists.
+The image holds the framework wheel, the local dependency wheels, and a
+writable snapshot of the project tree at `/workspace`. It does not build or
+install a project wheel and does not run `pip install -e`. The snapshot keeps
+the project's real `neurogen.toml` or `pyproject.toml` declaration, so the CLI
+discovers the project inside the container and `-e <name>` resolves a project
+experiment without a host checkout. The image does not hold a dataset or a
+checkpoint. Flags and `[image]` keys are in [apps.md#image](apps.md#image);
+this page covers what happens after the context exists.
+
+## Project source snapshot
+
+`neurogen image export` copies the project tree into `context/source/`, and the
+Dockerfile copies it to `/workspace/`. `/workspace` is writable, so a container
+can write caches and temporary files there, but it is container-local: changes
+do not reach the host and disappear when the container stops. The next export
+copies the host tree again.
+
+The snapshot is the project source of truth. It is not installed into
+site-packages and there is no project wheel. At startup the CLI finds the
+project declaration (`neurogen.toml` or `pyproject.toml`) in `/workspace`,
+prepends the project root to `sys.path`, and imports the package directly. `NEUROGEN_PROJECT=/workspace` and `WORKDIR /workspace`
+make that discovery work even when a provider changes the working directory.
+
+The snapshot applies default exclusions at any depth: VCS directories,
+virtualenvs, Python and tool caches, build output, `dist`, logs, MLflow and
+cache directories, `_neurogen_app.py`, `.env`, `.env.*`, key and certificate
+files, and database files. Add patterns with `[image].exclude` or repeat
+`--exclude`; the CLI list replaces the section list when supplied and the
+defaults always apply. A pattern matches either the relative path or the file
+name under the project root.
+
+Because the snapshot is the project tree, it normally includes the project
+`config.toml` and its instance configs. Those files are copied verbatim.
+Absolute host paths in `config.toml`, such as a `[source.local]` `base_dir`,
+point at the host and do not exist in the container. Use relative paths, a
+remote URI, or pass the machine settings with `--settings` at run time instead.
 
 ## Build and push
 
@@ -148,9 +177,12 @@ checklist above is the part that does not change.
 - Registry login, image push, and instance creation are manual steps. There is
   no provider API integration and no registry credential handling.
 - The image carries no dataset or checkpoint.
+- The image carries the project source snapshot at `/workspace`, not a project
+  wheel or an editable install. The package named in the project marker is
+  checked at export time; running an experiment remains a separate Docker
+  smoke test.
 - The generated tag does not encode the project version or the base image.
   Pass an exact `--tag repo:tag` when those variants need distinct tags.
-- Import verification of the installed project wheel is a separate Docker smoke
-  test.
+- Import verification of the snapshot is a separate Docker smoke test.
 
 Code: src/neurogen/apps/image.py, src/neurogen/image/context.py

@@ -577,10 +577,11 @@ Code: src/neurogen/apps/deploy.py, src/neurogen/image/
 ## image
 
 `neurogen image export` writes a portable Docker build context for the project,
-plus a manifest that records every input. It builds the framework and project
-wheels and renders files. The subcommand is `export`, not `build`, because no
-builder runs. Nothing is pushed to a registry, and no provider job or instance
-is created. The context is meant for
+plus a manifest that records every input. It builds the framework and local
+dependency wheels, snapshots the project source, and renders files. The
+subcommand is `export`, not `build`, because no builder runs. Nothing is
+pushed to a registry, and no provider job or instance is created. The context
+is meant for
 `docker build` or a provider build service. See
 [image-deployment.md](image-deployment.md) for the build, push, and provider handoff, with Vast as a worked example.
 
@@ -603,7 +604,6 @@ and a missing section fails the export even when the flags supply every value.
 | `--output` / `-o DIR` | `dist/images` | Parent directory for image exports. Each image is written to `<output>/<tag>/` |
 | `--framework` | `auto` | `auto` builds the local checkout wheel when one is found and otherwise installs `neurogen==<running version>` from PyPI. Any other value is rejected, because a prebuilt wheel belongs on `--framework-wheel` |
 | `--framework-wheel PATH` | none | Use a prebuilt framework wheel. Its version must equal the installed `neurogen` version |
-| `--project-wheel PATH` | none | Use a prebuilt project wheel instead of building one from the project root. It is checked against `pyproject.toml` and the package named in the project marker |
 | `--requirements PATH` | none | Replace the requirements generated from `pyproject.toml` with this file |
 | `--python VERSION` | `[image].python_version` | Image Python version, for example `3.12` |
 | `--base-image IMAGE` | `[image].base_image` | Base image reference |
@@ -611,6 +611,7 @@ and a missing section fails the export even when the flags supply every value.
 | `--torch-index-url URL` | `[image].torch_index_url` | Wheel index for the torch pin |
 | `--platform PLATFORM` | `[image].platform` | Target platform, for example `linux/arm64` |
 | `--apt-package PACKAGE` | `[image].apt_packages` | Extra apt package, repeatable. Replaces the section list when supplied |
+| `--exclude PATTERN` | `[image].exclude` | Project snapshot exclusion pattern, repeatable. Replaces the section list when supplied; the default exclusions always apply |
 | `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
 | `--label KEY=VALUE` | none | Image label, repeatable. Merges with `[image.labels]` and wins on a shared key |
 | `--tag REF` | none | Repository prefix, or an exact `repo:tag` reference |
@@ -632,17 +633,20 @@ name in the message.
 | `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
 | `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
 | `apt_packages` | empty list | Apt packages installed after the base image and before torch |
+| `exclude` | empty list | Extra project-snapshot exclusion patterns. They add to the default exclusions, which include VCS data, virtualenvs, caches, build output, logs, `.env`, `.env.*`, and key and database files |
 | `requirements` | none | Requirements file that replaces the generated one. A relative path resolves against the project root |
 | `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
 | `[image.labels]` | empty table | Image labels, as `KEY = "value"` string pairs |
 
-The image also carries a generated `neurogen.toml` marker with the project
-package and experiments module, sets `NEUROGEN_PROJECT` to that marker, and
-uses `/root` as its working directory. The project wheel is installed into
-site-packages, so a bare `-e <name>` resolves a project experiment inside the
-container. `NEUROGEN_PROJECT` is a fallback after cwd discovery, so it covers a
-provider that changes the working directory without overriding a project
-marker found from cwd.
+The image also carries the project source snapshot at `/workspace`. Its real
+`neurogen.toml` or `pyproject.toml` declaration lets the CLI discover the
+project, and `NEUROGEN_PROJECT=/workspace` with `WORKDIR /workspace` makes the
+same discovery work when a provider changes the working directory. The package
+imports from the snapshot with no `pip install -e` and no project wheel. The
+snapshot is writable but container-local: writes disappear when the container
+stops, and the next export copies the host tree again. It normally includes
+the project `config.toml`, so absolute host paths there do not exist in the
+container; use relative paths, a remote URI, or `--settings` instead.
 
 The image always bakes `NEUROGEN_IMAGE_FORMAT=1` and
 `NEUROGEN_FRAMEWORK_VERSION=<framework version>`. Both keys are fixed: an
@@ -672,10 +676,8 @@ apt_packages = ["git"]
 after its tag. A non-empty image directory is refused unless `--force` is
 passed. The tree is staged in a temporary directory beside the image directory
 and renamed into place, so a failed export leaves the previous image directory
-unchanged. The project wheel build runs with the project root as its source, so
-keep the output parent outside the project or under a directory the build
-backend ignores, such as `dist/`. Otherwise a later export can fail with
-multiple top-level packages discovered.
+unchanged. The export parent is excluded from the project snapshot, so an
+output directory inside the project does not copy itself.
 
 ```text
 OUT/
@@ -685,9 +687,11 @@ OUT/
       Dockerfile
       .dockerignore
       neurogen-<version>-py3-none-any.whl
-      <project>-<version>-py3-none-any.whl
       <local-dependency>-<version>-py3-none-any.whl
-      neurogen.toml
+      source/
+        neurogen.toml
+        pyproject.toml
+        <package>/
       requirements.txt
 ```
 
@@ -697,27 +701,28 @@ other. The tag is the directory name; an exact `--tag repo:tag` uses its final
 tag component.
 
 The framework wheel is absent when the source is PyPI, and `requirements.txt`
-is present only when the plan has a requirements source. The context never
-holds the project source directory, the project instance configs, or
-`config.toml`. The generated `.dockerignore` denies every path and then allows
-the wheels, the generated `neurogen.toml`, `requirements.txt`, `.dockerignore`,
-and `Dockerfile`. The build command the output is meant for is:
+is present only when the plan has a requirements source. `source/` is the
+writable project snapshot: the real project marker or `pyproject.toml`, the
+package, and the other project files that are not excluded. It normally
+includes `config.toml` and the instance configs. The generated `.dockerignore`
+denies every path and then allows the wheels, `source/`, `requirements.txt`,
+`.dockerignore`, and `Dockerfile`. The build command the output is meant for
+is:
 
 ```console
 docker build -t <image> OUT/<tag>/context
 ```
 
 The Dockerfile installs the base image, the apt packages, the pinned torch, the
-project requirements, the framework wheel or `neurogen==<version>` source, the
-local dependency wheels with `--no-deps`, the project wheel with `--no-deps`,
-and the generated project marker, then writes the labels, the env, and the
-command. The marker is copied to `/root/neurogen.toml`, `NEUROGEN_PROJECT`
-points at it, and `/root` is the working directory. The image has no
-`ENTRYPOINT`, and its default `CMD` blocks, so a start with no command stays up
-for the provider's start script. A provider command replaces the default and
-runs as PID 1, so it names the program: `neurogen train --name smoke`.
-Experiments remain baked into the image, and the generated marker keeps their
-bare names resolvable.
+project requirements, the framework wheel or `neurogen==<version>` source, and
+the local dependency wheels with `--no-deps`. It then copies the project
+snapshot to `/workspace`, sets `NEUROGEN_PROJECT=/workspace`, and uses
+`/workspace` as the working directory. It never copies a generated marker or
+installs a project wheel. The image has no `ENTRYPOINT`, and its default `CMD`
+blocks, so a start with no command stays up for the provider's start script. A
+provider command replaces the default and runs as PID 1, so it names the
+program: `neurogen train --name smoke`. Experiments travel with the snapshot,
+and the real project declaration keeps their bare names resolvable.
 
 A successful export echoes one line per resolved input, then the reference, the
 platform, the secret check result, the image directory, the manifest path, and
@@ -725,7 +730,7 @@ the `docker build` line:
 
 ```text
 framework: source=checkout version=0.13.0 wheel=neurogen-0.13.0-py3-none-any.whl
-project: name=demo version=0.1.0 wheel=demo-0.1.0-py3-none-any.whl
+project: name=demo version=0.1.0 mode=source wheel=- source=files=12 bytes=3456
 requirements: source=generated entries=3
 image: demo-image:0.13.0-py3.12-torch2.6.0-cu124
 platform: linux/amd64
@@ -791,13 +796,15 @@ exact `--tag` when those variants need distinct tags.
 
 `image.manifest.json` sits next to `context/` and has a fixed schema version of
 `1` and a fixed key order. It records the image reference, the platform, the
-framework source kind and version, the wheel filename and SHA-256 for the
-framework and project wheels, the requirements source and SHA-256, the Python,
-torch, accelerator, and base image values, the install order, and the env and
-label names. A PyPI framework source records `null` for its wheel filename and
-SHA-256. Filenames are relative. The manifest holds no timestamp, absolute
-path, config byte, secret value, or presigned URL, so identical inputs produce
-an identical manifest.
+framework source kind and version, the framework wheel filename and SHA-256,
+the project name, version, and mode, the project source snapshot path, file
+count, byte count, digest, and applied exclusions, the requirements source and
+SHA-256, the Python, torch, accelerator, and base image values, the install
+order, and the env and label names. A PyPI framework source records `null` for
+its wheel filename and SHA-256, and the project wheel fields are `null` for a
+source snapshot. Filenames are relative. The manifest holds no timestamp,
+absolute path, config byte, secret value, or presigned URL, so identical
+inputs produce an identical manifest.
 
 ### Secret guard
 
@@ -812,13 +819,15 @@ a value. There is no escape hatch.
 
 The builder does not invoke a builder, push an image, or submit a provider job
 or instance. OCI and Docker archive output are not available, and the context
-needs an external Docker-compatible builder. The image contains no dataset,
-checkpoint, project source directory, or instance config. It carries only a
-generated project marker, not the host project tree or project `config.toml`.
-The builder does not inspect the base image Python, CUDA, or ROCm versions, so
-torch and base image compatibility remain operator responsibilities. The
-installed project wheel is not imported, so import verification stays a
-separate Docker smoke test.
+needs an external Docker-compatible builder. The image contains no dataset or
+checkpoint. It carries a writable, container-local snapshot of the project
+source at `/workspace`, not a project wheel or an editable install. The
+snapshot normally includes the project `config.toml`, so absolute host paths
+in that file do not resolve in the container. The builder does not inspect the
+base image Python, CUDA, or ROCm versions, so torch and base image
+compatibility remain operator responsibilities. The package is checked for
+presence at export time, but import verification stays a separate Docker smoke
+test.
 
 Code: src/neurogen/apps/image.py, src/neurogen/image/plan.py,
 src/neurogen/image/resolve.py, src/neurogen/image/dockerfile.py,
@@ -832,7 +841,7 @@ message is quoted from the code that writes it.
 | Message or symptom | Cause | Fix |
 | --- | --- | --- |
 | `No experiment selected. Use --experiment/-e or set 'experiment' in the project config.toml` | No `-e` flag was passed and `config.toml` sets no `experiment` key. | Pass `-e`, or set `experiment` in `config.toml`. |
-| `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. An exported image built before the generated marker existed needs a rebuild. |
+| `No neurogen project found for experiment <name>` | The name is a project experiment and no project marker was found. | Run the command inside the project, pass `--project`, or name a builtin as `neurogen:<name>`. An exported image built before the source snapshot change needs a rebuild. |
 | `[env].artifact_loc was removed; use [env].artifact_uri with mlflow:// or s3://<bucket>[/<prefix>]` | The project config still sets the retired artifact key. | Rename the key to `artifact_uri` and set `mlflow://` or `s3://<bucket>[/<prefix>]`. |
 | `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
 | `Artifact URI '<uri>' requires [source.s3].endpoint_url in machine settings` | Eval resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |

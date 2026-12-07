@@ -82,6 +82,12 @@ torch_index_url = "https://download.pytorch.org/whl/cu124"
 
 apt_packages = ["git"]
 
+# Extra project-snapshot exclusion patterns, matched against each path relative
+# to the project root or its file name at any depth. They add to the built-in
+# exclusions, which already drop VCS data, virtualenvs, caches, build output,
+# logs, .env and .env.*, key and certificate files, and database files.
+# exclude = ["data", "*.parquet"]
+
 # Optional. When set, this file replaces the requirements generated from
 # pyproject.toml. The generated file excludes neurogen, torch, and the local
 # dependencies, because those install explicitly.
