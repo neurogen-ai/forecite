@@ -21,10 +21,7 @@ from urllib.parse import urlsplit
 
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.source import ProjectSnapshot
-from neurogen.project import MARKER_NAME
 
-#: Filename of the generated project marker copied into the image context.
-PROJECT_MARKER_NAME = MARKER_NAME
 #: Target platform applied when a plan does not name one.
 DEFAULT_PLATFORM = "linux/amd64"
 #: Image env key carrying the build-context format version.
@@ -66,14 +63,14 @@ class FrameworkSource:
 
 @dataclass(frozen=True)
 class ProjectSource:
-    """The project whose wheel the image installs.
+    """The project whose source snapshot the image copies.
 
-    A project is always present: there is no framework-only image. ``wheel``
-    stays ``None`` only while the plan is being resolved. ``local_wheels``
-    holds the built local-dependency wheels, which install before the project
-    wheel. ``mode`` is ``"wheel"`` for a wheel install and selects the other
-    project-copy modes; ``snapshot`` carries the staged project tree when the
-    plan copies sources instead of installing a wheel.
+    A project is always present: there is no framework-only image.
+    ``local_wheels`` holds the built local-dependency wheels, which install
+    before the project source. ``mode`` is ``"source"`` for the exported image,
+    and ``snapshot`` carries the staged project tree copied to ``/workspace``.
+    ``wheel`` is retained for the manifest's project-wheel fields; the resolver
+    leaves it ``None``.
     """
 
     name: str

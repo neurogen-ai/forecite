@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import socket
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,7 @@ from neurogen.image.source import (
     ProjectSnapshot,
     snapshot_project,
 )
-from neurogen.project import Project
+from neurogen.project import Project, ensure_importable, resolve_project
 
 
 def _write_project(root: Path, package: str = "demo") -> Project:
@@ -278,3 +280,56 @@ def test_destination_inside_the_project_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="overlaps the project root"):
         snapshot_project(project, project.root / "snapshot")
+
+
+# --- CLI discovery from the snapshot --------------------------------------
+
+
+def test_snapshot_supports_cli_discovery_and_a_bare_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = "snapshot_demo"
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "neurogen.toml").write_text(
+        f'[project]\npackage = "{package}"\n'
+        f'experiments = "{package}.experiments"\n',
+        encoding="utf-8",
+    )
+    package_dir = root / package
+    package_dir.mkdir()
+    (package_dir / "__init__.py").write_text("", encoding="utf-8")
+    experiments = package_dir / "experiments"
+    experiments.mkdir()
+    (experiments / "__init__.py").write_text("", encoding="utf-8")
+    (experiments / "example.py").write_text(
+        'experiment_name = "snapshot-example"\n', encoding="utf-8"
+    )
+
+    snapshot = snapshot_project(root, tmp_path / "snapshot")
+    monkeypatch.chdir(snapshot.root)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    for name in list(sys.modules):
+        if name == package or name.startswith(f"{package}."):
+            sys.modules.pop(name, None)
+    try:
+        project = resolve_project()
+        assert project is not None
+        assert project.root == snapshot.root
+        assert project.package == package
+
+        ensure_importable(project)
+        imported = importlib.import_module(package)
+        assert Path(imported.__file__).resolve() == (
+            snapshot.root / package / "__init__.py"
+        )
+
+        from neurogen.config.loader import resolve_experiment
+
+        ref = resolve_experiment("example", project=project)
+        assert ref.module == f"{package}.experiments.example"
+        assert ref.source == snapshot.root / package / "experiments" / "example.py"
+    finally:
+        for name in list(sys.modules):
+            if name == package or name.startswith(f"{package}."):
+                sys.modules.pop(name, None)

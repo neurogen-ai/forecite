@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import stat
 from pathlib import Path
 
@@ -22,13 +21,11 @@ from neurogen.image.context import (
     MANIFEST_NAME,
     image_output_directory,
     render_manifest,
-    render_project_marker,
     write_image_context,
 )
 from neurogen.image.dockerfile import INSTALL_ORDER, render_dockerfile
 from neurogen.image.dockerfile import render_dockerignore
 from neurogen.image.plan import (
-    PROJECT_MARKER_NAME,
     FrameworkSource,
     ImagePlan,
     ProjectSource,
@@ -40,7 +37,6 @@ from neurogen.image.wheels import wheel_sha256
 
 FRAMEWORK_VERSION = "0.13.0"
 FRAMEWORK_WHEEL_NAME = "neurogen-0.13.0-py3-none-any.whl"
-PROJECT_WHEEL_NAME = "demo-0.1.0-py3-none-any.whl"
 DEPENDENCY_WHEEL_NAME = "demo_utils-0.2.0-py3-none-any.whl"
 REFERENCE = "demo-image:0.13.0-py3.12-torch2.6.0-cu124"
 REQUIREMENT_ENTRIES = ("requests==2.32.3", "numpy>=1.26")
@@ -52,48 +48,6 @@ def _wheel(directory: Path, name: str, payload: bytes) -> Path:
     path = directory / name
     path.write_bytes(payload)
     return path
-
-
-def _plan(
-    tmp_path: Path,
-    *,
-    framework: FrameworkSource | None = None,
-    requirements: RequirementSource | None = None,
-    local_wheels: tuple[Path, ...] = (),
-    torch: TorchSpec | None = None,
-    env: dict[str, str] | None = None,
-    labels: dict[str, str] | None = None,
-) -> ImagePlan:
-    if framework is None:
-        framework = FrameworkSource(
-            kind="wheel",
-            version=FRAMEWORK_VERSION,
-            wheel=_wheel(
-                tmp_path / "wheels", FRAMEWORK_WHEEL_NAME, b"framework-wheel"
-            ),
-        )
-    project_wheel = _wheel(
-        tmp_path / "wheels", PROJECT_WHEEL_NAME, b"project-wheel"
-    )
-    return ImagePlan(
-        framework=framework,
-        project=ProjectSource(
-            name="demo",
-            version="0.1.0",
-            root=tmp_path / "project",
-            wheel=project_wheel,
-            local_wheels=local_wheels,
-            package="demo",
-            experiments="demo.experiments",
-        ),
-        python_version="3.12",
-        base_image="python:3.12-slim",
-        platform="linux/amd64",
-        torch=torch,
-        requirements=requirements,
-        env=env or {},
-        labels=labels or {},
-    )
 
 
 def _source_snapshot(tmp_path: Path) -> ProjectSnapshot:
@@ -114,29 +68,56 @@ def _source_snapshot(tmp_path: Path) -> ProjectSnapshot:
     return ProjectSnapshot(
         root=root,
         digest="a" * 64,
-        files=5,
+        files=4,
         bytes=123,
         excluded=("build", "dist"),
     )
 
 
-def _source_plan(tmp_path: Path) -> ImagePlan:
-    plan = _plan(tmp_path, requirements=RequirementSource(kind="generated", entries=()))
+def _plan(
+    tmp_path: Path,
+    *,
+    framework: FrameworkSource | None = None,
+    requirements: RequirementSource | None = None,
+    local_wheels: tuple[Path, ...] = (),
+    torch: TorchSpec | None = None,
+    env: dict[str, str] | None = None,
+    labels: dict[str, str] | None = None,
+) -> ImagePlan:
+    if framework is None:
+        framework = FrameworkSource(
+            kind="wheel",
+            version=FRAMEWORK_VERSION,
+            wheel=_wheel(
+                tmp_path / "wheels", FRAMEWORK_WHEEL_NAME, b"framework-wheel"
+            ),
+        )
     return ImagePlan(
-        framework=plan.framework,
+        framework=framework,
         project=ProjectSource(
             name="demo",
             version="0.1.0",
             root=tmp_path / "project",
+            local_wheels=local_wheels,
             snapshot=_source_snapshot(tmp_path),
             mode="source",
             package="demo",
             experiments="demo.experiments",
         ),
-        python_version=plan.python_version,
-        base_image=plan.base_image,
-        platform=plan.platform,
-        requirements=plan.requirements,
+        python_version="3.12",
+        base_image="python:3.12-slim",
+        platform="linux/amd64",
+        torch=torch,
+        requirements=requirements,
+        env=env or {},
+        labels=labels or {},
+    )
+
+
+def _source_plan(tmp_path: Path) -> ImagePlan:
+    return _plan(
+        tmp_path,
+        requirements=RequirementSource(kind="generated", entries=()),
     )
 
 
@@ -200,16 +181,24 @@ def test_writer_returns_the_output_root_and_builds_the_tree(
     result = write_image_context(plan, reference=REFERENCE, output=output)
 
     assert result == output
-    assert _dirs(output) == {CONTEXT_DIR}
+    assert _dirs(output) == {
+        CONTEXT_DIR,
+        f"{CONTEXT_DIR}/source",
+        f"{CONTEXT_DIR}/source/demo",
+        f"{CONTEXT_DIR}/source/demo/experiments",
+        f"{CONTEXT_DIR}/source/scripts",
+    }
     assert _files(output) == {
         MANIFEST_NAME,
         f"{CONTEXT_DIR}/Dockerfile",
         f"{CONTEXT_DIR}/.dockerignore",
         f"{CONTEXT_DIR}/requirements.txt",
         f"{CONTEXT_DIR}/{FRAMEWORK_WHEEL_NAME}",
-        f"{CONTEXT_DIR}/{PROJECT_WHEEL_NAME}",
         f"{CONTEXT_DIR}/{DEPENDENCY_WHEEL_NAME}",
-        f"{CONTEXT_DIR}/{PROJECT_MARKER_NAME}",
+        f"{CONTEXT_DIR}/source/neurogen.toml",
+        f"{CONTEXT_DIR}/source/demo/__init__.py",
+        f"{CONTEXT_DIR}/source/demo/experiments/__init__.py",
+        f"{CONTEXT_DIR}/source/scripts/run.sh",
     }
 
 
@@ -235,7 +224,7 @@ def test_context_dockerignore_is_the_fixed_allowlist(tmp_path: Path) -> None:
     assert dockerignore == render_dockerignore()
     assert (
         dockerignore
-        == "*\n!*.whl\n!requirements.txt\n!neurogen.toml\n!source/\n!source/**\n!.dockerignore\n!Dockerfile\n"
+        == "*\n!*.whl\n!requirements.txt\n!source/\n!source/**\n!.dockerignore\n!Dockerfile\n"
     )
 
 
@@ -249,7 +238,9 @@ def test_requirements_file_is_written_only_with_a_requirements_source(
         _full_plan(tmp_path), reference=REFERENCE, output=with_requirements
     )
     write_image_context(
-        _plan(tmp_path), reference=REFERENCE, output=without_requirements
+        _plan(tmp_path / "second"),
+        reference=REFERENCE,
+        output=without_requirements,
     )
 
     requirements = with_requirements / CONTEXT_DIR / "requirements.txt"
@@ -257,110 +248,6 @@ def test_requirements_file_is_written_only_with_a_requirements_source(
         "requests==2.32.3\nnumpy>=1.26\n"
     )
     assert not (without_requirements / CONTEXT_DIR / "requirements.txt").exists()
-
-
-def test_project_marker_makes_bare_experiment_names_resolve(
-    tmp_path: Path,
-) -> None:
-    plan = _plan(tmp_path)
-    output = tmp_path / "out"
-
-    write_image_context(plan, reference=REFERENCE, output=output)
-
-    marker = output / CONTEXT_DIR / PROJECT_MARKER_NAME
-    text = marker.read_text(encoding="utf-8")
-    assert text == render_project_marker(plan)
-    assert 'package = "demo"' in text
-    assert 'experiments = "demo.experiments"' in text
-
-    # The marker is a valid project declaration, not just a copied template.
-    from neurogen.project import load_project
-
-    project = load_project(output / CONTEXT_DIR)
-    assert project.package == "demo"
-    assert project.experiments == "demo.experiments"
-
-
-def test_generated_marker_resolves_a_bare_installed_project_experiment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import sys
-
-    from neurogen.config.loader import resolve_experiment
-    from neurogen.project import load_project
-
-    plan = _plan(tmp_path)
-    output = tmp_path / "out"
-    write_image_context(plan, reference=REFERENCE, output=output)
-
-    site = tmp_path / "site-packages"
-    experiments = site / "demo" / "experiments"
-    experiments.mkdir(parents=True)
-    (site / "demo" / "__init__.py").write_text("", encoding="utf-8")
-    (experiments / "__init__.py").write_text("", encoding="utf-8")
-    (experiments / "example.py").write_text(
-        'experiment_name = "demo-example"\n', encoding="utf-8"
-    )
-    monkeypatch.syspath_prepend(str(site))
-    for name in list(sys.modules):
-        if name == "demo" or name.startswith("demo."):
-            sys.modules.pop(name, None)
-    try:
-        project = load_project(output / CONTEXT_DIR)
-        ref = resolve_experiment("example", project=project)
-        assert ref.module == "demo.experiments.example"
-        assert ref.source == experiments / "example.py"
-    finally:
-        for name in list(sys.modules):
-            if name == "demo" or name.startswith("demo."):
-                sys.modules.pop(name, None)
-
-
-def test_marker_defaults_the_experiments_module_to_package_experiments(
-    tmp_path: Path,
-) -> None:
-    plan = _plan(tmp_path)
-    plan = ImagePlan(
-        framework=plan.framework,
-        project=ProjectSource(
-            name="demo",
-            version="0.1.0",
-            root=tmp_path / "project",
-            wheel=plan.project.wheel,
-            package="demo",
-        ),
-        python_version=plan.python_version,
-        base_image=plan.base_image,
-        platform=plan.platform,
-    )
-
-    marker = render_project_marker(plan)
-    assert marker is not None
-    assert 'experiments = "demo.experiments"' in marker
-
-
-def test_hand_built_plan_without_project_identity_writes_no_marker(
-    tmp_path: Path,
-) -> None:
-    plan = _plan(tmp_path)
-    plan = ImagePlan(
-        framework=plan.framework,
-        project=ProjectSource(
-            name="demo",
-            version="0.1.0",
-            root=tmp_path / "project",
-            wheel=plan.project.wheel,
-        ),
-        python_version=plan.python_version,
-        base_image=plan.base_image,
-        platform=plan.platform,
-    )
-    output = tmp_path / "out"
-
-    write_image_context(plan, reference=REFERENCE, output=output)
-
-    assert not (output / CONTEXT_DIR / PROJECT_MARKER_NAME).exists()
-    assert render_project_marker(plan) is None
 
 
 def test_wheels_keep_their_basenames(tmp_path: Path) -> None:
@@ -371,7 +258,6 @@ def test_wheels_keep_their_basenames(tmp_path: Path) -> None:
 
     context = output / CONTEXT_DIR
     assert (context / FRAMEWORK_WHEEL_NAME).read_bytes() == b"framework-wheel"
-    assert (context / PROJECT_WHEEL_NAME).read_bytes() == b"project-wheel"
     assert (context / DEPENDENCY_WHEEL_NAME).read_bytes() == b"dependency-wheel"
 
 
@@ -390,8 +276,8 @@ def test_source_plan_copies_the_snapshot_and_no_project_wheel(
     assert f"{CONTEXT_DIR}/source/neurogen.toml" in files
     assert f"{CONTEXT_DIR}/source/demo/__init__.py" in files
     assert f"{CONTEXT_DIR}/source/scripts/run.sh" in files
-    assert f"{CONTEXT_DIR}/{PROJECT_WHEEL_NAME}" not in files
-    assert f"{CONTEXT_DIR}/{PROJECT_MARKER_NAME}" not in files
+    assert f"{CONTEXT_DIR}/source/demo/experiments/__init__.py" in files
+    assert f"{CONTEXT_DIR}/neurogen.toml" not in files
 
 
 def test_source_plan_copies_the_package_before_the_manifest(
@@ -442,7 +328,7 @@ def test_source_manifest_records_the_snapshot(tmp_path: Path) -> None:
         "sha256": None,
         "source": {
             "path": "source",
-            "files": 5,
+            "files": 4,
             "bytes": 123,
             "sha256": "a" * 64,
             "excluded": ["build", "dist"],
@@ -495,9 +381,7 @@ def test_manifest_records_the_plan_and_digests(tmp_path: Path) -> None:
         (output / MANIFEST_NAME).read_text(encoding="utf-8")
     )
     framework_wheel = plan.framework.wheel
-    project_wheel = plan.project.wheel
     assert framework_wheel is not None
-    assert project_wheel is not None
     assert manifest == {
         "schema_version": 1,
         "image": REFERENCE,
@@ -511,10 +395,16 @@ def test_manifest_records_the_plan_and_digests(tmp_path: Path) -> None:
         "project": {
             "name": "demo",
             "version": "0.1.0",
-            "mode": "wheel",
-            "wheel": PROJECT_WHEEL_NAME,
-            "sha256": wheel_sha256(project_wheel),
-            "source": None,
+            "mode": "source",
+            "wheel": None,
+            "sha256": None,
+            "source": {
+                "path": "source",
+                "files": 4,
+                "bytes": 123,
+                "sha256": "a" * 64,
+                "excluded": ["build", "dist"],
+            },
         },
         "requirements": {
             "source": "generated",
@@ -690,6 +580,8 @@ def test_files_are_world_readable_and_directories_are_traversable(
         mode = stat.S_IMODE(path.stat().st_mode)
         if path.is_dir():
             assert mode == 0o755, path
+        elif path.name == "run.sh":
+            assert mode == 0o755, path
         else:
             assert mode == 0o644, path
     assert stat.S_IMODE(output.stat().st_mode) == 0o755
@@ -812,19 +704,19 @@ def test_a_colliding_wheel_filename_is_rejected(tmp_path: Path) -> None:
     assert not output.exists()
 
 
-def test_a_plan_without_a_project_wheel_is_rejected(tmp_path: Path) -> None:
+def test_a_plan_without_a_source_snapshot_is_rejected(tmp_path: Path) -> None:
     plan = _plan(tmp_path)
     plan = ImagePlan(
         framework=plan.framework,
         project=ProjectSource(
-            name="demo", version="0.1.0", root=tmp_path / "project", wheel=None
+            name="demo", version="0.1.0", root=tmp_path / "project"
         ),
         python_version=plan.python_version,
         base_image=plan.base_image,
         platform=plan.platform,
     )
 
-    with pytest.raises(ValueError, match=re.escape("has no wheel")):
+    with pytest.raises(ValueError, match="has no source snapshot"):
         write_image_context(
             plan, reference=REFERENCE, output=tmp_path / "out"
         )
