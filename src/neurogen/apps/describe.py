@@ -103,7 +103,6 @@ def main(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=source_volume,
-            purpose="input",
         )
     except SourceConfigError as exc:
         raise typer.BadParameter(str(exc)) from exc

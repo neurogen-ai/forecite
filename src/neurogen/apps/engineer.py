@@ -32,7 +32,6 @@ def _build_source(
     source_opts: list[str],
     source_base_dir: Path | None,
     source_volume: str | None,
-    purpose: str,
 ) -> SourceHandler:
     from neurogen.data.sources import SourceConfigError, build_source_from_cli
 
@@ -44,7 +43,6 @@ def _build_source(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=source_volume,
-            purpose=purpose,
         )
     except SourceConfigError as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -78,7 +76,6 @@ def _resolve_output_source(
                 source_opts=source_opts,
                 source_base_dir=source_base_dir,
                 source_volume=source_volume,
-                purpose="output",
             )
         raise ValueError("Cannot derive output without input_path or input_dataset")
 
@@ -92,7 +89,6 @@ def _resolve_output_source(
         source_opts=source_opts,
         source_base_dir=source_base_dir,
         source_volume=source_volume,
-        purpose="output",
     )
 
 
@@ -176,7 +172,6 @@ def main(
         source_opts=source_opts,
         source_base_dir=source_base_dir,
         source_volume=source_volume,
-        purpose="output",
     )
 
     if runtime_name is None:
@@ -192,7 +187,7 @@ def main(
 
     if input_path:
         origin: SourceHandler = LocalDataSource(
-            base_dir=input_path.parent, name=input_path.name, require_exists=True
+            base_dir=input_path.parent, name=input_path.name
         )
     else:
         origin = _build_source(
@@ -202,7 +197,6 @@ def main(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=source_volume,
-            purpose="input",
         )
 
     output = _resolve_output_source(

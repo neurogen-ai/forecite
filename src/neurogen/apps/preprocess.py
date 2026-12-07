@@ -39,7 +39,6 @@ def _source_handler(
     source_opts: list[str],
     source_base_dir: Path | None,
     source_volume: str | None,
-    purpose: str,
 ):
     from neurogen.data.sources import SourceConfigError, build_source_from_cli
 
@@ -51,7 +50,6 @@ def _source_handler(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=source_volume,
-            purpose=purpose,
         )
     except SourceConfigError as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -85,7 +83,6 @@ def _resolve_origin(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=None,
-            purpose="output",
         )
         assert isinstance(probe, LocalSourceHandler)
         try:
@@ -103,7 +100,6 @@ def _resolve_origin(
                 source_opts=source_opts,
                 source_base_dir=source_base_dir,
                 source_volume=None,
-                purpose="input",
             ),
             origin_path.stem,
         )
@@ -115,7 +111,6 @@ def _resolve_origin(
             source_opts=source_opts,
             source_base_dir=source_base_dir,
             source_volume=source_volume,
-            purpose="input",
         ),
         origin,
     )
@@ -333,7 +328,6 @@ def main(
         source_opts=source_opts,
         source_base_dir=source_base_dir,
         source_volume=source_volume,
-        purpose="output",
     )
 
     if runtime_name is None:
@@ -375,7 +369,6 @@ def main(
         source_opts=source_opts,
         source_base_dir=source_base_dir,
         source_volume=source_volume,
-        purpose="output",
     )
 
     steps = _parse_ops(
