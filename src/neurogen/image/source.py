@@ -8,11 +8,12 @@ carry an executable bit, every mtime pinned, and the payload exclusion of
 build output, caches, logs, and secrets applied while copying.
 
 Files are copied and hashed in chunks, so peak memory stays bounded by the
-chunk size instead of the snapshot size. The digest covers the sorted relative
-POSIX path, the normalised mode, the byte size, and the per-file SHA-256, each
-followed by a NUL delimiter, so two snapshots of the same inputs into different
-destinations produce the same digest. Directories are not hashed; empty
-directories are still copied, so they do not affect the digest.
+chunk size instead of the snapshot size. The digest covers four NUL-terminated
+fields per file, in sorted relative POSIX path order: the relative POSIX path,
+the normalised mode, the byte size, and the per-file SHA-256. Two snapshots of
+the same inputs into different destinations therefore produce the same digest.
+Directories are not hashed; empty directories are still copied, so they do not
+affect the digest.
 
 Import-light: the standard library only at module scope, so
 :mod:`neurogen.image.plan` can import :class:`ProjectSnapshot` without
@@ -201,9 +202,7 @@ class _Stager:
                 size += len(chunk)
         target.chmod(mode)
         os.utime(target, (_FIXED_MTIME, _FIXED_MTIME))
-        self.files.append(
-            _StagedFile(relative, mode, size, hasher.hexdigest())
-        )
+        self.files.append(_StagedFile(relative, mode, size, hasher.hexdigest()))
 
     def _copy_symlink(
         self, source: Path, relative: str, ancestors: frozenset[Path]

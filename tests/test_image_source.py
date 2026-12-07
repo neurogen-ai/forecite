@@ -161,6 +161,19 @@ def test_user_excludes_add_patterns(tmp_path: Path) -> None:
 # --- determinism, modes, and mtimes ---------------------------------------
 
 
+def test_digest_matches_the_pinned_golden_value(tmp_path: Path) -> None:
+    project = _write_project(tmp_path / "demo")
+    script = project.root / "run.sh"
+    script.write_bytes(b"#!/bin/sh\n")
+    script.chmod(0o755)
+
+    snapshot = snapshot_project(project, tmp_path / "snapshot")
+
+    assert snapshot.digest == (
+        "4e9326d5d303231a48a42def8ee5246614934f2af4690ab4d09e0da25ac2dd2f"
+    )
+
+
 def test_digest_is_deterministic_across_destinations(tmp_path: Path) -> None:
     project = _write_project(tmp_path / "demo")
 
