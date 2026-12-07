@@ -2,14 +2,36 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from .base import (
+    SourceConfig,
     SourceConfigError,
     SourceHandler,
     SourceNotFoundError,
     source_error_message,
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class LocalSourceConfig(SourceConfig):
+    """Typed view of ``[source.local]``."""
+
+    base_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        raw = self.base_dir
+        if raw is None or str(raw).strip() == "":
+            raise SourceConfigError(
+                "base_dir is missing or empty, but the local source backend "
+                "was selected",
+                hint=(
+                    "set [source.local].base_dir, or use an s3:// or "
+                    "modal: loc so the local section is not involved"
+                ),
+            )
+        object.__setattr__(self, "base_dir", Path(str(raw)).expanduser())
 
 
 class LocalSourceHandler(SourceHandler):
@@ -21,33 +43,17 @@ class LocalSourceHandler(SourceHandler):
 
     backend = "local"
     config_section = "[source.local]"
+    config_type = LocalSourceConfig
 
     @property
     def base_dir(self) -> Path:
-        """Return the validated local base directory."""
-        return self._base_dir()
+        """Return the configured local base directory."""
+        base_dir = self.config.base_dir
+        assert base_dir is not None  # guaranteed by LocalSourceConfig
+        return base_dir
 
     def _base_dir(self) -> Path:
-        raw = self.config.get("base_dir")
-        if raw is None or str(raw).strip() == "":
-            raise SourceConfigError(
-                source_error_message(
-                    backend=self.backend,
-                    loc=self.loc,
-                    name=self.name,
-                    dataset=self.dataset,
-                    config_section=self.config_section,
-                    reason=(
-                        "base_dir is missing or empty, but the local source "
-                        "backend was selected"
-                    ),
-                    hint=(
-                        "set [source.local].base_dir, or use an s3:// or "
-                        "modal: loc so the local section is not involved"
-                    ),
-                )
-            )
-        base_dir = Path(str(raw)).expanduser()
+        base_dir = self.base_dir
         if not base_dir.exists():
             raise SourceNotFoundError(
                 source_error_message(
@@ -127,8 +133,7 @@ class LocalSourceHandler(SourceHandler):
 
     def describe(self) -> dict[str, object]:
         info = super().describe()
-        raw = self.config.get("base_dir")
-        info["base_dir"] = None if raw is None else str(raw)
+        info["base_dir"] = str(self.config.base_dir)
         return info
 
 
@@ -150,7 +155,7 @@ class LocalDataSource(LocalSourceHandler):
         super().__init__(
             loc=name,
             name=name,
-            config={"base_dir": str(base_dir)},
+            config=LocalSourceConfig(base_dir=Path(str(base_dir)).expanduser()),
             dataset=dataset,
             require_exists=require_exists,
         )

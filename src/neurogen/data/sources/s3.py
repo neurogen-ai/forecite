@@ -22,6 +22,7 @@ import os
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from logging import getLogger
 from pathlib import Path, PurePosixPath
@@ -29,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
 from neurogen.data.sources.base import (
+    SourceConfig,
     SourceConfigError,
     SourceHandler,
     SourceNotFoundError,
@@ -42,9 +44,6 @@ if TYPE_CHECKING:
 logger = getLogger(__name__)
 _ = setup_logger(logger)
 
-DEFAULT_MAX_WORKERS = 4
-DEFAULT_RETRIES = 3
-DEFAULT_DISK_RESERVE = 10 * 1024**3
 PART_SUFFIX = ".part"
 _MAX_BACKOFF_SECONDS = 2.0
 _CHUNK_BYTES = 1024 * 1024
@@ -211,6 +210,114 @@ def _last_modified(value: object) -> str | None:
     return str(value)
 
 
+
+
+def _config_int(
+    value: object,
+    name: str,
+    *,
+    minimum: int,
+    hint: str,
+) -> int:
+    try:
+        parsed = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise SourceConfigError(
+            f"{name} must be an integer, got {value!r}", hint=hint
+        ) from exc
+    if parsed < minimum:
+        raise SourceConfigError(
+            f"{name} must be >= {minimum}, got {parsed}", hint=hint
+        )
+    return parsed
+
+
+def _config_bool(value: object, name: str, *, hint: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"true", "1", "yes", "on"}:
+            return True
+        if lowered in {"false", "0", "no", "off"}:
+            return False
+    raise SourceConfigError(
+        f"{name} must be a boolean, got {value!r}", hint=hint
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class S3SourceConfig(SourceConfig):
+    """Typed view of ``[source.s3]`` and its staging defaults."""
+
+    endpoint_url: str = ""
+    region: str = "auto"
+    path_style: bool = True
+    staging_dir: Path | None = None
+    max_workers: int = 4
+    retries: int = 3
+    disk_reserve: int = 10 * 1024**3
+    client: Any = field(default=None, repr=False, compare=False)
+    client_factory: Any = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        endpoint_url = str(self.endpoint_url or "").strip()
+        if not endpoint_url:
+            raise SourceConfigError(
+                "endpoint_url is required for an s3:// source",
+                hint="add [source.s3].endpoint_url to the machine settings",
+            )
+        object.__setattr__(self, "endpoint_url", endpoint_url)
+        object.__setattr__(self, "region", str(self.region or "auto"))
+        object.__setattr__(
+            self,
+            "path_style",
+            _config_bool(
+                self.path_style,
+                "path_style",
+                hint="set [source.s3].path_style to true or false",
+            ),
+        )
+        staging = self.staging_dir
+        object.__setattr__(
+            self,
+            "staging_dir",
+            None
+            if staging is None or str(staging).strip() == ""
+            else Path(str(staging)).expanduser(),
+        )
+        object.__setattr__(
+            self,
+            "max_workers",
+            _config_int(
+                self.max_workers,
+                "max_workers",
+                minimum=1,
+                hint="set [source.s3].max_workers to a positive integer",
+            ),
+        )
+        object.__setattr__(
+            self,
+            "retries",
+            _config_int(
+                self.retries,
+                "retries",
+                minimum=0,
+                hint="set [source.s3].retries to a non-negative integer",
+            ),
+        )
+        from neurogen.data.datasets.staging import parse_byte_size
+
+        try:
+            disk_reserve = parse_byte_size(self.disk_reserve)
+        except (TypeError, ValueError) as exc:
+            raise SourceConfigError(
+                f"disk_reserve must be a byte size, got {self.disk_reserve!r}",
+                hint='set [source.s3].disk_reserve such as "10 GiB"',
+            ) from exc
+        object.__setattr__(self, "disk_reserve", disk_reserve)
+
+
 class S3SourceHandler(SourceHandler):
     """Stage an ``s3://`` dataset location into a local directory.
 
@@ -221,33 +328,17 @@ class S3SourceHandler(SourceHandler):
 
     backend = "s3"
     config_section = "[source.s3]"
-
-    def _config_error(
-        self, reason: str, *, hint: str | None = None
-    ) -> SourceConfigError:
-        """A config error that names the loc and the section to edit."""
-        return SourceConfigError(
-            source_error_message(
-                backend=self.backend,
-                loc=self.loc,
-                name=self.name,
-                dataset=self.dataset,
-                config_section=self.config_section,
-                reason=reason,
-                hint=hint,
-            )
-        )
+    config_type = S3SourceConfig
 
     def __init__(
         self,
         *,
         loc: str,
         name: str | None = None,
-        config: dict[str, Any] | None = None,
+        config: dict[str, Any] | S3SourceConfig | None = None,
         dataset: str | None = None,
         require_exists: bool = True,
     ) -> None:
-        config = dict(config or {})
         bucket, prefix = _parse_s3_location(loc)
         super().__init__(
             loc=loc,
@@ -258,55 +349,8 @@ class S3SourceHandler(SourceHandler):
         )
         self.bucket = bucket
         self.prefix = prefix
-        self.endpoint_url = str(config.get("endpoint_url") or "")
-        if not self.endpoint_url:
-            raise self._config_error(
-                "endpoint_url is required for an s3:// source",
-                hint="add [source.s3].endpoint_url to the machine settings",
-            )
-        self.region = str(config.get("region") or "auto")
-        self.path_style = bool(config.get("path_style", True))
-        self.staging_dir = (
-            None if config.get("staging_dir") is None else Path(config["staging_dir"])
-        )
-        raw_workers = config.get("max_workers", DEFAULT_MAX_WORKERS)
-        try:
-            self.max_workers = int(raw_workers)
-        except (TypeError, ValueError) as exc:
-            raise self._config_error(
-                f"max_workers must be an integer, got {raw_workers!r}",
-                hint="set [source.s3].max_workers to a positive integer",
-            ) from exc
-        if self.max_workers < 1:
-            raise self._config_error(
-                f"max_workers must be >= 1, got {self.max_workers}",
-                hint="set [source.s3].max_workers to a positive integer",
-            )
-        raw_retries = config.get("retries", DEFAULT_RETRIES)
-        try:
-            self.retries = int(raw_retries)
-        except (TypeError, ValueError) as exc:
-            raise self._config_error(
-                f"retries must be an integer, got {raw_retries!r}",
-                hint="set [source.s3].retries to a non-negative integer",
-            ) from exc
-        if self.retries < 0:
-            raise self._config_error(
-                f"retries must be >= 0, got {self.retries}",
-                hint="set [source.s3].retries to a non-negative integer",
-            )
-        from neurogen.data.datasets.staging import parse_byte_size
-
-        raw_reserve = config.get("disk_reserve", DEFAULT_DISK_RESERVE)
-        try:
-            self.disk_reserve = parse_byte_size(raw_reserve)
-        except (TypeError, ValueError) as exc:
-            raise self._config_error(
-                f"disk_reserve must be a byte size, got {raw_reserve!r}",
-                hint='set [source.s3].disk_reserve such as "10 GiB"',
-            ) from exc
-        self._client_obj: Any = config.get("client")
-        self._client_factory = config.get("client_factory")
+        self._client_obj: Any = self.config.client
+        self._client_factory = self.config.client_factory
         self.manifest: StagingManifest | None = None
         self.staging_path: Path | None = None
         self._resolved_path: Path | None = None
@@ -317,13 +361,13 @@ class S3SourceHandler(SourceHandler):
                 self._client_obj = self._client_factory()
             else:
                 self._client_obj = _s3_client(
-                    self.endpoint_url, self.region, self.path_style
+                    self.config.endpoint_url, self.config.region, self.config.path_style
                 )
         return self._client_obj
 
     def resolve(self) -> Path:
         if not self.require_exists:
-            raise self._config_error(
+            raise self.config_error(
                 "the S3 source backend is read-only and cannot be an output",
                 hint="write outputs to a local or Modal source",
             )
@@ -332,7 +376,7 @@ class S3SourceHandler(SourceHandler):
         from neurogen.data.datasets.staging import staging_root
 
         root = staging_root(
-            bucket=self.bucket, prefix=self.prefix, staging_dir=self.staging_dir
+            bucket=self.bucket, prefix=self.prefix, staging_dir=self.config.staging_dir
         )
         self.manifest = self._stage(
             bucket=self.bucket, prefix=self.prefix, root=root
@@ -361,7 +405,7 @@ class S3SourceHandler(SourceHandler):
             return root
         split = Path(self.dataset)
         if split.is_absolute() or any(part == ".." for part in split.parts):
-            raise self._config_error(
+            raise self.config_error(
                 "dataset split must be a relative name inside the staged prefix",
                 hint="use a split label such as train or val",
             )
@@ -404,9 +448,11 @@ class S3SourceHandler(SourceHandler):
             {
                 "bucket": self.bucket,
                 "prefix": self.prefix,
-                "endpoint_url": self.endpoint_url,
+                "endpoint_url": self.config.endpoint_url,
                 "staging_dir": (
-                    None if self.staging_dir is None else str(self.staging_dir)
+                    None
+                    if self.config.staging_dir is None
+                    else str(self.config.staging_dir)
                 ),
             }
         )
@@ -415,7 +461,7 @@ class S3SourceHandler(SourceHandler):
     # --- listing ---------------------------------------------------------
 
     def _list_objects(self, bucket: str, prefix: str) -> list[dict[str, Any]]:
-        attempts = self.retries + 1
+        attempts = self.config.retries + 1
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:
@@ -597,15 +643,15 @@ class S3SourceHandler(SourceHandler):
     ) -> None:
         from neurogen.data.datasets.staging import human_bytes
 
-        needed = required_bytes + self.disk_reserve
+        needed = required_bytes + self.config.disk_reserve
         if needed <= available_bytes:
             return
         raise OSError(
             f"Insufficient disk to stage s3://{bucket}/{prefix.strip('/')}: "
             f"required {required_bytes} bytes ({human_bytes(required_bytes)}), "
             f"available {available_bytes} bytes ({human_bytes(available_bytes)}), "
-            f"disk_reserve {self.disk_reserve} bytes "
-            f"({human_bytes(self.disk_reserve)})"
+            f"disk_reserve {self.config.disk_reserve} bytes "
+            f"({human_bytes(self.config.disk_reserve)})"
         )
 
     def _download_all(
@@ -622,12 +668,12 @@ class S3SourceHandler(SourceHandler):
                 tmp_path=tmp_path,
             )
 
-        if self.max_workers == 1 or len(downloads) <= 1:
+        if self.config.max_workers == 1 or len(downloads) <= 1:
             for entry, dest, tmp_path in downloads:
                 download(entry, dest, tmp_path)
             return
 
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+        with ThreadPoolExecutor(max_workers=self.config.max_workers) as pool:
             futures = {
                 pool.submit(download, entry, dest, tmp_path): (
                     entry,
@@ -655,7 +701,7 @@ class S3SourceHandler(SourceHandler):
         key = str(entry["Key"])
         expected_size = int(entry.get("Size", 0))
         expected_etag = _normalize_etag(entry.get("ETag"))
-        attempts = self.retries + 1
+        attempts = self.config.retries + 1
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:

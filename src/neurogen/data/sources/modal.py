@@ -2,14 +2,32 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from .base import (
+    SourceConfig,
     SourceConfigError,
     SourceHandler,
     SourceNotFoundError,
     source_error_message,
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModalSourceConfig(SourceConfig):
+    """Typed view of ``[source.modal]``."""
+
+    volume: str | None = None
+
+    def __post_init__(self) -> None:
+        raw = self.volume
+        if raw is None or str(raw).strip() == "":
+            raise SourceConfigError(
+                "volume is missing or empty, but the Modal source was selected",
+                hint="set [source.modal].volume to the staged volume label",
+            )
+        object.__setattr__(self, "volume", str(raw).strip())
 
 
 class ModalSourceHandler(SourceHandler):
@@ -22,25 +40,12 @@ class ModalSourceHandler(SourceHandler):
 
     backend = "modal"
     config_section = "[source.modal]"
+    config_type = ModalSourceConfig
 
     def _volume(self) -> str:
-        raw = self.config.get("volume")
-        if raw is None or str(raw).strip() == "":
-            raise SourceConfigError(
-                source_error_message(
-                    backend=self.backend,
-                    loc=self.loc,
-                    name=self.name,
-                    dataset=self.dataset,
-                    config_section=self.config_section,
-                    reason=(
-                        "volume is missing or empty, but the Modal source "
-                        "was selected"
-                    ),
-                    hint="set [source.modal].volume to the staged volume label",
-                )
-            )
-        return str(raw).strip()
+        volume = self.config.volume
+        assert volume is not None  # guaranteed by ModalSourceConfig
+        return volume
 
     def _relative_name(self) -> Path:
         path = Path(self.name)
@@ -95,8 +100,8 @@ class ModalSourceHandler(SourceHandler):
 
     def describe(self) -> dict[str, object]:
         info = super().describe()
-        volume = self.config.get("volume")
-        info["volume"] = None if volume is None else str(volume)
+        volume = self.config.volume
+        info["volume"] = volume
         info["mount"] = f"/modal/{volume}" if volume else None
         return info
 
@@ -115,7 +120,7 @@ class ModalDataSource(ModalSourceHandler):
         super().__init__(
             loc=f"modal:{name}",
             name=name,
-            config={"volume": volume},
+            config=ModalSourceConfig(volume=volume),
             dataset=dataset,
             require_exists=require_exists,
         )

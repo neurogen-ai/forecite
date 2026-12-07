@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from .base import Purpose, SourceConfigError, SourceHandler, source_error_message
 from .local import LocalSourceHandler
 from .modal import ModalSourceHandler
-from .s3 import S3SourceHandler
+from .s3 import S3SourceConfig, S3SourceHandler
 
 if TYPE_CHECKING:
     from neurogen.config.env import Env
@@ -290,9 +290,9 @@ def resolve_dataset_source(
     env: "Env",
     *,
     dataset: str | None = None,
-    max_workers: int = 4,
-    retries: int = 3,
-    disk_reserve: int | str = "10 GiB",
+    max_workers: int = S3SourceConfig.max_workers,
+    retries: int = S3SourceConfig.retries,
+    disk_reserve: int | str = S3SourceConfig.disk_reserve,
 ) -> SourceHandler:
     """Resolve an input dataset loc, keeping experiment staging options."""
     return resolve_source(

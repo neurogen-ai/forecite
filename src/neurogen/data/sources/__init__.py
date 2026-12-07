@@ -3,14 +3,15 @@
 from .base import (
     DataSource,
     Purpose,
+    SourceConfig,
     SourceConfigError,
     SourceHandler,
     SourceNotFoundError,
     get_source_identity,
     source_error_message,
 )
-from .local import LocalDataSource, LocalSourceHandler
-from .modal import ModalDataSource, ModalSourceHandler
+from .local import LocalDataSource, LocalSourceConfig, LocalSourceHandler
+from .modal import ModalDataSource, ModalSourceConfig, ModalSourceHandler
 from .resolver import (
     SOURCE_HANDLERS,
     SourceResolver,
@@ -20,11 +21,12 @@ from .resolver import (
     resolve_dataset_source,
     resolve_source,
 )
-from .s3 import S3SourceHandler
+from .s3 import S3SourceConfig, S3SourceHandler
 
 __all__ = [
     "DataSource",
     "Purpose",
+    "SourceConfig",
     "SourceConfigError",
     "SourceHandler",
     "SourceNotFoundError",
@@ -32,9 +34,12 @@ __all__ = [
     "SourceResolver",
     "SourceSpec",
     "LocalDataSource",
+    "LocalSourceConfig",
     "LocalSourceHandler",
     "ModalDataSource",
+    "ModalSourceConfig",
     "ModalSourceHandler",
+    "S3SourceConfig",
     "S3SourceHandler",
     "build_source_from_cli",
     "parse_source_options",
