@@ -79,7 +79,7 @@ class SourceHandler(ABC):
     def resolve(self) -> Path:
         """Validate this source and return the local path holding its data."""
 
-    def remote_identity(self) -> Mapping[Path, object] | None:
+    def source_identity(self) -> Mapping[Path, object] | None:
         """Optional identity map used by the dataset IPC cache stamp."""
         return None
 
@@ -100,8 +100,8 @@ class SourceHandler(ABC):
 DataSource = SourceHandler
 
 
-def source_remote_identity(
+def get_source_identity(
     source: SourceHandler,
 ) -> Mapping[Path, object] | None:
-    """Remote identity mapping for a staged source, or ``None``."""
-    return source.remote_identity()
+    """Source identity mapping for a staged source, or ``None``."""
+    return source.source_identity()

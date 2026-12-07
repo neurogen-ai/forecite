@@ -392,8 +392,8 @@ class S3SourceHandler(SourceHandler):
             )
         )
 
-    def remote_identity(self) -> dict[Path, StagedObject]:
-        """Remote identity for staged files, used by the IPC cache stamp."""
+    def source_identity(self) -> dict[Path, StagedObject]:
+        """Source identity for staged files, used by the IPC cache stamp."""
         if self.manifest is None:
             return {}
         return self.manifest.identities()

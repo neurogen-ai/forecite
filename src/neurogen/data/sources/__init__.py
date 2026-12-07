@@ -6,8 +6,8 @@ from .base import (
     SourceConfigError,
     SourceHandler,
     SourceNotFoundError,
+    get_source_identity,
     source_error_message,
-    source_remote_identity,
 )
 from .local import LocalDataSource, LocalSourceHandler
 from .modal import ModalDataSource, ModalSourceHandler
@@ -38,8 +38,8 @@ __all__ = [
     "S3SourceHandler",
     "build_source_from_cli",
     "parse_source_options",
+    "get_source_identity",
     "resolve_dataset_source",
     "resolve_source",
     "source_error_message",
-    "source_remote_identity",
 ]
