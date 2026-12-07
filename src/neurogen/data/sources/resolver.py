@@ -29,6 +29,11 @@ SOURCE_HANDLERS: dict[str, type[SourceHandler]] = {
     "s3": S3SourceHandler,
 }
 
+SUPPORTED_SOURCE_FORMS = (
+    "s3://<bucket>[/<prefix>], modal:<name>, "
+    "modal://<volume>/<name>, local:<name>, or a bare name"
+)
+
 
 @dataclass(frozen=True)
 class SourceSpec:
@@ -129,7 +134,10 @@ class SourceResolver:
         if scheme == "local":
             name = raw.split(":", 1)[1]
             if not name:
-                raise SourceConfigError("local: source locations must name a dataset")
+                raise SourceConfigError(
+                    "local: source locations must name a dataset. "
+                    f"Supported source forms: {SUPPORTED_SOURCE_FORMS}."
+                )
             if backend is not None and backend != "local":
                 raise SourceConfigError(
                     f"Explicit local: loc conflicts with requested backend {backend!r}"
@@ -152,7 +160,9 @@ class SourceResolver:
                 name = parts.path.lstrip("/")
                 if not volume or not name:
                     raise SourceConfigError(
-                        "modal:// source locations must use modal://<volume>/<name>"
+                        "modal:// source locations must use "
+                        "modal://<volume>/<name>. "
+                        f"Supported source forms: {SUPPORTED_SOURCE_FORMS}."
                     )
                 config = dict(self.env.source.get("modal") or {})
                 config["volume"] = volume
@@ -160,7 +170,8 @@ class SourceResolver:
                 name = raw.split(":", 1)[1]
                 if not name:
                     raise SourceConfigError(
-                        "modal: source locations must name a dataset"
+                        "modal: source locations must name a dataset. "
+                        f"Supported source forms: {SUPPORTED_SOURCE_FORMS}."
                     )
                 config = dict(self.env.source.get("modal") or {})
             if backend is not None and backend != "modal":
@@ -180,8 +191,8 @@ class SourceResolver:
 
         if scheme and "://" in raw:
             raise SourceConfigError(
-                f"Unsupported source loc scheme {scheme!r} in {raw!r}; use "
-                "s3://<bucket>[/<prefix>], modal:<name>, or local:<name>"
+                f"Unsupported source loc scheme {scheme!r} in {raw!r}. "
+                f"Supported source forms: {SUPPORTED_SOURCE_FORMS}."
             )
 
         selected = backend or str(self.env.source.get("default", "local"))

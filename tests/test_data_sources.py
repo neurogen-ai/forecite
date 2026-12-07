@@ -207,8 +207,15 @@ def test_s3_loc_carries_staging_tuning(tmp_path: Path) -> None:
 
 
 def test_unsupported_uri_scheme_fails(tmp_path: Path) -> None:
-    with pytest.raises(SourceConfigError, match="Unsupported source loc scheme"):
+    with pytest.raises(SourceConfigError) as exc_info:
         resolve_source("gs://bucket/prefix", _env(tmp_path))
+
+    message = str(exc_info.value)
+    assert "Unsupported source loc scheme 'gs'" in message
+    assert "s3://<bucket>[/<prefix>]" in message
+    assert "modal:<name>" in message
+    assert "modal://<volume>/<name>" in message
+    assert "local:<name>" in message
 
 
 def test_bare_name_cannot_select_s3(tmp_path: Path) -> None:
