@@ -46,7 +46,7 @@ def test_local_handler_requires_an_existing_base_dir(tmp_path: Path) -> None:
         loc="foo",
         name="foo",
         config={"base_dir": str(tmp_path / "missing")},
-        require_exists=False,
+        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match=r"base_dir does not exist"):
@@ -54,15 +54,13 @@ def test_local_handler_requires_an_existing_base_dir(tmp_path: Path) -> None:
 
 
 def test_local_handler_rejects_an_empty_base_dir(tmp_path: Path) -> None:
-    source = LocalSourceHandler(
-        loc="foo",
-        name="foo",
-        config={"base_dir": ""},
-        require_exists=False,
-    )
-
-    with pytest.raises(SourceConfigError, match="base_dir is missing or empty"):
-        source.resolve()
+    with pytest.raises(SourceConfigError, match="base_dir is required"):
+        LocalSourceHandler(
+            loc="foo",
+            name="foo",
+            config={"base_dir": ""},
+            purpose="output",
+        )
 
 
 def test_local_input_requires_the_dataset_but_output_does_not(tmp_path: Path) -> None:
@@ -75,7 +73,7 @@ def test_local_input_requires_the_dataset_but_output_does_not(tmp_path: Path) ->
         loc="foo",
         name="foo",
         config={"base_dir": str(base)},
-        require_exists=False,
+        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match="dataset directory does not exist"):
@@ -126,7 +124,7 @@ def test_modal_handler_reports_a_missing_mount() -> None:
         loc="modal:foo",
         name="foo",
         config={"volume": "definitely-not-mounted"},
-        require_exists=False,
+        purpose="output",
     )
 
     with pytest.raises(SourceNotFoundError, match="not mounted"):
@@ -239,7 +237,7 @@ def test_source_handler_table_maps_each_scheme_to_its_class() -> None:
 
 
 def test_s3_invalid_numeric_config_names_the_option(tmp_path: Path) -> None:
-    with pytest.raises(SourceConfigError, match="max_workers must be an integer"):
+    with pytest.raises(SourceConfigError, match="max_workers"):
         S3SourceHandler(
             loc="s3://bucket/prefix",
             name="prefix",
@@ -298,9 +296,21 @@ def test_source_config_objects_carry_the_documented_defaults(tmp_path: Path) -> 
 
 
 def test_source_config_objects_reject_unknown_keys(tmp_path: Path) -> None:
-    from neurogen.data.sources import LocalSourceConfig
-
-    with pytest.raises(SourceConfigError, match="unknown config key"):
-        LocalSourceConfig.from_mapping(
-            {"base_dir": str(tmp_path), "unexpected": "value"}
+    with pytest.raises(SourceConfigError, match="Extra inputs are not permitted"):
+        LocalSourceHandler(
+            loc="foo",
+            name="foo",
+            config={"base_dir": str(tmp_path), "unexpected": "value"},
         )
+
+
+def test_s3_output_reports_unimplemented_upload(tmp_path: Path) -> None:
+    handler = S3SourceHandler(
+        loc="s3://bucket/prefix",
+        name="prefix",
+        config={"endpoint_url": "https://objects.example.invalid"},
+        purpose="output",
+    )
+
+    with pytest.raises(SourceConfigError, match="upload is not implemented"):
+        handler.resolve()
