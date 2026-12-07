@@ -1,41 +1,107 @@
+"""Common source-handler contract and shared error formatting.
+
+A source handler is a lazy, backend-specific description of where a dataset
+lives. Constructing one never touches another backend's config; ``resolve()``
+is the single place that validates the selected backend and makes the data
+available on the local disk.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal
+
+Purpose = Literal["input", "output"]
 
 
-@runtime_checkable
-class DataSource(Protocol):
-    """Backend-specific handle that resolves to a path usable by the local process.
-
-    For local files this is simply ``base_dir / name``. For Modal it is the
-    in-container mount point. Callers that need to read should validate
-    existence themselves; ``resolve`` only returns the location.
-    """
-
-    @property
-    def backend(self) -> str: ...
-
-    def resolve(self) -> Path: ...
+class SourceConfigError(ValueError):
+    """The selected source section is missing or invalid."""
 
 
-@runtime_checkable
-class SourceBackend(Protocol):
-    """Factory for :class:`DataSource` instances of a particular backend."""
+class SourceNotFoundError(FileNotFoundError):
+    """The selected source resolved, but the data or mount is not present."""
 
-    name: str
 
-    def __init__(self, config: dict[str, Any]) -> None: ...
+def source_error_message(
+    *,
+    backend: str,
+    loc: str,
+    name: str,
+    config_section: str,
+    reason: str,
+    dataset: str | None = None,
+    resolved_path: Path | None = None,
+    hint: str | None = None,
+) -> str:
+    """Canonical multi-line source error shared by every backend."""
+    lines = [
+        "Source resolution failed.",
+        f"loc: {loc!r}",
+        f"backend: {backend}",
+        f"config: {config_section}",
+    ]
+    if dataset:
+        lines.append(f"dataset: {dataset!r}")
+    if name:
+        lines.append(f"name: {name!r}")
+    if resolved_path is not None:
+        lines.append(f"resolved path: {resolved_path}")
+    lines.append(f"reason: {reason}")
+    if hint:
+        lines.append(f"hint: {hint}")
+    return "\n".join(lines)
 
-    def get_source(self, name: str) -> DataSource: ...
+
+class SourceHandler(ABC):
+    """A lazy source definition that resolves to a local path on demand."""
+
+    backend: str
+    config_section: str
+
+    def __init__(
+        self,
+        *,
+        loc: str,
+        name: str,
+        config: Mapping[str, Any] | None = None,
+        dataset: str | None = None,
+        require_exists: bool = True,
+    ) -> None:
+        self.loc = loc
+        self.name = name
+        self.config = dict(config or {})
+        self.dataset = dataset
+        self.require_exists = require_exists
+
+    @abstractmethod
+    def resolve(self) -> Path:
+        """Validate this source and return the local path holding its data."""
+
+    def remote_identity(self) -> Mapping[Path, object] | None:
+        """Optional identity map used by the dataset IPC cache stamp."""
+        return None
+
+    def describe(self) -> dict[str, object]:
+        """Stable source description for diagnostics and the ``source`` app."""
+        return {
+            "backend": self.backend,
+            "loc": self.loc,
+            "name": self.name,
+            "dataset": self.dataset,
+            "config_section": self.config_section,
+            "purpose": "input" if self.require_exists else "output",
+        }
+
+
+# The public API name used by dataset and pipeline type hints predates the
+# handler split. It now names the abstract handler.
+DataSource = SourceHandler
 
 
 def source_remote_identity(
-    source: DataSource,
+    source: SourceHandler,
 ) -> Mapping[Path, object] | None:
-    """Optional per-source remote identity mapping for the IPC cache stamp.
-
-    Only a staged remote source implements ``remote_identity()``; local and
-    Modal sources return ``None`` and the stamp keeps the mtime fallback.
-    """
-    getter = getattr(source, "remote_identity", None)
-    return getter() if callable(getter) else None
+    """Remote identity mapping for a staged source, or ``None``."""
+    return source.remote_identity()

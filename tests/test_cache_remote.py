@@ -120,15 +120,22 @@ def _config(name: str) -> TextSequenceDatasetConfig:
 
 
 def _backend(
-    tmp_path: Path, fake: FakeS3, *, staging: str = "staging"
-) -> s3_module.S3SourceBackend:
-    return s3_module.S3SourceBackend(
-        {
+    tmp_path: Path,
+    fake: FakeS3,
+    *,
+    staging: str = "staging",
+    loc: str = "s3://bucket/prefix",
+) -> s3_module.S3SourceHandler:
+    _, _, prefix = loc.removeprefix("s3://").partition("/")
+    return s3_module.S3SourceHandler(
+        loc=loc,
+        name=prefix,
+        config={
             "endpoint_url": "https://objects.example.invalid",
             "staging_dir": str(tmp_path / staging),
             "client": fake,
             "max_workers": 1,
-        }
+        },
     )
 
 
@@ -145,7 +152,8 @@ def _stage(
     if experiment is not None:
         os.environ[EXPERIMENT_ENV_VAR] = experiment
     try:
-        source = _backend(tmp_path, fake, staging=staging).get_source(loc)
+        source = _backend(tmp_path, fake, staging=staging, loc=loc)
+        source.resolve()
         TextSequenceDataset(config=_config(name), source=source)
         return source.resolve()
     finally:

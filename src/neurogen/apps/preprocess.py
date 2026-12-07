@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from neurogen.apps.source_args import (
-    build_source_backend_from_cli,
+from neurogen.apps.source_options import (
     source_backend_arg,
     source_base_dir_arg,
     source_opt_arg,
@@ -21,7 +20,7 @@ from neurogen.apps.preprocess_ops import _parse_ops
 from neurogen.utils.logging import setup_logger
 
 if TYPE_CHECKING:
-    from neurogen.data.sources import DataSource, SourceBackend
+    from neurogen.data.sources import SourceHandler
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -32,27 +31,94 @@ app = typer.Typer(pretty_exceptions_enable=False)
 
 
 
+def _source_handler(
+    *,
+    env,
+    loc: str,
+    source_backend: str | None,
+    source_opts: list[str],
+    source_base_dir: Path | None,
+    source_volume: str | None,
+    purpose: str,
+):
+    from neurogen.data.sources import SourceConfigError, build_source_from_cli
+
+    try:
+        return build_source_from_cli(
+            env,
+            loc=loc,
+            source_backend=source_backend,
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=source_volume,
+            purpose=purpose,
+        )
+    except SourceConfigError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 def _resolve_origin(
-    origin: str, source_backend: SourceBackend
-) -> tuple[DataSource, str]:
-    """Map a CLI origin (path or dataset name) to a DataSource and base name."""
-    from neurogen.data.sources import LocalSourceBackend
+    origin: str,
+    *,
+    env,
+    source_backend: str | None,
+    source_opts: list[str],
+    source_base_dir: Path | None,
+    source_volume: str | None,
+) -> tuple[SourceHandler, str]:
+    """Map a CLI origin (path or dataset name) to a source handler."""
+    from neurogen.data.sources import LocalSourceHandler
 
     origin_path = Path(origin)
-    if origin_path.exists() and isinstance(source_backend, LocalSourceBackend):
-        base_dir = source_backend.base_dir
+    selected = source_backend or (
+        "local"
+        if source_base_dir is not None
+        else "modal"
+        if source_volume is not None
+        else str(env.source.get("default", "local"))
+    )
+    if origin_path.exists() and selected == "local":
+        probe = _source_handler(
+            env=env,
+            loc=".",
+            source_backend="local",
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=None,
+            purpose="output",
+        )
+        assert isinstance(probe, LocalSourceHandler)
         try:
-            name = str(origin_path.relative_to(base_dir))
+            name = str(origin_path.resolve().relative_to(probe.base_dir.resolve()))
         except ValueError as exc:
             raise typer.BadParameter(
-                f"Path {origin} is not under the local source base_dir {base_dir}"
+                f"Path {origin} is not under the local source base_dir "
+                f"{probe.base_dir}"
             ) from exc
-        origin_source = source_backend.get_source(name)
-        base_name = origin_path.stem
-    else:
-        origin_source = source_backend.get_source(origin)
-        base_name = origin
-    return origin_source, base_name
+        return (
+            _source_handler(
+                env=env,
+                loc=name,
+                source_backend="local",
+                source_opts=source_opts,
+                source_base_dir=source_base_dir,
+                source_volume=None,
+                purpose="input",
+            ),
+            origin_path.stem,
+        )
+    return (
+        _source_handler(
+            env=env,
+            loc=origin,
+            source_backend=source_backend,
+            source_opts=source_opts,
+            source_base_dir=source_base_dir,
+            source_volume=source_volume,
+            purpose="input",
+        ),
+        origin,
+    )
 
 
 @app.command()
@@ -260,12 +326,14 @@ def main(
         },
     )
 
-    source_backend_obj = build_source_backend_from_cli(
+    source_backend_obj = _source_handler(
         env=env,
+        loc=".",
         source_backend=source_backend,
         source_opts=source_opts,
         source_base_dir=source_base_dir,
         source_volume=source_volume,
+        purpose="output",
     )
 
     if runtime_name is None:
@@ -284,16 +352,31 @@ def main(
     runtime = build_runtime(runtime_name, env)
 
     supported = getattr(runtime, "supported_source_backends", {"local"})
-    if source_backend_obj.name not in supported:
+    if source_backend_obj.backend not in supported:
         raise typer.BadParameter(
             f"Runtime {runtime_name!r} does not support source backend "
-            f"{source_backend_obj.name!r}"
+            f"{source_backend_obj.backend!r}"
         )
 
-    origin_source, base_name = _resolve_origin(origin, source_backend_obj)
+    origin_source, base_name = _resolve_origin(
+        origin,
+        env=env,
+        source_backend=source_backend,
+        source_opts=source_opts,
+        source_base_dir=source_base_dir,
+        source_volume=source_volume,
+    )
 
     dest_name = name if name else f"{base_name}-preprocessed"
-    destination = source_backend_obj.get_source(dest_name)
+    destination = _source_handler(
+        env=env,
+        loc=dest_name,
+        source_backend=origin_source.backend,
+        source_opts=source_opts,
+        source_base_dir=source_base_dir,
+        source_volume=source_volume,
+        purpose="output",
+    )
 
     steps = _parse_ops(
         ops,

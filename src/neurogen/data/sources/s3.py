@@ -1,9 +1,10 @@
 """S3-compatible dataset source with a local staging cache.
 
 An ``s3://<bucket>[/<prefix>]`` dataset location stages every parquet object
-under the prefix into a local directory. Staging completes inside
-``get_source`` so the dataset's existing presence check and parquet scan see a
-plain local directory; ``resolve`` always returns that staged directory.
+under the prefix into a local directory. Staging completes inside ``resolve``
+so the dataset's presence check and parquet scan see a plain local directory.
+When a dataset split is named, ``resolve`` returns a matching subdirectory
+under the staged prefix if one exists.
 
 The local staging manifest records each object's size and ETag. An unchanged
 object is skipped, a changed one is downloaded again, and the dataset IPC
@@ -21,15 +22,17 @@ import os
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from logging import getLogger
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
-from neurogen.data.sources.base import DataSource, SourceBackend
-from neurogen.data.sources.registry import register_source_backend
+from neurogen.data.sources.base import (
+    SourceConfigError,
+    SourceHandler,
+    source_error_message,
+)
 from neurogen.utils.logging import setup_logger
 
 if TYPE_CHECKING:
@@ -207,39 +210,49 @@ def _last_modified(value: object) -> str | None:
     return str(value)
 
 
-@dataclass(frozen=True, kw_only=True)
-class S3DatasetSource:
-    """A staged S3 dataset location resolved to a local directory."""
+class S3SourceHandler(SourceHandler):
+    """Stage an ``s3://`` dataset location into a local directory.
 
-    bucket: str
-    prefix: str
-    staging_path: Path
-    manifest: StagingManifest
+    The selected ``[source.s3]`` config is read here, never by an unselected
+    local or Modal handler. ``resolve()`` performs the listing, validation,
+    download, and manifest write.
+    """
 
-    @property
-    def backend(self) -> str:
-        return "s3"
+    backend = "s3"
+    config_section = "[source.s3]"
 
-    def resolve(self) -> Path:
-        return self.staging_path
-
-    def remote_identity(self) -> dict[Path, StagedObject]:
-        """Remote identity for staged files, used by the IPC cache stamp."""
-        return self.manifest.identities()
-
-
-@register_source_backend("s3")
-class S3SourceBackend:
-    """Stage an ``s3://`` dataset location into a local cache."""
-
-    name = "s3"
-
-    def __init__(self, config: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        *,
+        loc: str,
+        name: str | None = None,
+        config: dict[str, Any] | None = None,
+        dataset: str | None = None,
+        require_exists: bool = True,
+    ) -> None:
+        config = dict(config or {})
+        bucket, prefix = _parse_s3_location(loc)
+        super().__init__(
+            loc=loc,
+            name=name if name is not None else prefix,
+            config=config,
+            dataset=dataset,
+            require_exists=require_exists,
+        )
+        self.bucket = bucket
+        self.prefix = prefix
         self.endpoint_url = str(config.get("endpoint_url") or "")
         if not self.endpoint_url:
-            raise ValueError(
-                "S3 dataset source requires [source.s3].endpoint_url in "
-                "machine settings"
+            raise SourceConfigError(
+                source_error_message(
+                    backend=self.backend,
+                    loc=self.loc,
+                    name=self.name,
+                    dataset=self.dataset,
+                    config_section=self.config_section,
+                    reason="endpoint_url is required for an s3:// source",
+                    hint="add [source.s3].endpoint_url to the machine settings",
+                )
             )
         self.region = str(config.get("region") or "auto")
         self.path_style = bool(config.get("path_style", True))
@@ -248,10 +261,10 @@ class S3SourceBackend:
         )
         self.max_workers = int(config.get("max_workers", DEFAULT_MAX_WORKERS))
         if self.max_workers < 1:
-            raise ValueError("S3 dataset source max_workers must be >= 1")
+            raise SourceConfigError("S3 dataset source max_workers must be >= 1")
         self.retries = int(config.get("retries", DEFAULT_RETRIES))
         if self.retries < 0:
-            raise ValueError("S3 dataset source retries must be >= 0")
+            raise SourceConfigError("S3 dataset source retries must be >= 0")
         from neurogen.data.datasets.staging import parse_byte_size
 
         self.disk_reserve = parse_byte_size(
@@ -259,6 +272,8 @@ class S3SourceBackend:
         )
         self._client_obj: Any = config.get("client")
         self._client_factory = config.get("client_factory")
+        self.manifest: StagingManifest | None = None
+        self.staging_path: Path | None = None
 
     def _client(self) -> Any:
         if self._client_obj is None:
@@ -270,27 +285,66 @@ class S3SourceBackend:
                 )
         return self._client_obj
 
-    def get_source(self, name: str) -> DataSource:
+    def resolve(self) -> Path:
+        if not self.require_exists:
+            raise SourceConfigError(
+                source_error_message(
+                    backend=self.backend,
+                    loc=self.loc,
+                    name=self.name,
+                    dataset=self.dataset,
+                    config_section=self.config_section,
+                    reason="the S3 source backend is read-only and cannot be an output",
+                    hint="write outputs to a local or Modal source",
+                )
+            )
         from neurogen.data.datasets.staging import staging_root
 
-        bucket, prefix = _parse_s3_location(name)
         root = staging_root(
-            bucket=bucket, prefix=prefix, staging_dir=self.staging_dir
+            bucket=self.bucket, prefix=self.prefix, staging_dir=self.staging_dir
         )
-        manifest = self._stage(bucket=bucket, prefix=prefix, root=root)
+        self.manifest = self._stage(
+            bucket=self.bucket, prefix=self.prefix, root=root
+        )
+        self.staging_path = root
+        selected = self._select_dataset(root)
         logger.info(
             "Staged s3://%s/%s at %s objects=%d",
-            bucket,
-            prefix.strip("/"),
+            self.bucket,
+            self.prefix.strip("/"),
             root,
-            len(manifest.objects),
+            len(self.manifest.objects),
         )
-        return S3DatasetSource(
-            bucket=bucket,
-            prefix=prefix,
-            staging_path=root,
-            manifest=manifest,
+        return selected
+
+    def _select_dataset(self, root: Path) -> Path:
+        """Pick the dataset split below a staged prefix when one exists."""
+        if not self.dataset:
+            return root
+        candidate = root / self.dataset
+        if candidate.is_dir() and any(candidate.rglob("*.parquet")):
+            return candidate
+        return root
+
+    def remote_identity(self) -> dict[Path, StagedObject]:
+        """Remote identity for staged files, used by the IPC cache stamp."""
+        if self.manifest is None:
+            return {}
+        return self.manifest.identities()
+
+    def describe(self) -> dict[str, object]:
+        info = super().describe()
+        info.update(
+            {
+                "bucket": self.bucket,
+                "prefix": self.prefix,
+                "endpoint_url": self.endpoint_url,
+                "staging_dir": (
+                    None if self.staging_dir is None else str(self.staging_dir)
+                ),
+            }
         )
+        return info
 
     # --- listing ---------------------------------------------------------
 
@@ -623,13 +677,13 @@ class S3SourceBackend:
 def _parse_s3_location(loc: str) -> tuple[str, str]:
     parts = urlsplit(loc)
     if parts.scheme.lower() != "s3":
-        raise ValueError(f"Expected an s3:// dataset location, got {loc!r}")
+        raise SourceConfigError(f"Expected an s3:// dataset location, got {loc!r}")
     if not parts.netloc:
-        raise ValueError(
+        raise SourceConfigError(
             f"S3 dataset location must name a bucket, got {loc!r}"
         )
     if parts.query or parts.fragment:
-        raise ValueError(
+        raise SourceConfigError(
             f"S3 dataset location {loc!r} must not carry a query or fragment"
         )
     return parts.netloc, parts.path.strip("/")

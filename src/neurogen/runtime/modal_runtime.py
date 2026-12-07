@@ -602,8 +602,8 @@ def _in_container_runtime() -> _InContainerRuntime:
 def run_preprocess_remote(job: PreprocessJob) -> DataSource:
     """Container entry point for the full preprocessing pipeline.
 
-    Volumes are mounted at the same paths ``ModalDataSource.resolve()``
-    returns. The pipeline runs in this CPU container, but embedders are routed
+    Volumes are mounted at the same paths the Modal source handler returns.
+    The pipeline runs in this CPU container, but embedders are routed
     through ``ModalEmbedder`` so batches execute on ``ModalEmbeddingGPU``.
     """
     logger.info(
@@ -632,8 +632,8 @@ def run_preprocess_remote(job: PreprocessJob) -> DataSource:
 def run_describe_remote(job: DescribeJob) -> None:
     """Container entry point for the describe pipeline.
 
-    The staged volume is mounted at the same path ``ModalDataSource.resolve()``
-    returns, so the job's ``DataSource`` resolves inside the container.
+    The staged volume is mounted at the same path the Modal source handler
+    returns, so the job's source resolves inside the container.
     """
     logger.info(
         "run_describe_remote: starting describe job source=%r",
@@ -831,11 +831,6 @@ class ModalRuntime:
     def get_embedder(self, key: str, **kwargs: Any) -> TextEmbedder:
         logger.debug("ModalRuntime.get_embedder: key=%r kwargs=%r", key, kwargs)
         return _build_modal_embedder(key, **kwargs)
-
-    def get_source(self, root: str | Path, name: str) -> DataSource:
-        # ``root`` is a volume mount root such as "/modal/<volume-label>";
-        # its last segment is the volume label.
-        return ModalDataSource(volume=Path(root).name, name=name)
 
     def run_preprocess(self, job: PreprocessJob) -> DataSource:
         logger.info(
