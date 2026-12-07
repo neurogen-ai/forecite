@@ -45,6 +45,11 @@ _READ_TIMEOUT = 30.0
 _MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
+#: S3 config fetches must fail instead of inheriting botocore's long defaults.
+_S3_CONNECT_TIMEOUT = 10.0
+_S3_READ_TIMEOUT = 30.0
+_S3_MAX_ATTEMPTS = 3
+
 
 @dataclass(frozen=True)
 class ConfigSource:
@@ -54,6 +59,22 @@ class ConfigSource:
     sha256: str
     scheme: str
     location: str  # redacted for logging, job fields, and tags
+
+
+@dataclass(frozen=True)
+class S3Bootstrap:
+    """Transport settings for fetching an ``s3://`` config object.
+
+    The machine settings document holds ``[source.s3]``, but an ``s3://``
+    document cannot be fetched until that endpoint is known. The project
+    ``config.toml`` (already loaded into ``Env``) supplies the bootstrap, and
+    the standard AWS endpoint variables let an operator point an image at a
+    different account.
+    """
+
+    endpoint_url: str | None = None
+    region: str | None = None
+    path_style: bool | None = None
 
 
 def base_config_source(data: bytes, config_module: str | None) -> ConfigSource:
@@ -103,7 +124,7 @@ def resolve_config_source(spec: str, *, env: Env) -> ConfigSource:
     if lowered.startswith(("http://", "https://")):
         return _from_http(spec)
     if lowered.startswith("s3://"):
-        return _from_s3(spec)
+        return _from_s3(spec, env)
     if lowered.startswith("mlflow://"):
         return _from_mlflow(spec, env)
     return _from_local_path(Path(spec).expanduser(), original=spec)
@@ -303,7 +324,7 @@ def _http_once(
     return status, response_headers, body
 
 
-def _from_s3(spec: str) -> ConfigSource:
+def _from_s3(spec: str, env: Env) -> ConfigSource:
     parts = urlsplit(spec)
     bucket = parts.netloc
     key = parts.path.lstrip("/")
@@ -312,7 +333,17 @@ def _from_s3(spec: str) -> ConfigSource:
             "s3:// config sources must use s3://<bucket>/<key>, got "
             f"{_redact(spec)}"
         )
-    client = _s3_client()
+    bootstrap = _s3_bootstrap(env)
+    endpoint = bootstrap.endpoint_url if bootstrap else None
+    logger.debug(
+        "Fetching config source scheme=s3 location=%s endpoint=%s region=%s "
+        "path_style=%s",
+        _redact(spec),
+        _redact(endpoint) if endpoint else "aws-default",
+        bootstrap.region if bootstrap and bootstrap.region else "aws-default",
+        bootstrap.path_style if bootstrap else "aws-default",
+    )
+    client = _s3_client(bootstrap)
     try:
         body = client.get_object(Bucket=bucket, Key=key)["Body"]
         data = body.read()
@@ -335,16 +366,84 @@ def _from_s3(spec: str) -> ConfigSource:
     )
 
 
-def _s3_client() -> object:
+def _s3_bootstrap(env: Env) -> S3Bootstrap | None:
+    """Build the S3 transport for a config fetch, if any is configured.
+
+    Environment endpoints win over the project table so a runtime can point
+    an image at another account. The client factory resolves these values
+    itself instead of relying on the botocore version to understand
+    ``AWS_ENDPOINT_URL_S3``.
+    """
+    raw_source = getattr(env, "source", None)
+    raw_s3 = raw_source.get("s3") if isinstance(raw_source, dict) else None
+    s3 = raw_s3 if isinstance(raw_s3, dict) else {}
+
+    endpoint = (
+        os.environ.get("AWS_ENDPOINT_URL_S3")
+        or os.environ.get("AWS_ENDPOINT_URL")
+        or _optional_string(s3.get("endpoint_url"))
+    )
+    region = (
+        os.environ.get("AWS_DEFAULT_REGION")
+        or os.environ.get("AWS_REGION")
+        or _optional_string(s3.get("region"))
+    )
+    configured_style = s3.get("path_style")
+    if isinstance(configured_style, bool):
+        path_style: bool | None = configured_style
+    elif endpoint is not None:
+        # A custom endpoint is normally path-style (MinIO, R2, Ceph). This
+        # matches botocore's own default for an explicit endpoint URL.
+        path_style = True
+    else:
+        path_style = None
+
+    if endpoint is None and region is None and path_style is None:
+        return None
+    return S3Bootstrap(
+        endpoint_url=endpoint,
+        region=region,
+        path_style=path_style,
+    )
+
+
+def _optional_string(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _s3_client(bootstrap: S3Bootstrap | None = None) -> object:
     """Create the object-store client; imported lazily for the CLI path."""
     try:
         import boto3
+        from botocore.config import Config
     except ImportError as exc:  # pragma: no cover - exercised without boto3
         raise ValueError(
             "s3:// config sources need boto3; install boto3 or use a local "
             "path, file://, or http(s):// source"
         ) from exc
-    return boto3.client("s3")
+
+    config_kwargs: dict[str, object] = {
+        "connect_timeout": _S3_CONNECT_TIMEOUT,
+        "read_timeout": _S3_READ_TIMEOUT,
+        "retries": {"max_attempts": _S3_MAX_ATTEMPTS},
+    }
+    client_kwargs: dict[str, object] = {}
+    if bootstrap is not None:
+        if bootstrap.endpoint_url:
+            client_kwargs["endpoint_url"] = bootstrap.endpoint_url
+        if bootstrap.region:
+            client_kwargs["region_name"] = bootstrap.region
+        if bootstrap.path_style is not None:
+            config_kwargs["s3"] = {
+                "addressing_style": (
+                    "path" if bootstrap.path_style else "virtual"
+                )
+            }
+    client_kwargs["config"] = Config(**config_kwargs)
+    return boto3.client("s3", **client_kwargs)
 
 
 def _from_mlflow(spec: str, env: Env) -> ConfigSource:

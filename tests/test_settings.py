@@ -92,7 +92,9 @@ def test_http_settings_source_resolves_the_document(
 def test_s3_settings_source_resolves_through_the_lazy_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(source_module, "_s3_client", lambda: _fake_s3(SETTINGS))
+    monkeypatch.setattr(
+        source_module, "_s3_client", lambda *args, **kwargs: _fake_s3(SETTINGS)
+    )
 
     document = resolve_settings("s3://bucket/prefix/settings.toml", tracking_uri=None)
     assert document["env"]["tracking_uri"] == "sqlite:///settings.db"

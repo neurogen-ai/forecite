@@ -391,7 +391,9 @@ def test_remote_settings_spec_is_forwarded_verbatim_in_root_position(
         def get_object(self, *, Bucket: str, Key: str) -> dict[str, _Body]:
             return {"Body": _Body()}
 
-    monkeypatch.setattr(source_module, "_s3_client", lambda: _Client())
+    monkeypatch.setattr(
+        source_module, "_s3_client", lambda *args, **kwargs: _Client()
+    )
 
     fake, launches = _FakeCreateRun(), []
     _invoke_tune(

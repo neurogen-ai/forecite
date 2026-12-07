@@ -20,6 +20,7 @@ from neurogen.config.source import (
     AUTH_VALUE_VAR,
     MAX_HTTP_BYTES,
     ConfigSource,
+    S3Bootstrap,
     base_config_source,
     resolve_config_source,
     run_provenance_tags,
@@ -32,9 +33,16 @@ def _env() -> Env:
 
 @pytest.fixture(autouse=True)
 def _clear_config_auth(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the developer's shell env out of the auth-pair tests."""
+    """Keep the developer's shell env out of the auth and S3 transport tests."""
     monkeypatch.delenv(AUTH_HEADER_VAR, raising=False)
     monkeypatch.delenv(AUTH_VALUE_VAR, raising=False)
+    for name in (
+        "AWS_ENDPOINT_URL_S3",
+        "AWS_ENDPOINT_URL",
+        "AWS_DEFAULT_REGION",
+        "AWS_REGION",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _digest(data: bytes) -> str:
@@ -350,7 +358,9 @@ def test_s3_uses_the_object_store_client_and_redacts_the_location(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _FakeS3()
-    monkeypatch.setattr(source_module, "_s3_client", lambda: fake)
+    monkeypatch.setattr(
+        source_module, "_s3_client", lambda *args, **kwargs: fake
+    )
 
     resolved = resolve_config_source(
         "s3://bucket/key/config.py?versionId=7#frag", env=_env()
@@ -361,6 +371,72 @@ def test_s3_uses_the_object_store_client_and_redacts_the_location(
     assert resolved.scheme == "s3"
     assert resolved.location == "s3://bucket/key/config.py"
     assert fake.calls == [{"Bucket": "bucket", "Key": "key/config.py"}]
+
+
+def test_s3_config_fetch_uses_the_source_s3_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[S3Bootstrap | None] = []
+
+    def fake_client(bootstrap: S3Bootstrap | None = None) -> _FakeS3:
+        seen.append(bootstrap)
+        return _FakeS3()
+
+    monkeypatch.setattr(source_module, "_s3_client", fake_client)
+    env = Env(
+        tracking_uri="http://mlflow:5000",
+        source={
+            "s3": {
+                "endpoint_url": "https://source.example.test",
+                "region": "auto",
+                "path_style": True,
+            }
+        },
+    )
+
+    resolve_config_source("s3://bucket/config.py", env=env)
+
+    assert seen == [
+        S3Bootstrap(
+            endpoint_url="https://source.example.test",
+            region="auto",
+            path_style=True,
+        )
+    ]
+
+
+def test_s3_env_endpoint_overrides_the_source_s3_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[S3Bootstrap | None] = []
+
+    def fake_client(bootstrap: S3Bootstrap | None = None) -> _FakeS3:
+        seen.append(bootstrap)
+        return _FakeS3()
+
+    monkeypatch.setattr(source_module, "_s3_client", fake_client)
+    monkeypatch.setenv("AWS_ENDPOINT_URL_S3", "https://env.example.test")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-2")
+    env = Env(
+        tracking_uri="http://mlflow:5000",
+        source={
+            "s3": {
+                "endpoint_url": "https://source.example.test",
+                "region": "auto",
+                "path_style": False,
+            }
+        },
+    )
+
+    resolve_config_source("s3://bucket/config.py", env=env)
+
+    assert seen == [
+        S3Bootstrap(
+            endpoint_url="https://env.example.test",
+            region="eu-west-2",
+            path_style=False,
+        )
+    ]
 
 
 def test_s3_requires_a_bucket_and_key() -> None:
