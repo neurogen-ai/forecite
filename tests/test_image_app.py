@@ -25,6 +25,7 @@ from neurogen.image.plan import (
     RequirementSource,
     TorchSpec,
 )
+from neurogen.image.source import ProjectSnapshot
 
 runner = CliRunner()
 
@@ -75,6 +76,7 @@ platform = "linux/amd64"
 torch_version = "2.6.0+cu124"
 torch_index_url = "https://download.pytorch.org/whl/cu124"
 apt_packages = ["git"]
+exclude = ["docs"]
 
 [image.env]
 LOG_LEVEL = "info"
@@ -124,7 +126,14 @@ def _plan(
             name=PROJECT_NAME,
             version=PROJECT_VERSION,
             root=Path("/project"),
-            wheel=Path(f"/wheels/{PROJECT_NAME}-{PROJECT_VERSION}-py3-none-any.whl"),
+            snapshot=ProjectSnapshot(
+                root=Path("/snapshot"),
+                digest="a" * 64,
+                files=7,
+                bytes=99,
+                excluded=("build",),
+            ),
+            mode="source",
         ),
         python_version="3.12",
         base_image="python:3.12-slim",
@@ -230,6 +239,31 @@ def test_build_succeeds_with_an_image_section(
     assert calls["write"]["output"] == output / f"{__version__}-py3.12"
 
 
+def test_resolve_receives_the_output_parent_as_an_exclude_root(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_fakes(monkeypatch)
+    output = tmp_path / "out"
+
+    result = _invoke("--output", str(output))
+
+    assert result.exit_code == 0, result.output
+    assert calls["resolve"]["exclude_roots"] == (output.resolve(),)
+
+
+def test_project_wheel_option_is_gone(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fakes(monkeypatch)
+
+    result = _invoke(
+        "--output", str(tmp_path / "out"), "--project-wheel", "demo.whl"
+    )
+
+    assert result.exit_code != 0
+    assert "No such option" in result.output
+
+
 def test_output_defaults_to_dist_images(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -320,6 +354,10 @@ def test_every_flag_reaches_the_resolved_config(
         "linux/arm64",
         "--apt-package",
         "build-essential",
+        "--exclude",
+        "generated",
+        "--exclude",
+        "caches",
         "--env",
         "LOG_LEVEL=debug",
         "--env",
@@ -337,6 +375,8 @@ def test_every_flag_reaches_the_resolved_config(
     assert config.platform == "linux/arm64"
     # --apt-package replaces the section list instead of extending it.
     assert config.apt_packages == ("build-essential",)
+    # --exclude replaces the section list instead of extending it.
+    assert config.exclude == ("generated", "caches")
     # --env/--label merge with the section, the CLI winning on a shared key.
     assert config.env == {"LOG_LEVEL": "debug", "SHARED": "cli"}
     assert config.labels == {
@@ -357,6 +397,7 @@ def test_section_values_survive_without_overrides(
     assert config.python_version == "3.12"
     assert config.torch_version == "2.6.0+cu124"
     assert config.apt_packages == ("git",)
+    assert config.exclude == ("docs",)
     assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
 
 
@@ -365,7 +406,6 @@ def test_explicit_wheels_and_requirements_are_forwarded(
 ) -> None:
     calls = _install_fakes(monkeypatch)
     framework_wheel = tmp_path / "wheels" / "neurogen-0.13.0-py3-none-any.whl"
-    project_wheel = tmp_path / "wheels" / "demo-0.1.0-py3-none-any.whl"
     requirements = tmp_path / "requirements.txt"
 
     result = _invoke(
@@ -373,15 +413,13 @@ def test_explicit_wheels_and_requirements_are_forwarded(
         str(tmp_path / "out"),
         "--framework-wheel",
         str(framework_wheel),
-        "--project-wheel",
-        str(project_wheel),
         "--requirements",
         str(requirements),
     )
 
     assert result.exit_code == 0, result.output
     assert calls["resolve"]["framework_wheel"] == framework_wheel
-    assert calls["resolve"]["project_wheel"] == project_wheel
+    assert "project_wheel" not in calls["resolve"]
     assert calls["resolve"]["requirements"] == requirements
     assert calls["resolve"]["framework"] == "auto"
 
@@ -556,9 +594,10 @@ def test_success_echoes_the_reference_and_build_line(
     assert f"docker build -t {reference} {image_output}/context" in result.output
     assert "secret check: ok" in result.output
     assert "framework: source=pypi" in result.output
-    assert f"project: name={PROJECT_NAME} version={PROJECT_VERSION}" in (
-        result.output
-    )
+    assert (
+        f"project: name={PROJECT_NAME} version={PROJECT_VERSION} mode=source "
+        "wheel=- source=files=7 bytes=99"
+    ) in result.output
     assert "requirements: source=generated entries=1" in result.output
     assert f"output: {image_output}" in result.output
     assert f"manifest: {image_output}/image.manifest.json" in result.output
@@ -572,7 +611,6 @@ def test_help_documents_the_tag_forms() -> None:
         "--output",
         "--framework",
         "--framework-wheel",
-        "--project-wheel",
         "--requirements",
         "--python",
         "--base-image",
@@ -580,6 +618,7 @@ def test_help_documents_the_tag_forms() -> None:
         "--torch-index-url",
         "--platform",
         "--apt-package",
+        "--exclude",
         "--env",
         "--label",
         "--tag",

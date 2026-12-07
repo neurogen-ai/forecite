@@ -77,14 +77,15 @@ def _apply_overrides(
     torch_index_url: str | None,
     platform: str | None,
     apt_packages: list[str],
+    exclude: list[str],
     env: dict[str, str],
     labels: dict[str, str],
 ) -> ImageConfig:
     """Return ``config`` with the CLI scalars, lists, and tables applied.
 
     A CLI scalar replaces the section value only when the flag was supplied.
-    ``--apt-package`` replaces the section list when supplied, while ``--env``
-    and ``--label`` merge key by key with the CLI winning.
+    ``--apt-package`` and ``--exclude`` replace the section list when supplied,
+    while ``--env`` and ``--label`` merge key by key with the CLI winning.
     """
     changes: dict[str, object] = {}
     if python_version is not None:
@@ -99,6 +100,8 @@ def _apply_overrides(
         changes["platform"] = platform
     if apt_packages:
         changes["apt_packages"] = tuple(apt_packages)
+    if exclude:
+        changes["exclude"] = tuple(exclude)
     if env:
         changes["env"] = {**config.env, **env}
     if labels:
@@ -117,6 +120,12 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
     requirements = plan.requirements
     framework_wheel = framework.wheel.name if framework.wheel else "-"
     project_wheel = project.wheel.name if project.wheel else "-"
+    snapshot = project.snapshot
+    source_detail = (
+        "none"
+        if snapshot is None
+        else f"files={snapshot.files} bytes={snapshot.bytes}"
+    )
     requirements_detail = (
         "none"
         if requirements is None
@@ -129,7 +138,7 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
         ),
         (
             f"project: name={project.name} version={project.version} "
-            f"wheel={project_wheel}"
+            f"mode={project.mode} wheel={project_wheel} source={source_detail}"
         ),
         f"requirements: {requirements_detail}",
         f"image: {reference}",
@@ -162,12 +171,6 @@ def export(
         None,
         "--framework-wheel",
         help="Use this prebuilt neurogen wheel instead of --framework auto",
-    ),
-    project_wheel: Path | None = typer.Option(
-        None,
-        "--project-wheel",
-        help="Install this prebuilt project wheel instead of building one "
-        "from the resolved project root",
     ),
     requirements: Path | None = typer.Option(
         None,
@@ -209,6 +212,12 @@ def export(
         "--apt-package",
         help="Extra apt package; repeat to add several. Replaces the "
         "\\[image].apt_packages list when supplied",
+    ),
+    exclude: list[str] = typer.Option(
+        [],
+        "--exclude",
+        help="Project snapshot exclusion pattern; repeat to add several. "
+        "Replaces the \\[image].exclude list when supplied",
     ),
     env: list[str] = typer.Option(
         [],
@@ -252,6 +261,7 @@ def export(
             torch_index_url=torch_index_url,
             platform=platform,
             apt_packages=apt_packages,
+            exclude=exclude,
             env=_parse_pairs("env", env),
             labels=_parse_pairs("label", labels),
         )
@@ -266,9 +276,9 @@ def export(
                 project=project,
                 framework=framework,
                 framework_wheel=framework_wheel,
-                project_wheel=project_wheel,
                 requirements=requirements,
                 work_dir=work_dir,
+                exclude_roots=(Path(output).expanduser().resolve(),),
                 logger=logger,
             )
             reference = image_reference(plan, tag)
