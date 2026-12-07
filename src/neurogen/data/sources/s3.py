@@ -52,6 +52,8 @@ _ = setup_logger(logger)
 PART_SUFFIX = ".part"
 _MAX_BACKOFF_SECONDS = 2.0
 _CHUNK_BYTES = 1024 * 1024
+_PROGRESS_LOG_MIN_BYTES = 64 * 1024**2
+_PROGRESS_LOG_STEP_PERCENT = 10
 
 
 def _s3_client(endpoint_url: str, region: str, path_style: bool) -> Any:
@@ -409,6 +411,13 @@ class S3SourceHandler(SourceHandler):
         last_error: Exception | None = None
         for attempt in range(attempts):
             try:
+                logger.info(
+                    "Listing s3://%s/%s for parquet objects (attempt %d/%d)",
+                    bucket,
+                    prefix.strip("/") or "<root>",
+                    attempt + 1,
+                    attempts,
+                )
                 objects: list[dict[str, Any]] = []
                 token: str | None = None
                 while True:
@@ -470,8 +479,18 @@ class S3SourceHandler(SourceHandler):
     # --- staging ---------------------------------------------------------
 
     def _stage(self, *, bucket: str, prefix: str, root: Path) -> StagingManifest:
-        from neurogen.data.datasets.staging import StagedObject, StagingManifest
+        from neurogen.data.datasets.staging import (
+            StagedObject,
+            StagingManifest,
+            human_bytes,
+        )
 
+        logger.info(
+            "Preparing S3 stage s3://%s/%s -> %s",
+            bucket,
+            prefix.strip("/") or "<root>",
+            root,
+        )
         root.mkdir(parents=True, exist_ok=True)
         self._remove_stale_parts(root)
         previous = StagingManifest.read(root / "manifest.json")
@@ -481,6 +500,14 @@ class S3SourceHandler(SourceHandler):
             for entry in (previous.objects if previous is not None else ())
         }
         listed = self._objects_to_stage(bucket, prefix)
+        listed_bytes = sum(int(entry.get("Size", 0)) for entry in listed)
+        logger.info(
+            "Found %d parquet object(s) (%s) at s3://%s/%s",
+            len(listed),
+            human_bytes(listed_bytes),
+            bucket,
+            prefix.strip("/") or "<root>",
+        )
 
         plan: list[tuple[dict[str, Any], Path, StagedObject | None]] = []
         pending_bytes = 0
@@ -502,9 +529,21 @@ class S3SourceHandler(SourceHandler):
                 plan.append((entry, dest, None))
                 pending_bytes += size
 
+        download_count = sum(1 for _, _, prior in plan if prior is None)
+        available_bytes = _available_bytes(root)
+        logger.info(
+            "S3 staging plan: download %d object(s) (%s), reuse %d; "
+            "available disk %s (%d bytes), disk reserve %s",
+            download_count,
+            human_bytes(pending_bytes),
+            len(plan) - download_count,
+            human_bytes(available_bytes),
+            available_bytes,
+            human_bytes(self.config.disk_reserve),
+        )
         self._preflight(
             required_bytes=pending_bytes,
-            available_bytes=_available_bytes(root),
+            available_bytes=available_bytes,
             bucket=bucket,
             prefix=prefix,
         )
@@ -604,6 +643,26 @@ class S3SourceHandler(SourceHandler):
         bucket: str,
         downloads: list[tuple[dict[str, Any], Path, Path]],
     ) -> None:
+        from neurogen.data.datasets.staging import human_bytes
+
+        if downloads:
+            total_bytes = sum(
+                int(entry.get("Size", 0)) for entry, _, _ in downloads
+            )
+            workers = (
+                1
+                if self.config.max_workers == 1 or len(downloads) <= 1
+                else self.config.max_workers
+            )
+            logger.info(
+                "Starting S3 download: %d object(s), %s total, %d worker(s)",
+                len(downloads),
+                human_bytes(total_bytes),
+                workers,
+            )
+        else:
+            logger.info("S3 staging needs no downloads; all objects are reused")
+
         def download(entry: dict[str, Any], dest: Path, tmp_path: Path) -> None:
             self._download_object(
                 bucket=bucket,
@@ -642,11 +701,21 @@ class S3SourceHandler(SourceHandler):
         dest: Path,
         tmp_path: Path,
     ) -> None:
+        from neurogen.data.datasets.staging import human_bytes
+
         key = str(entry["Key"])
         expected_size = int(entry.get("Size", 0))
         expected_etag = _normalize_etag(entry.get("ETag"))
         attempts = self.config.retries + 1
         last_error: Exception | None = None
+        logger.info(
+            "Downloading s3://%s/%s (%s) to %s",
+            bucket,
+            key,
+            human_bytes(expected_size),
+            tmp_path,
+        )
+        started = time.monotonic()
         for attempt in range(attempts):
             try:
                 self._download_once(
@@ -655,6 +724,13 @@ class S3SourceHandler(SourceHandler):
                     expected_size=expected_size,
                     expected_etag=expected_etag,
                     tmp_path=tmp_path,
+                )
+                logger.info(
+                    "Downloaded s3://%s/%s (%s) in %.1fs",
+                    bucket,
+                    key,
+                    human_bytes(expected_size),
+                    time.monotonic() - started,
                 )
                 return
             except Exception as exc:
@@ -685,6 +761,8 @@ class S3SourceHandler(SourceHandler):
         expected_etag: str,
         tmp_path: Path,
     ) -> None:
+        from neurogen.data.datasets.staging import human_bytes
+
         response = self._client().get_object(Bucket=bucket, Key=key)
         content_length = response.get("ContentLength")
         if content_length is not None and int(content_length) != expected_size:
@@ -700,9 +778,29 @@ class S3SourceHandler(SourceHandler):
             )
 
         tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
+        next_progress = _PROGRESS_LOG_STEP_PERCENT
+        report_progress = expected_size >= _PROGRESS_LOG_MIN_BYTES
         with tmp_path.open("wb") as handle:
             for chunk in _iter_body(response["Body"]):
                 handle.write(chunk)
+                written += len(chunk)
+                if report_progress:
+                    percent = min(100, written * 100 // expected_size)
+                    if percent >= next_progress and percent < 100:
+                        logger.info(
+                            "Downloading s3://%s/%s: %d%% (%s/%s)",
+                            bucket,
+                            key,
+                            percent,
+                            human_bytes(written),
+                            human_bytes(expected_size),
+                        )
+                        next_progress = min(
+                            100,
+                            (percent // _PROGRESS_LOG_STEP_PERCENT + 1)
+                            * _PROGRESS_LOG_STEP_PERCENT,
+                        )
 
         actual_size = tmp_path.stat().st_size
         if actual_size != expected_size:

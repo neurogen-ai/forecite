@@ -182,6 +182,37 @@ def test_listing_is_sorted_and_includes_nested_prefixes(
     assert source.backend == "s3"
 
 
+def test_staging_logs_the_download_plan_and_available_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _RecordingLogger:
+        def __init__(self) -> None:
+            self.infos: list[str] = []
+            self.warnings: list[str] = []
+
+        def info(self, message: str, *args: object) -> None:
+            self.infos.append(message % args)
+
+        def warning(self, message: str, *args: object) -> None:
+            self.warnings.append(message % args)
+
+    fake = FakeS3({"prefix/a.parquet": b"a"})
+    monkeypatch.setattr(s3_module, "_s3_client", lambda *args: fake)
+    recording = _RecordingLogger()
+    monkeypatch.setattr(s3_module, "logger", recording)
+
+    _resolve(_backend(tmp_path, fake))
+
+    logs = "\n".join(recording.infos)
+    assert "Listing s3://bucket/prefix for parquet objects" in logs
+    assert "Found 1 parquet object(s)" in logs
+    assert "S3 staging plan: download 1 object(s)" in logs
+    assert "available disk" in logs
+    assert "Starting S3 download: 1 object(s)" in logs
+    assert "Downloading s3://bucket/prefix/a.parquet" in logs
+    assert "Downloaded s3://bucket/prefix/a.parquet" in logs
+
+
 def test_downloads_are_renamed_from_temporary_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
