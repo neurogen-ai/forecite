@@ -12,17 +12,22 @@ Code: src/neurogen/data/
 
 ## Sources
 
-`SourceHandler` is the abstract source type. Each backend implements one
-`resolve()`, and that call is the only place its config is validated and its
-data is made available on the local disk:
+`SourceHandler` is the abstract dataset source type. Each backend implements
+`resolve()` for input paths and `resolve_output()` for ETL output paths. Config
+is validated only when the selected handler is built, or when its path method
+is called:
 
 - `LocalSourceHandler` resolves `base_dir / name` and checks the dataset
-  directory for an input.
+  directory for an input. `resolve_output()` returns the path without requiring
+  it to exist yet.
 - `ModalSourceHandler` resolves `/modal/<volume>/<name>` and checks that the
-  runtime mounted the volume. The handler does not mount anything; Modal
-  attaches volumes when the image and function are built.
+  runtime mounted the volume. `resolve_output()` checks the mount but not the
+  dataset directory. The handler does not mount anything; Modal attaches
+  volumes when the image and function are built.
 - `S3SourceHandler` lists and stages `s3://<bucket>/<prefix>` into a local
-  directory, then returns that directory. It is read-only.
+  directory for input. `resolve_output()` raises `NotImplementedError` because
+  S3 dataset upload is not implemented. Artifact and checkpoint uploads use
+  the artifact processors instead.
 
 `SourceResolver` parses one loc and builds only the selected handler. Loading
 the environment does not validate every `[source.*]` section, so an `s3://`

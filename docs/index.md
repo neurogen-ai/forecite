@@ -74,7 +74,7 @@ experiment module at that dataset name. See
 | tracker | The object that buffers step outputs and computes an epoch's metrics. |
 | Engine | The class that owns the epoch and batch loop and drives the strategy, tracker, and artifact processors. |
 | runtime | The backend that executes a job, either in the local process or in a Modal container. |
-| source | A backend-specific handler (local, Modal, or S3) that resolves a dataset loc to a path the current process can read. |
+| source | A backend-specific handler (local, Modal, or S3) that resolves dataset input and ETL output paths. Artifact transport belongs to the artifact processors. |
 | staged dataset | A dataset written to the source location and ready for a run. |
 | IPC cache | Per-column Arrow IPC files that a dataset reuses instead of rescanning the source. |
 | checkpoint | The model, optimizer, scheduler, and RNG state saved at an epoch boundary. |
