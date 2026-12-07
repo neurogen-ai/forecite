@@ -68,8 +68,8 @@ machine setting.
 
 Only the selected source section is read. An experiment whose loc is `s3://...`
 does not care whether `[source.local].base_dir` exists, and a `modal:` loc does
-not need `[source.s3]` transport settings. Use `neurogen source check <loc>` to
-see the backend, resolved path, and parquet count before dispatch.
+not need `[source.s3]` transport settings. Resolution errors name the selected
+backend, config section, and resolved path so a bad loc is easy to spot.
 
 Code: src/neurogen/config/experiment.py, src/neurogen/config/env.py
 

@@ -11,7 +11,6 @@ from neurogen.apps import (
     eval,
     image,
     init,
-    source,
     train,
     tune,
 )
@@ -21,7 +20,6 @@ from neurogen.project import ensure_importable, resolve_project, set_project_ove
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(describe, name="describe")
-app.add_typer(source, name="source")
 # Register the preprocess command directly: a single-command sub-Typer would
 # otherwise become a click Group that swallows the positional ORIGIN argument
 # (pre-existing bug with the callback-only pattern).

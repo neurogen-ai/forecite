@@ -152,9 +152,7 @@ one. The full list is in
 Source sections are lazy. A bare dataset name uses `[source].default`;
 `local:<name>`, `modal:<name>`, and `modal://<volume>/<name>` override it, and
 `s3://<bucket>[/<prefix>]` selects S3 staging. Only the selected section is
-read, so an S3 dataset does not need `[source.local].base_dir` to exist. Run
-`neurogen source list` to inspect the definitions and
-`neurogen source check <loc>` to see where one dataset lands.
+read, so an S3 dataset does not need `[source.local].base_dir` to exist.
 
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
 tracking, `mlflow://` for artifacts, and no Modal section. A Modal run

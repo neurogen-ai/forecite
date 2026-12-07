@@ -45,29 +45,6 @@ a workstation and a Modal container.
 Code: src/neurogen/data/sources/resolver.py, src/neurogen/apps/source_options.py,
 src/neurogen/config/env.py
 
-## source
-
-`source` is read-only. `neurogen source list` prints `[source].default` and the
-configured source sections without resolving or validating them. A broken
-`[source.local].base_dir` does not stop the list command, which is useful when
-the selected source is S3 or Modal.
-
-`neurogen source check <loc>` resolves one dataset loc through the same lazy
-resolver used by train, eval, and the data apps. It prints the backend, name,
-optional split, config section, resolved path, existence, and parquet file
-count. `--dataset train` selects a split under an S3 prefix when that split
-directory exists; `--purpose output` allows a path that does not exist yet;
-`--backend` forces a backend for a bare name. A resolution failure prints the
-canonical multi-line source error and exits nonzero.
-
-```console
-neurogen source list
-neurogen source check s3://my-bucket/datasets/example
-neurogen source check train --dataset train --purpose input
-```
-
-Code: src/neurogen/apps/source.py, src/neurogen/data/sources/resolver.py
-
 ## Defaults
 
 | Setting | Default |
@@ -877,7 +854,7 @@ message is quoted from the code that writes it.
 | `s3:// artifact_uri requires [source.s3].endpoint_url in machine settings` | A builtin experiment resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
 | `Source resolution failed.` with `reason: endpoint_url is required for an s3:// source` | A dataset `loc` uses `s3://` without `[source.s3]` transport settings. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
 | `Source resolution failed.` with `reason: base_dir is missing or empty` | A local source was selected and `[source.local].base_dir` is unset. | Set `[source.local].base_dir`, or select a `modal:` or `s3://` loc so the local section is not used. |
-| `Source resolution failed.` with `reason: dataset directory does not exist` | The selected backend resolved, but the dataset is absent at that path. | Run `neurogen source check <loc>` to see the path, then stage or preprocess the dataset. |
+| `Source resolution failed.` with `reason: dataset directory does not exist` | The selected backend resolved, but the dataset is absent at that path. | Inspect the reported resolved path, then stage or preprocess the dataset there. |
 | `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |
 | `Experiment file not found: <path>` | `-e` named a `.py` path that does not exist. | Check the path, or pass an experiment name instead. |
