@@ -97,7 +97,7 @@ def run_dbscan_on_chunk(df_chunk: pl.DataFrame) -> pl.DataFrame:
 def run_engineer_pipeline(job: EngineerJob) -> DataSource:
     """Engineer features over ``job.origin`` and write partitions to ``job.output``."""
     origin_path = job.origin.resolve()
-    output_path = job.output.resolve()
+    output_path = job.output.resolve_output()
     os.makedirs(str(output_path), exist_ok=False)
 
     logger.info(f"Engineering {origin_path} to {output_path}")
