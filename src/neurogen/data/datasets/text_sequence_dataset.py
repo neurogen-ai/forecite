@@ -39,7 +39,7 @@ from neurogen.data.datasets.truncation import (
     random_truncation_offset,
 )
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.sources import DataSource, source_remote_identity
+from neurogen.data.sources import DataSource, get_source_identity
 from neurogen.data.tokenisers import (
     BYTE_VOCAB_SIZE,
     TOKENIZER_NAME,
@@ -500,7 +500,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
                 name=self.name,
                 dataset_class=type(self).__name__,
                 source=source_stamp(
-                    files, remote_identity=source_remote_identity(source)
+                    files, remote_identity=get_source_identity(source)
                 ),
             ),
             auto_remove=config.auto_remove,
