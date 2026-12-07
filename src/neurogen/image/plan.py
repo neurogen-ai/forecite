@@ -80,9 +80,6 @@ class ProjectSource:
     local_wheels: tuple[Path, ...] = ()
     snapshot: ProjectSnapshot | None = None
     mode: str = "wheel"
-    #: Importable project package named by the project marker, and the module
-    #: its experiments live in. The image writes these to a generated marker
-    #: so bare experiment names resolve inside the container.
     package: str = ""
     experiments: str = ""
 
