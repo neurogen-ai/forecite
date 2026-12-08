@@ -81,6 +81,8 @@ eval = "A10G"
 # there. An export needs this section, and the root --settings document supplies
 # it the same way it supplies [runtime.modal].
 [image]
+# Pin a digest (python:3.12-slim@sha256:...) for repeatable builds. A moving
+# tag invalidates every layer after FROM whenever it changes upstream.
 base_image = "python:3.12-slim"
 python_version = "3.12"
 platform = "linux/amd64"
