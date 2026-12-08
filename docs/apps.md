@@ -395,7 +395,7 @@ protocol already uses.
 | Source | Credential source |
 | --- | --- |
 | local path, `file://`, `-` | filesystem permissions and standard input |
-| `s3://` | the standard object-store credential chain and endpoint environment |
+| `s3://` | the standard object-store credential chain; endpoint, region, and path style from the project `[source.s3]` bootstrap or the AWS environment |
 | `mlflow://` | existing `MLFLOW_TRACKING_TOKEN` or `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` |
 | `http(s)://` | one optional generic header pair |
 
@@ -415,6 +415,18 @@ For Cloudflare R2, use the standard object-store environment:
 `https://<account>.r2.cloudflarestorage.com` and `AWS_REGION=auto`. R2 is not a
 separate `r2://` scheme. A presigned URL needs no header; its query string is
 redacted everywhere and the URL is never echoed on failure.
+
+An `s3://` settings or `--config` fetch needs transport settings as well as
+credentials. The document cannot name its own endpoint before it is read, so
+the project `config.toml` `[source.s3]` table supplies the bootstrap: its
+`endpoint_url`, `region`, and `path_style`. `AWS_ENDPOINT_URL_S3` or
+`AWS_ENDPOINT_URL` overrides the endpoint, and `AWS_DEFAULT_REGION` or
+`AWS_REGION` overrides the region; the environment wins over the project
+table. A custom endpoint with no configured `path_style` is addressed
+path-style. These fetches use a 10 second connect timeout, a 30 second read
+timeout, and three attempts, so an unreachable endpoint fails before any run
+starts. In a bare image with no project `config.toml`, set the AWS endpoint
+and region variables explicitly.
 
 #### Fetch venue
 
@@ -858,8 +870,8 @@ message is quoted from the code that writes it.
 | `No artifact URI recorded for run <run_id> and none supplied` | Eval found no `--artifact-uri` and the run's config artifact records no `ARTIFACT_URI`. | Pass `--artifact-uri`; runs before 0.12.0 have no recorded URI. |
 | `Artifact URI '<uri>' requires [source.s3].endpoint_url in machine settings` | Eval resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
 | `s3:// artifact_uri requires [source.s3].endpoint_url in machine settings` | A builtin experiment resolved an `s3://` artifact URI without the S3 transport section. | Add `[source.s3].endpoint_url`, `region`, and `path_style` to `config.toml` or the `--settings` document. |
-| `Source resolution failed.` with `reason: endpoint_url is required for an s3:// source` | A dataset `loc` uses `s3://` without `[source.s3]` transport settings. | Add `[source.s3].endpoint_url`; the bucket and prefix come from the dataset `loc`. |
-| `Source resolution failed.` with `reason: base_dir is missing or empty` | A local source was selected and `[source.local].base_dir` is unset. | Set `[source.local].base_dir`, or select a `modal:` or `s3://` loc so the local section is not used. |
+| `Source resolution failed.` with `reason: endpoint_url: Field required` | A dataset `loc` uses `s3://` without `[source.s3].endpoint_url`. A settings or `--config` fetch does not use this handler: it falls back to the AWS endpoint environment. | Add `[source.s3].endpoint_url` to the project `config.toml`, or set `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL`; the bucket and prefix come from the dataset `loc`. |
+| `Source resolution failed.` with `reason: base_dir: Field required` (or `base_dir: Value error, base_dir is required` for a blank value) | A local source was selected and `[source.local].base_dir` is unset or empty. | Set `[source.local].base_dir`, or select a `modal:` or `s3://` loc so the local section is not used. |
 | `Source resolution failed.` with `reason: dataset directory does not exist` | The selected backend resolved, but the dataset is absent at that path. | Inspect the reported resolved path, then stage or preprocess the dataset there. |
 | `Unknown experiment <name>. Available: [...]` | No builtin module stem matches the name. | Fix the name, or check the printed list. |
 | `Unknown experiment <name> in project <package>` | The project package holds no experiment module with that stem. | Add the module under `<package>/experiments/`, or fix the name. |

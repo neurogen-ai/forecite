@@ -30,8 +30,12 @@ base_dir = "/path/to/data"
 # S3-compatible artifact and dataset transport. Cloudflare R2 is addressed as
 # s3:// with this endpoint and region, not as a separate r2:// scheme. Choose
 # the artifact destination with [env].artifact_uri; credentials come from the
-# standard AWS environment and instance chain, never from this file. Read only
-# when an s3:// loc or artifact URI is selected. In a Modal container an absent
+# standard AWS environment and instance chain, never from this file. Read for
+# an s3:// loc, artifact URI, or settings/config fetch. An s3:// settings or
+# --config document cannot name its own endpoint before it is read, so
+# endpoint_url, region, and path_style below supply the bootstrap transport,
+# while AWS_ENDPOINT_URL_S3/AWS_ENDPOINT_URL and
+# AWS_DEFAULT_REGION/AWS_REGION override them. In a Modal container an absent
 # or host-path staging_dir is rewritten to /modal/<staged_volume>/remote.
 [source.s3]
 endpoint_url = "https://<account>.r2.cloudflarestorage.com"

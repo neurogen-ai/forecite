@@ -164,8 +164,16 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
    because a start with no command leaves the container running.
 
 5. Start the instance with the settings document and the instance config on
-   object storage. The container fetches both itself, so it needs the standard
-   object-store credentials in its environment:
+   object storage. The container fetches both itself. Credentials are not
+   enough: an `s3://` settings or `--config` fetch gets its endpoint, region,
+   and path style from the project `[source.s3]` bootstrap when the carried
+   project `config.toml` provides one, or from the standard AWS endpoint/region
+   variables. Set `AWS_ENDPOINT_URL` or `AWS_ENDPOINT_URL_S3` and `AWS_REGION`
+   or `AWS_DEFAULT_REGION` alongside the credential variables when the snapshot
+   has no S3 transport, or to override the project table. The environment wins
+   over the project table, and a custom endpoint with no configured `path_style`
+   is addressed path-style. Fetches use a 10 second connect timeout, a 30 second
+   read timeout, and three attempts:
 
    ```console
    neurogen --settings s3://my-config/machine.toml \
@@ -178,7 +186,7 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
 settings: `[env]`, `[source]`, `[runtime]`, `[models]`, and `[image]`.
 `--config` replaces the experiment's instance config for that run. See
 [modal-runtime.md](modal-runtime.md#machine-settings-and-artifacts) for the
-settings forms and the credential chain.
+settings forms, the S3 bootstrap, and the credential chain.
 
 ## Other providers
 

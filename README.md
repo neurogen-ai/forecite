@@ -141,7 +141,7 @@ one. The full list is in
 | `[env].artifact_uri` | Artifact destination: `mlflow://` or `s3://<bucket>[/<prefix>]`. `mlflow://` uses `tracking_uri` for the server | `mlflow://` |
 | `[source].default` | Backend for bare dataset names and data-app default: `local` or `modal` | `local` |
 | `[source.local].base_dir` | Directory that local dataset names resolve under. Read only when a local source is selected | `./data` |
-| `[source.s3]` | S3-compatible `endpoint_url`, `region`, `path_style`, and dataset `staging_dir` for `s3://` artifacts and datasets. Read only for an `s3://` loc or artifact URI | none |
+| `[source.s3]` | S3-compatible `endpoint_url`, `region`, `path_style`, and dataset `staging_dir` for `s3://` artifacts and datasets. Also bootstraps an `s3://` settings or `--config` fetch before that document is read. Read only for an `s3://` loc, artifact URI, or settings/config source | none |
 | `[source.modal].volume` | Modal volume for `modal:` sources. Read only when a Modal source is selected. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
@@ -152,7 +152,10 @@ one. The full list is in
 Source sections are lazy. A bare dataset name uses `[source].default`;
 `local:<name>`, `modal:<name>`, and `modal://<volume>/<name>` override it, and
 `s3://<bucket>[/<prefix>]` selects S3 staging. Only the selected section is
-read, so an S3 dataset does not need `[source.local].base_dir` to exist.
+read, so an S3 dataset does not need `[source.local].base_dir` to exist. The
+same lazy rule applies to an `s3://` settings or `--config` document: it is
+fetched with `[source.s3]` from the project `config.toml` as bootstrap, and
+the standard AWS endpoint and region variables override that table.
 
 Without a project, the library defaults apply: `sqlite:///mlflow.db` for
 tracking, `mlflow://` for artifacts, and no Modal section. A Modal run
@@ -181,7 +184,6 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | `eval` | Evaluate a run over sliding time windows, or once over the validation split |
 | `tune` | Run a grid sweep from the project's sweep spec |
 | `cache` | List, build, and remove the shared dataset cache |
-| `source` | List configured sources or check where one dataset loc resolves |
 | `deploy` | Build the framework and project wheels and deploy the project Modal app |
 | `image` | Write a portable Docker build context and manifest for the project |
 

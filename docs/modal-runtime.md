@@ -116,6 +116,23 @@ secrets = ["mlflow-creds"]
 neurogen --settings s3://my-config/machine.toml -e neurogen:rhlm train -s smoke --runtime modal
 ```
 
+An `s3://` settings document is fetched before it can be parsed, so the
+`[source.s3]` table inside it cannot bootstrap its own download. The fetch
+uses the project `config.toml`, already loaded into the environment, as
+bootstrap: its `[source.s3].endpoint_url`, `region`, and `path_style` supply
+the transport. The standard AWS endpoint and region variables override the
+project table, so an image can point at another account without editing the
+project. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` selects the endpoint, and
+`AWS_DEFAULT_REGION` or `AWS_REGION` selects the region. Without a configured
+`path_style`, a custom endpoint is addressed path-style, which matches R2,
+MinIO, and Ceph. The same bootstrap applies to an `s3://` `--config`
+document fetched for the run.
+
+Config fetches are bounded: a 10 second connect timeout, a 30 second read
+timeout, and three attempts, so a wrong endpoint fails the launch instead of
+hanging. Credentials still come from the standard AWS chain; the bootstrap
+table carries transport only.
+
 Credentials stay in the environment. The S3 transport uses the standard AWS
 credential chain, the `mlflow://` source uses `MLFLOW_TRACKING_URI`, and Modal
 secrets are named in `[runtime.modal].secrets`. No secret belongs in the

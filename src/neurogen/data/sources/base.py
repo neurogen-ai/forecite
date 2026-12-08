@@ -139,7 +139,7 @@ class SourceHandler(ABC):
         return None
 
     def describe(self) -> dict[str, object]:
-        """Stable source description for diagnostics and the ``source`` app."""
+        """Stable source description for diagnostics and logs."""
         return {
             "backend": self.backend,
             "loc": self.loc,
