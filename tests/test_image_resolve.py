@@ -374,7 +374,7 @@ def test_project_without_dependencies_has_no_requirements(
     assert plan.requirements is None
     dockerfile = render_dockerfile(plan)
     assert "requirements.txt" not in dockerfile
-    assert "pip install --no-cache-dir -r" not in dockerfile
+    assert "pip install -r" not in dockerfile
 
     output = tmp_path / "out"
     write_image_context(plan, reference="demo-image:0.1.0-py3.12", output=output)
@@ -729,7 +729,7 @@ def test_source_plan_still_builds_local_dependency_wheels(
     ]
     dockerfile = render_dockerfile(plan)
     assert "local_dep-0.1.0-py3-none-any.whl" in dockerfile
-    assert dockerfile.count("pip install --no-cache-dir --no-deps") == 1
+    assert dockerfile.count("pip install --no-deps") == 1
 
 
 # --- torch, env, labels, secrets ------------------------------------------
