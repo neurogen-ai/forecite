@@ -52,7 +52,7 @@ src/neurogen/data/sources/s3.py
 | `modal://<volume>/<name>` | the Modal backend with an explicit volume |
 | `<name>` | the backend named by `[source].default` |
 
-A URI-looking value with any other scheme raises instead of resolving as a
+Any other value with a `scheme://` form raises instead of resolving as a
 dataset name. The selected handler validates only its own section. Passing
 `dataset="train"` or `dataset="val"` lets the S3 handler use a matching split
 directory below the staged prefix when one exists; a flat prefix keeps the

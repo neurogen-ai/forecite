@@ -619,7 +619,7 @@ and a missing section fails the export even when the flags supply every value.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--output` / `-o DIR` | `dist/images` | Parent directory for image exports. Each image is written to `<output>/<tag>/` |
+| `--output` / `-o DIR` | `dist/images` | Parent directory for image exports. Each image is written to `<output>/<tag>/`. The output cannot be the project root, the working directory, or an ancestor of the working directory |
 | `--framework` | `auto` | `auto` builds the local checkout wheel when one is found and otherwise installs `neurogen==<running version>` from PyPI. Any other value is rejected, because a prebuilt wheel belongs on `--framework-wheel` |
 | `--framework-wheel PATH` | none | Use a prebuilt framework wheel. Its version must equal the installed `neurogen` version |
 | `--requirements PATH` | none | Replace the requirements generated from `pyproject.toml` with this file |
@@ -646,7 +646,7 @@ name in the message.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `base_image` | required | Base image reference. Any reference is accepted, and the builder does not inspect the image |
-| `python_version` | required | Image Python version. It must look like `3.12`; it is the only version the builder validates |
+| `python_version` | required | Image Python version. It must look like `3.12`; the builder validates this string, not the base image's Python version |
 | `platform` | `linux/amd64` | Target platform |
 | `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
 | `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
@@ -691,8 +691,9 @@ apt_packages = ["git"]
 
 `--output` names the parent directory for the image collection and defaults to
 `dist/images`. One invocation writes one image variant into a directory named
-after its tag. A non-empty image directory is refused unless `--force` is
-passed. The tree is staged in a temporary directory beside the image directory
+after its tag. The output cannot be the project root, the working directory,
+or an ancestor of the working directory. A non-empty image directory is
+refused unless `--force` is passed. The tree is staged in a temporary directory beside the image directory
 and renamed into place, so a failed export leaves the previous image directory
 unchanged. The default `dist` exclusion covers the default output parent.
 Only an in-project `--output` parent gets scoped generated-artifact excludes:
@@ -847,11 +848,12 @@ needs an external Docker-compatible builder. The image contains no dataset or
 checkpoint. It carries a writable, container-local snapshot of the project
 source at `/workspace`, not a project wheel or an editable install. The
 snapshot normally includes the project `config.toml`, so absolute host paths
-in that file do not resolve in the container. The builder does not inspect the
-base image Python, CUDA, or ROCm versions, so torch and base image
-compatibility remain operator responsibilities. The package is checked for
-presence at export time, but import verification stays a separate Docker smoke
-test.
+in that file do not resolve in the container. The package must use the flat
+layout, `<package>/__init__.py` at the project root; a `src/` layout fails the
+export. The builder does not inspect the base image Python, CUDA, or ROCm
+versions, so torch and base image compatibility remain operator
+responsibilities. The package is checked for presence at export time, but
+import verification stays a separate Docker smoke test.
 
 Code: src/neurogen/apps/image.py, src/neurogen/image/plan.py,
 src/neurogen/image/resolve.py, src/neurogen/image/dockerfile.py,
@@ -887,7 +889,7 @@ message is quoted from the code that writes it.
 | `No project wheel for <name> in <dist>` | Train was dispatched before the project was deployed. | Run `neurogen deploy` from the project root. |
 | `Project wheel <wheel> is version <version> but pyproject.toml declares <version>` | The wheel in `dist/` is stale. | Rerun `neurogen deploy` so the wheel is rebuilt. |
 | `Modal container project identity does not match the job` | The deployed project wheel differs from the dispatching client's wheel. | Rerun `neurogen deploy`, then retry train. Eval warns instead. |
-| `carries a local tag, so pip cannot resolve it from its default index` | `torch_version` has a `+tag` but `torch_index_url` is omitted. | Set `[runtime.modal].torch_index_url`, or use a PyPI-resolvable torch version. |
+| `carries a local tag, so pip cannot resolve it from its default index` | `torch_version` has a `+tag` but `torch_index_url` is omitted. | Set `[runtime.modal].torch_index_url` for a Modal run or `[image].torch_index_url` for an image export, or use a PyPI-resolvable torch version. |
 | `One of 'run-name' or 'run-suffix' must be specified` | `train` got neither `--name` nor `--suffix`. | Pass exactly one of `--name` or `--suffix`. |
 | `Provide a run id` | `eval` ran without `--run-id`. | Pass `--run-id`. |
 | `Provide an epoch to load checkpoint from` | `eval` ran without `--epoch`. | Pass `--epoch`. |
@@ -900,6 +902,8 @@ message is quoted from the code that writes it.
 | `Unexpected ':' in model name` or `Unexpected ':' in tokeniser name` | The reference holds more than one colon. | Keep one `<scheme>:<name>` separator. |
 | `neurogen image export requires an [image] section in the machine settings document` | The resolved settings document has no `[image]` table, so the image inputs are unresolved. | Add `[image]` with `base_image` and `python_version` to `config.toml`, or point `--settings` at a document that carries the section. |
 | `output root <path> is not empty; pass --force to replace it` | The selected image directory already holds files. | Pass `--force`, or use a different tag or output parent. |
+| `--output must not be the project root <path>; choose a directory below it` | `--output` names the project root. | Pass a child directory such as `dist/images`. |
+| `--output must name a directory below the working directory, not <path>` | `--output` is the working directory, an ancestor of it, or a path with no basename. | Pass a child directory with a name. |
 | `the image must install the client version: framework wheel <wheel> is neurogen <version> but this client is <version>` | An explicit or checkout framework wheel was built by a different `neurogen` version than the running client. | Rebuild the wheel from the installed checkout, or install the matching `neurogen` client. |
 | `requirements entry <entry> is a local path; image builds need index requirements such as 'polars==1.38.1'` | A requirements source carries a local path, an editable install, a direct reference, or a git revision without a full commit SHA. | Pin the entry to an index version. Local dependency wheels are built from `pyproject.toml` and installed separately. |
 | `image env and label keys must not carry credentials; rename or drop: [...]` | A `[image.env]` or `[image.labels]` name ends in `_TOKEN`, `_SECRET`, `_PASSWORD`, or `_KEY`, or starts with `AWS_`, and carries a value. | Move the credential to the environment or a provider secret, and keep only non-secret names in the image. |

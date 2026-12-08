@@ -9,40 +9,24 @@ migration detail. Pre-0.1 history is in
 
 Portable Docker build contexts and lazy dataset source resolution.
 
-- **Image export**: `neurogen image export` writes `dist/images/<tag>/context/`
-  and `image.manifest.json`. It builds the framework and local dependency
-  wheels, snapshots the project source to `/workspace`, and never invokes a
-  builder or pushes to a registry. The image has no `ENTRYPOINT`; its default
-  `CMD` blocks until a provider supplies a command.
-- **Project source snapshot**: the image carries the real project tree and
-  project marker instead of a project wheel. Default exclusions drop VCS data,
-  caches, build output, logs, `.env` and `.env.*`, keys, and database files.
-  `[image].exclude` and `--exclude` add patterns, and an in-project `--output`
-  adds scoped exclusions for generated context artifacts.
-- **Image requirements**: `pyproject.toml` is the default source.
-  `[image].requirements` or `--requirements` replaces it. A project with no
-  external dependencies has no requirements layer; an explicit empty file is
-  kept.
-- **Image build safety**: the snapshot requires a flat package layout, rejects
-  escaping symlinks, validates the package at export time, and rejects an
-  `--output` that is the project root or an ancestor of the working directory.
-  Pip layers use BuildKit cache mounts, and the docs cover cache behaviour and
-  base-image digest pinning.
-- **Lazy sources**: `SourceResolver` builds only the selected handler, so an
-  `s3://` dataset never validates `[source.local]` or `[source.modal]`. A bare
-  dataset name follows `[source].default`; `local:`, `modal:`, `modal://`, and
-  `s3://` select explicitly. S3 staging supports named train/val split
-  directories, and S3 dataset upload remains unimplemented.
-- **Modal source mapping**: a container defaults bare dataset names to the
-  Modal handler, keeps `[source.local].base_dir` unchanged, and remaps an S3
-  staging path onto the staged volume.
-- **S3 config fetch**: an `s3://` settings or `--config` document bootstraps
-  transport from `[source.s3]`, with AWS endpoint and region environment
-  overrides and bounded timeouts and retries.
-- **Startup logging**: S3 staging logs its plan, reuse and download counts,
-  disk reserve, per-object timing, and large-object progress. Train logs the
-  runtime, experiment, config, dispatch, MLflow, and pipeline phases before
-  dataset staging.
+- **Image export**: `neurogen image export` writes a tagged build context and
+  manifest, snapshots the project to `/workspace` instead of a project wheel,
+  and never builds or pushes an image.
+- **Image inputs**: The snapshot applies default and user excludes, requires a
+  flat package layout, and scopes generated-artifact excludes to an in-project
+  `--output`. `pyproject.toml` supplies requirements; `[image].requirements` or
+  `--requirements` replaces them.
+- **Image build**: Pip layers use BuildKit cache mounts. The Dockerfile has no
+  `ENTRYPOINT`; its default `CMD` blocks. Docs cover base-image digest pinning.
+- **Lazy sources**: Only the selected source section is validated. Bare names
+  follow `[source].default`; explicit `local:`, `modal:`, `modal://`, and
+  `s3://` forms select a backend. S3 stages named train/val splits; S3 dataset
+  upload is not implemented.
+- **Transport and logs**: Modal remaps S3 staging onto the staged volume.
+  `s3://` settings and configs bootstrap from `[source.s3]` with AWS
+  environment overrides. S3 staging and train startup now log their phases.
+- **Documentation**: Adds the image deployment page and updates the CLI,
+  data-pipeline, Modal, and index references.
 
 ### Breaking changes
 
@@ -56,9 +40,15 @@ Portable Docker build contexts and lazy dataset source resolution.
 
 ### Known limits
 
-- Registry login, image push, and instance creation remain manual steps.
-- OCI and Docker archive output are not available, and the image contains no
-  dataset or checkpoint.
+- Registry login, image push, and instance creation remain manual steps. OCI
+  and Docker archive output are not available.
+- The image contains experiments but no datasets or checkpoints, and fetching
+  an experiment from object storage is deferred.
+- An image export requires a project; framework-only images are not available.
+- The context needs an external Docker-compatible builder. Import verification
+  remains a separate Docker smoke test.
+- The generated tag does not encode the project version or base image. Use an
+  exact `--tag` when those variants need distinct tags.
 - BuildKit is required for the pip cache mounts. It is the default since Docker
   23; older Docker needs `DOCKER_BUILDKIT=1`.
 - The builder does not inspect the base image Python, CUDA, or ROCm versions.

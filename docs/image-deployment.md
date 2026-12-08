@@ -25,8 +25,11 @@ copies the host tree again.
 The snapshot is the project source of truth. It is not installed into
 site-packages and there is no project wheel. At startup the CLI finds the
 project declaration (`neurogen.toml` or `pyproject.toml`) in `/workspace`,
-prepends the project root to `sys.path`, and imports the package directly. `NEUROGEN_PROJECT=/workspace` and `WORKDIR /workspace`
-make that discovery work even when a provider changes the working directory.
+prepends the project root to `sys.path`, and imports the package directly.
+`NEUROGEN_PROJECT=/workspace` and `WORKDIR /workspace` make that discovery work
+even when a provider changes the working directory. The package must use the
+flat layout: `<package>/__init__.py` at the project root. A `src/`-layout
+package fails the export with the expected flat path in the message.
 
 The snapshot applies default exclusions at any depth: VCS directories,
 virtualenvs, Python and tool caches, build output, `dist`, logs, MLflow and
@@ -56,7 +59,9 @@ docker push <image>
 ```
 
 The export parent defaults to `dist/images`, and `<tag>` is the generated or
-custom tag. Pass `--output` to collect exports under a different parent.
+custom tag. Pass `--output` to collect exports under a different parent. The
+output cannot be the project root, the working directory, or an ancestor of
+the working directory.
 
 ### Build cache
 
@@ -159,7 +164,7 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
 
 4. Point the Vast template at the pushed image. A provider command replaces the
    image's default, so it names the program and the subcommand, for example
-   `neurogen -e demo:train train --name vast-smoke`. A provider that cannot
+   `neurogen -e train train --name vast-smoke`. A provider that cannot
    supply a command can run the same line from its start script instead,
    because a start with no command leaves the container running.
 
@@ -177,7 +182,7 @@ and pass the AMD devices through. The generated tag records `rocm6.2`.
 
    ```console
    neurogen --settings s3://my-config/machine.toml \
-     -e demo:train \
+     -e train \
      train --name vast-smoke \
      --config s3://my-config/instance.py
    ```
@@ -212,8 +217,8 @@ checklist above is the part that does not change.
 - The image carries no dataset or checkpoint.
 - The image carries the project source snapshot at `/workspace`, not a project
   wheel or an editable install. The package named in the project marker is
-  checked at export time; running an experiment remains a separate Docker
-  smoke test.
+  checked at export time; it must use the flat `<package>/__init__.py` layout.
+  Running an experiment remains a separate Docker smoke test.
 - The generated tag does not encode the project version or the base image.
   Pass an exact `--tag repo:tag` when those variants need distinct tags.
 - Import verification of the snapshot is a separate Docker smoke test.
