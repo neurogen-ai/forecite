@@ -251,11 +251,10 @@ Auto candidates are the divisors of `batch_size_max` between
 `batch_size_auto_base` (default 16) and that maximum. The experiment passes
 `ACCUMULATION_EXAMPLES` as `batch_size_max`, so every candidate divides the
 target and the derived accumulation steps keep the effective batch exact.
-Candidates are tried largest first. The first one that completes a probe
-establishes the upper bound, then the next smaller divisor is selected as a
-fixed one-candidate headroom margin. If the smallest candidate also fails, its
-original exception is re-raised with the full traceback; earlier unexpected
-failures are attached to it as notes.
+Candidates are tried largest first. The first one that completes a probe is
+selected. If the smallest candidate also fails, its original exception is
+re-raised with the full traceback; earlier unexpected failures are attached to
+it as notes.
 
 If restoring model, optimizer, RNG, or mode state fails after a probe, the
 failure is fatal rather than treated as another batch-size failure. The
@@ -266,8 +265,8 @@ candidate list and selected size are logged at info level.
 configs default it to 1, so setting `BATCH_SIZE` to `"auto"` without raising the
 accumulation target fails before training.
 
-There is no throughput tuning. The one-candidate step-down is a fixed safety
-margin, not a second probe; the step-down candidate is not re-probed.
+There is no throughput tuning or headroom reservation. The selected candidate
+is not re-probed.
 
 The declared constant stays `auto` in the MLflow params, while the resolved
 loader sizes are written to the mutable `resolved.batch_size_train` and

@@ -13,10 +13,9 @@ and that maximum. Handing the accumulation examples in as ``batch_size_max``
 means every accepted batch divides the target, so the derived accumulation
 steps keep the effective batch exactly at the declared value.
 
-The first fitting divisor establishes the upper bound, then the next smaller
-candidate is selected as a fixed one-candidate headroom margin. There is no
-throughput tuning. The smallest candidate is kept when there is no smaller
-divisor to use.
+The first fitting divisor is selected. There is no throughput tuning and no
+headroom margin. The smallest candidate is considered last, so a run only
+fails after every divisor has been tried.
 """
 
 from __future__ import annotations
@@ -272,16 +271,14 @@ def find_largest_batch_size(
     minimum: int,
     split: str | None = None,
 ) -> int:
-    """Find a fitting divisor of ``maximum`` with one candidate of headroom.
+    """Find the largest fitting divisor of ``maximum`` at or above ``minimum``.
 
-    Candidates are tried largest first. The first one whose probe completes
-    establishes the upper bound, then the next smaller candidate is returned as
-    a fixed headroom margin. The effective batch still divides ``maximum``
-    exactly when the caller passes the accumulation examples as ``maximum``.
-    Expected memory failures are quiet. Unexpected failures are logged with
-    their tracebacks and collected for one end-of-function summary. The
-    smallest candidate's original exception is re-raised if every candidate
-    fails.
+    Candidates are tried largest first. The first one whose probe completes is
+    returned, so the effective batch divides ``maximum`` exactly when the
+    caller passes the accumulation examples as ``maximum``. Expected memory
+    failures are quiet. Unexpected failures are logged with their tracebacks
+    and collected for one end-of-function summary. The smallest candidate's
+    original exception is re-raised if every candidate fails.
     """
     if minimum < 1:
         raise ValueError("auto batch size: minimum must be at least 1")
@@ -357,7 +354,7 @@ def resolve_batch_size(
     batch_size_auto_base: int = 16,
     batch_size_max: int | None = None,
 ) -> int:
-    """Return the configured integer or probe for a fitting divisor with headroom.
+    """Return the configured integer or probe for the largest fitting divisor.
 
     ``training`` selects a full optimizer step or a no-grad validation step.
     Train and validation loaders are probed separately because their memory

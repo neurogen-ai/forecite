@@ -64,7 +64,7 @@ def test_is_auto_batch_size() -> None:
     assert not is_auto_batch_size(None)
 
 
-def test_find_largest_batch_size_tries_divisors_largest_first() -> None:
+def test_find_largest_batch_size_returns_the_largest_fitting_divisor() -> None:
     calls: list[int] = []
 
     def probe(size: int) -> None:
@@ -72,17 +72,17 @@ def test_find_largest_batch_size_tries_divisors_largest_first() -> None:
         if size > 40:
             raise RuntimeError("CUDA out of memory")
 
-    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 16
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 32
     assert calls == [64, 32]
 
 
-def test_find_largest_batch_size_steps_down_when_maximum_fits() -> None:
+def test_find_largest_batch_size_returns_the_maximum_when_it_fits() -> None:
     calls: list[int] = []
 
     def probe(size: int) -> None:
         calls.append(size)
 
-    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 32
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 64
     assert calls == [64]
 
 
@@ -99,7 +99,7 @@ def test_find_largest_batch_size_keeps_expected_oom_quiet(
     with caplog.at_level(
         logging.DEBUG, logger="neurogen.training.auto_batch"
     ):
-        assert find_largest_batch_size(probe, maximum=64, minimum=16) == 16
+        assert find_largest_batch_size(probe, maximum=64, minimum=16) == 32
 
     assert calls == [64, 32]
     assert "Traceback" not in caplog.text
@@ -186,7 +186,7 @@ def test_find_largest_batch_size_clears_memory_before_each_attempt(
         if size > 40:
             raise RuntimeError("CUDA out of memory")
 
-    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 16
+    assert find_largest_batch_size(probe, maximum=64, minimum=16) == 32
     assert calls == [64, 32]
     assert len(clears) == 3
 
@@ -223,7 +223,7 @@ def test_resolve_batch_size_returns_the_largest_fitting_divisor() -> None:
     )
 
 
-def test_resolve_batch_size_steps_down_when_the_maximum_fits() -> None:
+def test_resolve_batch_size_returns_the_maximum_when_it_fits() -> None:
     strategy = _FakeStrategy()
     assert (
         resolve_batch_size(
@@ -233,7 +233,7 @@ def test_resolve_batch_size_steps_down_when_the_maximum_fits() -> None:
             training=True,
             batch_size_max=64,
         )
-        == 32
+        == 64
     )
 
 
@@ -337,7 +337,7 @@ def test_resolve_batch_size_validates_without_an_optimizer_step() -> None:
             training=False,
             batch_size_max=32,
         )
-        == 16
+        == 32
     )
     after = [parameter.detach().clone() for parameter in strategy.model.parameters()]
     assert all(torch.equal(left, right) for left, right in zip(before, after))
