@@ -135,8 +135,8 @@ experiment module at that dataset name. See
 
 - [README.md](../README.md) - install and quick start
 - [CHANGELOG.md](../CHANGELOG.md) - user-visible release summaries, newest first
-- [plans/releases/0.13.0.md](../plans/releases/0.13.0.md) - current release record, open until the release is cut
-- [plans/releases/archive/0.12.1.md](../plans/releases/archive/0.12.1.md) - latest archived release record
-- [plans/releases/archive/](../plans/releases/archive/) - release records for 0.1.0 through 0.12.1
+- [plans/releases/archive/0.13.0.md](../plans/releases/archive/0.13.0.md) - latest archived release record
+- [plans/releases/archive/0.12.1.md](../plans/releases/archive/0.12.1.md) - previous release record
+- [plans/releases/archive/](../plans/releases/archive/) - release records for 0.1.0 through 0.13.0
 - [plans/legacy/legacy-changelog.md](../plans/legacy/legacy-changelog.md) - history before 0.1
 - [plans/features/](../plans/features/) - open feature plans

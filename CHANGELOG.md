@@ -5,6 +5,68 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.13.0
+
+Portable Docker build contexts and lazy dataset source resolution.
+
+- **Image export**: `neurogen image export` writes `dist/images/<tag>/context/`
+  and `image.manifest.json`. It builds the framework and local dependency
+  wheels, snapshots the project source to `/workspace`, and never invokes a
+  builder or pushes to a registry. The image has no `ENTRYPOINT`; its default
+  `CMD` blocks until a provider supplies a command.
+- **Project source snapshot**: the image carries the real project tree and
+  project marker instead of a project wheel. Default exclusions drop VCS data,
+  caches, build output, logs, `.env` and `.env.*`, keys, and database files.
+  `[image].exclude` and `--exclude` add patterns, and an in-project `--output`
+  adds scoped exclusions for generated context artifacts.
+- **Image requirements**: `pyproject.toml` is the default source.
+  `[image].requirements` or `--requirements` replaces it. A project with no
+  external dependencies has no requirements layer; an explicit empty file is
+  kept.
+- **Image build safety**: the snapshot requires a flat package layout, rejects
+  escaping symlinks, validates the package at export time, and rejects an
+  `--output` that is the project root or an ancestor of the working directory.
+  Pip layers use BuildKit cache mounts, and the docs cover cache behaviour and
+  base-image digest pinning.
+- **Lazy sources**: `SourceResolver` builds only the selected handler, so an
+  `s3://` dataset never validates `[source.local]` or `[source.modal]`. A bare
+  dataset name follows `[source].default`; `local:`, `modal:`, `modal://`, and
+  `s3://` select explicitly. S3 staging supports named train/val split
+  directories, and S3 dataset upload remains unimplemented.
+- **Modal source mapping**: a container defaults bare dataset names to the
+  Modal handler, keeps `[source.local].base_dir` unchanged, and remaps an S3
+  staging path onto the staged volume.
+- **S3 config fetch**: an `s3://` settings or `--config` document bootstraps
+  transport from `[source.s3]`, with AWS endpoint and region environment
+  overrides and bounded timeouts and retries.
+- **Startup logging**: S3 staging logs its plan, reuse and download counts,
+  disk reserve, per-object timing, and large-object progress. Train logs the
+  runtime, experiment, config, dispatch, MLflow, and pipeline phases before
+  dataset staging.
+
+### Breaking changes
+
+- `SourceBackend`, `Purpose`, the purpose flags, the source registry, and
+  `Runtime.get_source` are removed. Use `SourceResolver` or
+  `resolve_dataset_source`, and use `resolve_output()` for ETL destinations.
+- Source sections are typed and reject unknown keys. Handler identity is
+  `source_identity()`, and `DataSource` is now an alias for `SourceHandler`.
+- The `neurogen source` discovery command that existed briefly during this
+  window is not in the release.
+
+### Known limits
+
+- Registry login, image push, and instance creation remain manual steps.
+- OCI and Docker archive output are not available, and the image contains no
+  dataset or checkpoint.
+- BuildKit is required for the pip cache mounts. It is the default since Docker
+  23; older Docker needs `DOCKER_BUILDKIT=1`.
+- The builder does not inspect the base image Python, CUDA, or ROCm versions.
+  Torch and base-image compatibility remain operator responsibilities.
+
+Record:
+[plans/releases/archive/0.13.0.md](plans/releases/archive/0.13.0.md)
+
 ## 0.12.1
 
 Dataset IPC caches now survive experiment-file changes when the cached frame is
