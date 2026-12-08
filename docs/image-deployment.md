@@ -58,6 +58,29 @@ docker push <image>
 The export parent defaults to `dist/images`, and `<tag>` is the generated or
 custom tag. Pass `--output` to collect exports under a different parent.
 
+### Build cache
+
+The generated Dockerfile installs with BuildKit `RUN --mount=type=cache` for
+pip. The mount is not part of the image layers, so the downloaded wheels and
+sdists survive a layer cache miss: a changed requirements file, a moved base
+image, or a changed torch pin reruns the install but reuses the downloads. Pip's
+`--no-cache-dir` is deliberately not used, because it would disable the cache
+and make the mount a no-op.
+
+Keep the layer cache warm where the build runs:
+
+- BuildKit must be enabled. It is the default since Docker 23; on older Docker
+  set `DOCKER_BUILDKIT=1`.
+- Do not pass `docker build --no-cache` or `--pull` for routine rebuilds. Both
+  force the install layers to rerun; the pip cache mount still saves the
+  downloads, but the layers are rebuilt.
+- Pin the base image by digest, for example
+  `python:3.12-slim@sha256:<digest>`. A tag such as `python:3.12-slim` moves
+  upstream, which invalidates every layer after `FROM`.
+- Cache mounts live on the builder. A fresh CI builder starts with an empty pip
+  cache; use a persistent builder or BuildKit's `--cache-to`/`--cache-from`
+  registry cache if CI rebuilds from scratch.
+
 Check the architecture before pushing. `[image].platform` selects the target,
 and a platform other than `linux/amd64` adds its architecture to the generated
 tag. The provider host must match that architecture.
