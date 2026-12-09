@@ -45,7 +45,7 @@ from neurogen.training.tracking.text_showcase import (
 
 VOCAB = 259  # byte-level builtin: 256 bytes + BOS/EOS/PAD
 BOS_ID, EOS_ID, PAD_ID = 256, 257, 258
-TOKENIZER = load_tokenizer("builtin:single_byte_level")
+TOKENIZER = load_tokenizer("builtin:single_byte")
 
 
 class _RecordingTracker(MetricTracker):
@@ -81,7 +81,7 @@ class _LogitsModel(nn.Module):
         super().__init__()
         self.linear = nn.Linear(1, 1)
         self.logits = logits
-        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte_level")
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte")
 
     def forward(self, batch: TextSequenceBatch) -> SimpleNamespace:  # noqa: ARG002
         return SimpleNamespace(logits=self.logits)
@@ -556,7 +556,7 @@ class _ScriptedModel(nn.Module):
         self.linear = nn.Linear(1, 1)
         self.script = list(script)
         self.calls = 0
-        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte_level")
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte")
 
     def forward(self, batch: TextSequenceBatch) -> SimpleNamespace:
         next_id = self.script[min(self.calls, len(self.script) - 1)]
@@ -579,7 +579,7 @@ class _ShortLogitsModel(nn.Module):
         self.linear = nn.Linear(1, 1)
         self.last_id = last_id
         self.other_id = other_id
-        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte_level")
+        self.cfg = SimpleNamespace(tokenizer_name="builtin:single_byte")
 
     def forward(self, batch: TextSequenceBatch) -> SimpleNamespace:
         length = max(int(batch.x.shape[1]) - 1, 1)
