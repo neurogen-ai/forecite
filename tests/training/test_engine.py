@@ -75,17 +75,25 @@ class _RecordingStrategy:
 class _BareStrategy:
     """A strategy without the optional ``bind_dataset`` hook."""
 
+    def __init__(self) -> None:
+        self.started: list[int] = []
+        self.training_steps = 0
+        self.validation_steps = 0
+        self.flushes = 0
+
     def start_epoch(self, *, epoch: int) -> None:
-        return None
+        self.started.append(epoch)
 
     def training_step(self, batch: Any) -> float:
+        self.training_steps += 1
         return 0.0
 
     def validation_step(self, batch: Any) -> float:
+        self.validation_steps += 1
         return 0.0
 
     def flush_metrics(self) -> None:
-        return None
+        self.flushes += 1
 
 
 class _PhaseTracker:
@@ -301,9 +309,10 @@ class TestDatasetEpochHandoff:
     @pytest.mark.parametrize("phase", ["train", "eval"])
     def test_missing_dataset_and_strategy_hooks_are_noops(self, phase: str) -> None:
         loader = _FakeLoader(dataset=list(range(8)), batches=1)
+        strategy = _BareStrategy()
         experiment = SimpleNamespace(
             epochs=1,
-            strategy=_BareStrategy(),
+            strategy=strategy,
             train_loader=loader,
             val_loader=loader,
             tracker=SimpleNamespace(calc_metrics=lambda *, prefix, step: None),
@@ -311,6 +320,11 @@ class TestDatasetEpochHandoff:
         engine = Engine(experiment=experiment, runtime=None, progress=None)
 
         getattr(engine, f"{phase}_epoch")(epoch=1)
+
+        assert strategy.started == ([1] if phase == "train" else [])
+        assert strategy.flushes == 1
+        assert strategy.training_steps == (1 if phase == "train" else 0)
+        assert strategy.validation_steps == (1 if phase == "eval" else 0)
 
 
 class TestReportingOrder:

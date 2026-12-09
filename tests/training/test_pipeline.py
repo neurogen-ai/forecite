@@ -1,24 +1,28 @@
 """Behaviour suite for :mod:`neurogen.training.pipeline`.
 
-Covers the public job specs (``TrainJob``/``EvalJob``/``RunResult``), the
+Covers the public job specs (``TrainJob``/``EvalJob``/``RunResult``) and the
 public entry points ``effective_compile_mode``, ``run_eval_pipeline`` and
-``run_train_pipeline``, and the module-level seams those entry points build
-on. The pipeline's public surface is thin, so the small pure helpers
-(``experiment_file``, ``build_run_context``, ``model_source_file``,
-``_dry_run_config``, ``_effective_early_stop_config``) are exercised directly:
-they carry behaviour (temp-file cleanup, dtype mapping, dry-run override,
-auto-parent wiring) with no observable public return value of its own.
+``run_train_pipeline``. The auto-parent wiring and the dry-run config override
+are driven through those entry points with fakes at the MLflow, experiment, and
+engine boundaries; the small pure helpers (``experiment_file``,
+``build_run_context``, ``model_source_file``) are exercised directly because
+they carry behaviour (temp-file cleanup, dtype mapping) with no observable
+public return value of its own.
 """
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
 
+import neurogen.training.pipeline.eval as eval_module
+import neurogen.training.pipeline.train as train_module
 from neurogen.config.env import Env
 from neurogen.runtime.base import RunResult
 from neurogen.training.callbacks.early_stop import (
@@ -31,14 +35,13 @@ from neurogen.training.pipeline import (
     TrainJob,
     effective_compile_mode,
     run_eval_pipeline,
+    run_train_pipeline,
 )
 from neurogen.training.pipeline._common import (
     build_run_context,
     experiment_file,
     model_source_file,
 )
-from neurogen.training.pipeline.eval import _dry_run_config
-from neurogen.training.pipeline.train import _effective_early_stop_config
 
 PARENT_TAG = "mlflow.parentRunId"
 
@@ -69,12 +72,21 @@ def _eval_job() -> EvalJob:
     )
 
 
-class TestTrainJob:
-    def test_frozen(self) -> None:
-        job = _train_job()
+class TestJobSpecs:
+    @pytest.mark.parametrize(
+        ("job_factory", "field", "value"),
+        [
+            pytest.param(_train_job, "run_name", "mutated", id="train-job"),
+            pytest.param(_eval_job, "epoch", 2, id="eval-job"),
+        ],
+    )
+    def test_frozen(self, job_factory: object, field: str, value: object) -> None:
+        job = job_factory()  # type: ignore[operator]
         with pytest.raises(AttributeError):
-            job.run_name = "mutated"  # type: ignore[misc]
+            setattr(job, field, value)
 
+
+class TestTrainJob:
     def test_replace_stamps_run_id(self) -> None:
         job = replace(_train_job(), run_id="run-42")
         assert job.run_id == "run-42"
@@ -104,11 +116,6 @@ class TestTrainJob:
 
 
 class TestEvalJob:
-    def test_frozen(self) -> None:
-        job = _eval_job()
-        with pytest.raises(AttributeError):
-            job.epoch = 2  # type: ignore[misc]
-
     def test_defaults(self) -> None:
         job = _eval_job()
         assert job.interval_unit == "y"
@@ -158,9 +165,6 @@ class TestHelpers:
             )
             == expected
         )
-
-    def test_dry_run_config_appends_subsample_override(self) -> None:
-        assert _dry_run_config(b"X = 1\n") == b"X = 1\n\nSUBSAMPLE = 512\n"
 
     @pytest.mark.parametrize(
         ("dtype", "expected"),
@@ -316,13 +320,209 @@ def _config(
     )
 
 
+def _run_train_pipeline_with_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    early_stop: EarlyStopConfig,
+    run_tags: dict[str, str],
+) -> tuple[SimpleNamespace, dict[str, object]]:
+    """Run the public train pipeline with fakes at the MLflow/experiment edges.
+
+    Returns the config the pipeline handed its early stopper plus the run tags
+    it wrote. No real MLflow server, experiment module, or engine is involved.
+    """
+    recorded_stoppers: list[SimpleNamespace] = []
+    tags: dict[str, object] = {}
+
+    class _RecordingStopper:
+        def __init__(
+            self,
+            *,
+            config: EarlyStopConfig,
+            client: object,
+            experiment_id: str,
+            current_run_id: str,
+            current_params: dict[str, str],
+        ) -> None:
+            self.config = config
+            self.experiment_id = experiment_id
+            self.current_run_id = current_run_id
+            self.current_params = current_params
+            recorded_stoppers.append(self)
+
+    class _FakeEngine:
+        def __init__(self, **kwargs: object) -> None:
+            self.stopped_early = False
+
+        def fit(
+            self, *, start_epoch: int, run_id: str, experiment_id: str
+        ) -> dict[str, float]:
+            return {}
+
+    class _FakeClient:
+        def get_run(self, run_id: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                info=SimpleNamespace(experiment_id="exp-1"),
+                data=SimpleNamespace(tags=dict(run_tags), params={}),
+            )
+
+        def list_artifacts(self, run_id: str) -> list[object]:
+            return []
+
+    experiment = SimpleNamespace(
+        seed=None,
+        model=torch.nn.Linear(1, 1),
+        train_loader=SimpleNamespace(dataset=[], batch_size=1),
+        val_loader=SimpleNamespace(dataset=[], batch_size=1),
+        checkpoints=SimpleNamespace(save_artifact=lambda **kwargs: None),
+    )
+    monkeypatch.setattr(
+        train_module, "load_experiment_from_path", lambda *a, **k: experiment
+    )
+    monkeypatch.setattr(train_module, "model_source_file", lambda model: None)
+    monkeypatch.setattr(train_module, "check_tracking_access", lambda uri: None)
+    monkeypatch.setattr(train_module, "set_run_name", lambda run_id, name: None)
+    monkeypatch.setattr(
+        train_module, "compose_train_params", lambda exp, runtime: ()
+    )
+    monkeypatch.setattr(train_module, "collect_scalars", lambda *roots: {})
+    monkeypatch.setattr(train_module, "resolve_keys", lambda leaves: {})
+    monkeypatch.setattr(train_module, "log_params_guarded", lambda params: None)
+    monkeypatch.setattr(
+        train_module, "log_resolved_batch_sizes", lambda **kwargs: None
+    )
+    monkeypatch.setattr(train_module, "Engine", _FakeEngine)
+    monkeypatch.setattr(train_module, "EarlyStopper", _RecordingStopper)
+    monkeypatch.setattr(train_module, "MlflowClient", _FakeClient)
+    monkeypatch.setattr(train_module.mlflow, "set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr(
+        train_module.mlflow, "start_run", lambda run_id: nullcontext()
+    )
+    monkeypatch.setattr(
+        train_module.mlflow,
+        "set_tag",
+        lambda key, value: tags.__setitem__(key, value),
+    )
+
+    job = TrainJob(
+        experiment_name="graph_embed_class",
+        experiment_source=b"# experiment module",
+        run_name="test-run",
+        run_id="run-1",
+        env=_env(),
+        gpu=False,
+        early_stop=early_stop,
+    )
+    run_train_pipeline(job)
+    assert len(recorded_stoppers) == 1
+    return recorded_stoppers[0], tags
+
+
+def _run_eval_pipeline_with_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    temp_dir: Path,
+    config_override: bytes,
+    dry_run: bool,
+) -> tuple[RunResult, list[tuple[str, bytes]]]:
+    """Run the public eval pipeline with fakes at the MLflow/experiment edges.
+
+    Returns the result and the ``(config module, source)`` pairs handed to the
+    config-override seam, so the dry-run bytes are observable.
+    """
+    applied: list[tuple[str, bytes]] = []
+    experiment = SimpleNamespace(
+        model=SimpleNamespace(
+            load_state_dict=lambda state: None,
+            eval=lambda: None,
+        ),
+        val_loader=SimpleNamespace(dataset=[1, 2, 3]),
+        tracker=SimpleNamespace(
+            report=lambda progress_bar, epoch: {},
+            clear=lambda: None,
+        ),
+        strategy=SimpleNamespace(close=lambda: None),
+    )
+
+    class _FakeProcessor:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def artifact_exists(self, **kwargs: object) -> bool:
+            return True
+
+        def download_artifact(
+            self, *, name: str, run_id: str, experiment_id: str, dest: Path
+        ) -> Path:
+            return dest / name
+
+        def load(self, *, ref: object, map_location: object) -> SimpleNamespace:
+            return SimpleNamespace(model={})
+
+    class _FakeEngine:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def eval_epoch(self, *, epoch: int, loader: object) -> None:
+            return None
+
+    class _FakeClient:
+        def get_run(self, run_id: str) -> SimpleNamespace:
+            return SimpleNamespace(info=SimpleNamespace(experiment_id="exp-1"))
+
+    def fake_config_override(
+        module_name: str, source: bytes
+    ) -> object:
+        applied.append((module_name, source))
+        return nullcontext()
+
+    monkeypatch.setattr(eval_module, "MLflowArtifactProcessor", _FakeProcessor)
+    monkeypatch.setattr(eval_module, "MlflowClient", _FakeClient)
+    monkeypatch.setattr(eval_module, "Engine", _FakeEngine)
+    monkeypatch.setattr(
+        eval_module, "load_experiment_from_path", lambda *a, **k: experiment
+    )
+    monkeypatch.setattr(eval_module, "config_override", fake_config_override)
+    monkeypatch.setattr(eval_module, "check_tracking_access", lambda uri: None)
+    monkeypatch.setattr(eval_module, "set_run_name", lambda run_id, name: None)
+    monkeypatch.setattr(eval_module.mlflow, "set_tracking_uri", lambda uri: None)
+    monkeypatch.setattr(
+        eval_module.mlflow, "start_run", lambda run_id: nullcontext()
+    )
+    monkeypatch.setattr(eval_module.mlflow, "log_params", lambda params: None)
+    monkeypatch.setattr(eval_module.mlflow, "log_metric", lambda *a, **k: None)
+    monkeypatch.setattr(eval_module.mlflow, "log_metrics", lambda *a, **k: None)
+    monkeypatch.setattr(eval_module.mlflow, "log_artifacts", lambda *a, **k: None)
+
+    job = replace(
+        _eval_job(),
+        start_date=None,
+        interval=None,
+        eval_run_id="eval-run-1",
+        artifact_uri="mlflow://",
+        config_override=config_override,
+        config_module="demo.experiments.config",
+        dry_run=dry_run,
+        gpu=False,
+        temp_dir=str(temp_dir),
+    )
+    return run_eval_pipeline(job), applied
+
+
 class TestAutoParentWiring:
     """The train pipeline appends the run's MLflow parent id to the refs."""
 
     @pytest.mark.parametrize(
-        ("tags", "expected_parent_ids", "expected_scope", "same_config"),
+        (
+            "config_kwargs",
+            "run_tags",
+            "expected_parent_ids",
+            "expected_scope",
+            "same_config",
+        ),
         [
             pytest.param(
+                {},
                 {PARENT_TAG: "parent-1"},
                 ("parent-1",),
                 "filtered",
@@ -330,51 +530,102 @@ class TestAutoParentWiring:
                 id="appends-and-scope-filtered",
             ),
             pytest.param(
+                {},
                 {"other": "tag"},
                 (),
                 "all_runs",
                 True,
                 id="no-parent-tag",
             ),
+            pytest.param(
+                {"auto_parent": False},
+                {PARENT_TAG: "parent-1"},
+                (),
+                "all_runs",
+                True,
+                id="auto-parent-disabled",
+            ),
+            pytest.param(
+                {"parent_ids": ("parent-1",)},
+                {PARENT_TAG: "parent-1"},
+                ("parent-1",),
+                "filtered",
+                True,
+                id="does-not-duplicate",
+            ),
         ],
     )
-    def test_auto_parent_effective_ids(
+    def test_auto_parent_effective_config(
         self,
-        tags: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        config_kwargs: dict[str, object],
+        run_tags: dict[str, str],
         expected_parent_ids: tuple[str, ...],
         expected_scope: str,
         same_config: bool,
     ) -> None:
-        config = _config()
+        config = _config(**config_kwargs)  # type: ignore[arg-type]
 
-        effective = _effective_early_stop_config(config, tags)
+        stopper, tags = _run_train_pipeline_with_fakes(
+            monkeypatch, early_stop=config, run_tags=run_tags
+        )
 
-        assert effective.parent_ids == expected_parent_ids
-        assert effective.reference_scope == expected_scope
-        assert (effective is config) is same_config
+        assert stopper.config.parent_ids == expected_parent_ids
+        assert stopper.config.reference_scope == expected_scope
+        assert (stopper.config is config) is same_config
+        # The pipeline wired the stopper to the created run and recorded the
+        # scope tag it derived from the effective config.
+        assert stopper.current_run_id == "run-1"
+        assert stopper.experiment_id == "exp-1"
+        assert tags["early_stop.reference_scope"] == expected_scope
 
-    def test_auto_parent_disabled_leaves_the_config_unchanged(self) -> None:
-        config = _config(auto_parent=False)
-
-        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
-
-        assert effective is config
-        assert effective.parent_ids == ()
-
-    def test_auto_parent_does_not_duplicate_an_existing_parent_id(self) -> None:
-        config = _config(parent_ids=("parent-1",))
-
-        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
-
-        assert effective is config
-        assert effective.parent_ids == ("parent-1",)
-
-    def test_auto_parent_appends_after_the_explicit_parent_ids(self) -> None:
+    def test_auto_parent_appends_after_the_explicit_parent_ids(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         config = _config(parent_ids=("explicit-1", "explicit-2"))
 
-        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
+        stopper, tags = _run_train_pipeline_with_fakes(
+            monkeypatch, early_stop=config, run_tags={PARENT_TAG: "parent-1"}
+        )
 
-        assert effective.parent_ids == ("explicit-1", "explicit-2", "parent-1")
-        assert effective.rules == config.rules
-        assert effective.run_names == config.run_names
-        assert effective.default_mode is config.default_mode
+        assert stopper.config.parent_ids == (
+            "explicit-1",
+            "explicit-2",
+            "parent-1",
+        )
+        assert stopper.config.rules == config.rules
+        assert stopper.config.run_names == config.run_names
+        assert stopper.config.default_mode is config.default_mode
+        assert tags["early_stop.reference_scope"] == "filtered"
+
+
+class TestDryRunOverride:
+    """``eval --dry-run`` appends a SUBSAMPLE override to the job config."""
+
+    @pytest.mark.parametrize(
+        ("dry_run", "expected_source"),
+        [
+            pytest.param(
+                True,
+                b"X = 1\n\nSUBSAMPLE = 512\n",
+                id="dry-run-appends-subsample",
+            ),
+            pytest.param(False, b"X = 1\n", id="normal-run-keeps-config"),
+        ],
+    )
+    def test_eval_override_source(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        dry_run: bool,
+        expected_source: bytes,
+    ) -> None:
+        result, applied = _run_eval_pipeline_with_fakes(
+            monkeypatch,
+            temp_dir=tmp_path,
+            config_override=b"X = 1\n",
+            dry_run=dry_run,
+        )
+
+        assert result.status == "completed"
+        assert applied == [("demo.experiments.config", expected_source)]
