@@ -39,6 +39,7 @@ def _build(
 
 def test_build_source_defaults_to_local(env: Env, tmp_path: Path) -> None:
     (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "foo").mkdir()
     source = _build(env)
 
     assert isinstance(source, LocalSourceHandler)
@@ -56,6 +57,7 @@ def test_build_source_selects_modal(env: Env) -> None:
 def test_source_base_dir_shortcut(env: Env, tmp_path: Path) -> None:
     other = tmp_path / "other"
     other.mkdir()
+    (other / "foo").mkdir()
 
     source = _build(env, source_base_dir=other)
 
@@ -73,6 +75,7 @@ def test_source_volume_shortcut(env: Env) -> None:
 def test_source_opt_override(env: Env, tmp_path: Path) -> None:
     other = tmp_path / "override"
     other.mkdir()
+    (other / "foo").mkdir()
 
     source = _build(env, source_opts=[f"local.base_dir={other}"])
 
