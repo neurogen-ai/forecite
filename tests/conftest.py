@@ -62,6 +62,26 @@ def _isolate_mlflow() -> None:
             os.environ["MLFLOW_TRACKING_URI"] = original_env
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cache_root() -> None:
+    """Restore ``FORECITE_CACHE_DIR`` exactly after each test.
+
+    ``init_container_cache_root`` writes the variable itself when the container
+    has a checkpoint volume, so a test that only clears the key with
+    ``monkeypatch.delenv(..., raising=False)`` registers no undo for a key that
+    was absent at setup and leaves ``/modal/<volume>`` behind. Later tests that
+    resolve their cache root from the environment then read and write outside
+    their temp directory. Snapshot the value here; this fixture finalizes after
+    the test's own monkeypatch undo, so it wins either way.
+    """
+    original = os.environ.get("FORECITE_CACHE_DIR")
+    yield
+    if original is None:
+        os.environ.pop("FORECITE_CACHE_DIR", None)
+    else:
+        os.environ["FORECITE_CACHE_DIR"] = original
+
+
 @pytest.fixture
 def env(tmp_path: Path) -> Env:
     """Return an Env with source backends pointing at temp directories."""
