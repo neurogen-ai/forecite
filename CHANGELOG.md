@@ -5,6 +5,28 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.13.2
+
+Single-byte tokeniser rename and correct UTF-8 decoding.
+
+- **Rename**: the builtin is now `single_byte` with `single-byte` as the
+  hyphenated alias, replacing `single_byte_level`.
+  `build_single_byte_level_tokenizer` is now `build_single_byte_tokenizer`, and
+  `SingleByteTokenizer` is exported. Existing configs that use the old name
+  must update.
+- **Decoding**: the previous tokeniser only decoded single-byte characters
+  correctly. The new decoder translates every token back to its byte value,
+  joins the whole byte sequence, and decodes it as UTF-8, so multi-byte
+  characters round-trip faithfully. Isolated partial sequences and invalid
+  bytes decode to nothing. Token ids `0..255` remain raw byte values, with
+  `256`/`257`/`258` as BOS/EOS/PAD. Saved tokenisers still load through
+  `AutoTokenizer.from_pretrained`.
+- **Tests and docs**: builtin experiment configs, guidance, and tests use the
+  new name, with coverage for the rename, decoder edge cases, and UTF-8 byte
+  roundtrips.
+
+Record: [plans/releases/archive/0.13.2.md](plans/releases/archive/0.13.2.md)
+
 ## 0.13.1
 
 A module-level test suite with full loss coverage.
