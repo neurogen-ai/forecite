@@ -977,7 +977,7 @@ def _wheel(path: Path, name: str, version: str = "0.1.0") -> Path:
 
 def _project_root(tmp_path: Path, *, with_wheel: bool = True) -> Path:
     root = tmp_path / "demo"
-    root.mkdir()
+    root.mkdir(parents=True)
     (root / "neurogen.toml").write_text(
         '[project]\npackage = "demo"\nexperiments = "demo.experiments"\n',
         encoding="utf-8",
