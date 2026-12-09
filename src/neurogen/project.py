@@ -240,19 +240,13 @@ def resolve_project(
 def project_config_path(project: Project | None) -> Path | None:
     """Return the project's user config file, or ``None``.
 
-    ``config.toml`` at the project root is the documented location; the
-    historical ``config/config.toml`` layout is accepted as a fallback so a
-    repository that predates the project layout keeps working.
+    ``config.toml`` at the project root is the only documented location. A
+    directory without a project marker has no user config file.
     """
     if project is None:
         return None
-    for candidate in (
-        project.root / "config.toml",
-        project.root / "config" / "config.toml",
-    ):
-        if candidate.is_file():
-            return candidate
-    return None
+    candidate = project.root / "config.toml"
+    return candidate if candidate.is_file() else None
 
 
 def ensure_importable(project: Project) -> None:

@@ -191,23 +191,20 @@ def test_invalid_explicit_project_raises(tmp_path: Path) -> None:
         resolve_project(tmp_path)
 
 
-def test_config_path_prefers_root_config_toml(tmp_path: Path) -> None:
+def test_config_path_uses_root_config_toml(tmp_path: Path) -> None:
     _write_marker(tmp_path)
     (tmp_path / "config.toml").write_text("[env]\n", encoding="utf-8")
-    legacy = tmp_path / "config"
-    legacy.mkdir()
-    (legacy / "config.toml").write_text("[env]\n", encoding="utf-8")
     project = load_project(tmp_path)
     assert project_config_path(project) == tmp_path / "config.toml"
 
 
-def test_config_path_accepts_legacy_config_dir(tmp_path: Path) -> None:
+def test_config_path_ignores_a_legacy_config_dir(tmp_path: Path) -> None:
     _write_marker(tmp_path)
     legacy = tmp_path / "config"
     legacy.mkdir()
     (legacy / "config.toml").write_text("[env]\n", encoding="utf-8")
     project = load_project(tmp_path)
-    assert project_config_path(project) == legacy / "config.toml"
+    assert project_config_path(project) is None
 
 
 def test_config_path_is_none_without_a_project() -> None:
