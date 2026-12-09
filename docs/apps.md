@@ -98,7 +98,7 @@ Keys per kind: `col` (all kinds, repeatable, identical to a bare column),
 suggestion. Token splitting is quote/bracket aware, so a JSON value with
 commas survives as one token. A `tokeniser=` or `embedder=` reference is
 validated at parse time for scheme syntax, and its builtin name is checked
-against the builder table. A typo such as `builtin:single_byte_levl` therefore
+against the builder table. A typo such as `builtin:single_byte_tokn` therefore
 fails before the run starts, not mid-pipeline.
 
 Derived columns are named `<col><suffix>`. The defaults are `_tokens` for

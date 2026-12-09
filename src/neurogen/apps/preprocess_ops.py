@@ -8,7 +8,7 @@ Op spec format is ``<kind>:<token>[,<token>...]`` where each token is either
 a bare column name or a ``key=value`` pair, e.g.::
 
     --op "clean:text" --op "dropna:title,abstract"
-    --op "tokenise:text,suffix=_tok,tokeniser=builtin:single_byte_level"
+    --op "tokenise:text,suffix=_tok,tokeniser=builtin:single_byte"
     --op "embed:text,abstract,embedder=hf:modernbert-base"
     --op "byte-encoding:title,suffix=_raw"
 
