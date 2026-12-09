@@ -26,6 +26,13 @@ BOS_ID = 256
 EOS_ID = 257
 
 
+class _SourceStub:
+    """Minimal source handler whose identity is stable."""
+
+    def source_identity(self) -> None:
+        return None
+
+
 def _config(**overrides: object) -> TextSequenceDatasetConfig:
     base: dict[str, object] = {
         "loc": "source",
@@ -189,7 +196,7 @@ def test_init_rejects_non_byte_encoded_x_when_adding_specials(
     )
 
     with pytest.raises(ValueError, match="double special tokens"):
-        TextSequenceDataset(config=config, source=object())
+        TextSequenceDataset(config=config, source=_SourceStub())
 
 
 def test_init_stores_only_bos_eos_ids(
@@ -200,7 +207,7 @@ def test_init_stores_only_bos_eos_ids(
         add_special_tokens=True, tokenizer_name="builtin:single_byte_level"
     )
 
-    ds = TextSequenceDataset(config=config, source=object())
+    ds = TextSequenceDataset(config=config, source=_SourceStub())
 
     assert ds.bos_id == BOS_ID
     assert ds.eos_id == EOS_ID
