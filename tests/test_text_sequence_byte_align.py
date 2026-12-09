@@ -27,6 +27,14 @@ from neurogen.data.datasets.text_sequence_dataset import (
 BOS_ID = 256
 EOS_ID = 257
 
+
+class _SourceStub:
+    """Minimal source handler whose identity is stable."""
+
+    def source_identity(self) -> None:
+        return None
+
+
 # UTF-8 test bytes: a = 97; é = C3 A9 = 195,169; € = E2 82 AC = 226,130,172;
 # 𐍈 = F0 90 8D 88 = 240,144,141,136.
 A = 97
@@ -332,14 +340,14 @@ def test_init_rejects_non_byte_x_when_aligning(tmp_path, monkeypatch) -> None:
     config = _config(x=["tokens"], byte_align="left")
 
     with pytest.raises(ValueError, match="byte-encoded"):
-        TextSequenceDataset(config=config, source=object())
+        TextSequenceDataset(config=config, source=_SourceStub())
 
 
 def test_init_accepts_byte_x_when_aligning(tmp_path, monkeypatch) -> None:
     _patch_dataset_io(monkeypatch, tmp_path, pl.DataFrame({"x": [b"hi", b"yo"]}))
     config = _config(byte_align="both")
 
-    ds = TextSequenceDataset(config=config, source=object())
+    ds = TextSequenceDataset(config=config, source=_SourceStub())
 
     assert ds.byte_align == "both"
 
@@ -348,7 +356,7 @@ def test_init_allows_non_byte_x_when_off(tmp_path, monkeypatch) -> None:
     _patch_dataset_io(monkeypatch, tmp_path, pl.DataFrame({"x": [[1, 2, 3]]}))
     config = _config(x=["tokens"], byte_align="off")
 
-    assert TextSequenceDataset(config=config, source=object()).byte_align == "off"
+    assert TextSequenceDataset(config=config, source=_SourceStub()).byte_align == "off"
 
 
 def test_init_rejects_multi_column_config_copied_around_validator(
@@ -359,4 +367,4 @@ def test_init_rejects_multi_column_config_copied_around_validator(
     bypassed = _config(byte_align="both").model_copy(update={"x": ["a", "b"]})
 
     with pytest.raises(ValueError, match="single x column"):
-        TextSequenceDataset(config=bypassed, source=object())
+        TextSequenceDataset(config=bypassed, source=_SourceStub())
