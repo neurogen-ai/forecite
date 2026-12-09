@@ -32,6 +32,9 @@ is called:
 `SourceResolver` parses one loc and builds only the selected handler. Loading
 the environment does not validate every `[source.*]` section, so an `s3://`
 dataset never fails because `[source.local].base_dir` is missing or empty.
+Handlers compare by type, `loc`, `name`, `dataset`, and validated config, so a
+handler restored from a Modal pickle equals a freshly constructed one. Resolved
+staging paths and clients do not participate in the comparison.
 The data-pipeline apps still accept `--source-backend`; see
 [apps.md](apps.md) for the flags.
 
@@ -55,8 +58,11 @@ src/neurogen/data/sources/s3.py
 Any other value with a `scheme://` form raises instead of resolving as a
 dataset name. The selected handler validates only its own section. Passing
 `dataset="train"` or `dataset="val"` lets the S3 handler use a matching split
-directory below the staged prefix when one exists; a flat prefix keeps the
-previous whole-prefix behaviour.
+directory below the staged prefix when that directory holds parquet files at
+any depth. The flat-prefix fallback requires parquet files directly at the
+staged root; parquet files that exist only in nested directories do not make
+the prefix flat. When neither form matches, resolution fails and names the
+available splits.
 
 `[source.s3]` carries the machine transport identity. The bucket and prefix come
 from the dataset `loc`; none of these keys names a secret.
