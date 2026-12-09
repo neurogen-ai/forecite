@@ -17,7 +17,11 @@ import pytest
 from botocore import exceptions as botocore_exceptions
 
 from neurogen.config.env import Env
-from neurogen.data.sources import S3SourceHandler, resolve_dataset_source
+from neurogen.data.sources import (
+    S3SourceHandler,
+    SourceConfigError,
+    resolve_dataset_source,
+)
 from neurogen.data.sources import s3 as s3_module
 
 
@@ -101,6 +105,7 @@ def _env(tmp_path: Path) -> Env:
                 "path_style": True,
                 "staging_dir": str(tmp_path / "staging"),
             },
+            "modal": {"volume": "test-volume"},
         },
     )
 
@@ -149,12 +154,16 @@ def test_s3_handler_takes_constructor_tuning(tmp_path: Path) -> None:
 
 
 def test_s3_handler_requires_transport_endpoint() -> None:
-    with pytest.raises(ValueError, match=r"\[source\.s3\]\.endpoint_url"):
+    with pytest.raises(SourceConfigError) as exc_info:
         s3_module.S3SourceHandler(
             loc="s3://bucket/prefix",
             name="prefix",
             config={},
         )
+
+    message = str(exc_info.value)
+    assert "[source.s3]" in message
+    assert "endpoint_url" in message
 
 
 def test_listing_is_sorted_and_includes_nested_prefixes(
