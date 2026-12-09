@@ -249,35 +249,28 @@ class TestSingleByteTokeniser:
     @pytest.mark.parametrize(
         "text",
         [
+            pytest.param("", id="empty"),
             pytest.param("Hello, world", id="ascii"),
             pytest.param("héllo wörld", id="latin-1"),
             pytest.param("日本語", id="multibyte"),
-            pytest.param("a b\tc\n", id="whitespace"),
+            pytest.param(
+                "".join(chr(i) for i in range(1, 128)) + "0 ✓ \t\n",
+                id="ascii-range-symbols-whitespace",
+            ),
         ],
     )
-    def test_encoding_is_the_utf8_bytes(
+    def test_python_utf8_bytes_roundtrip(
         self, text: str, tokenizer: PreTrainedTokenizerFast
     ) -> None:
-        ids = tokenizer(text, add_special_tokens=False)["input_ids"]
-        assert ids == list(text.encode("utf-8"))
+        """Encoding and decoding both match the Python UTF-8 byte counterpart."""
+        expected = text.encode("utf-8")
 
-    @pytest.mark.parametrize(
-        "text",
-        [
-            pytest.param("", id="empty"),
-            pytest.param("hello", id="ascii"),
-            pytest.param("héllo wörld", id="latin-1"),
-            pytest.param("日本語", id="multibyte"),
-            pytest.param("0 ✓ \t", id="symbols"),
-            pytest.param("".join(chr(i) for i in range(1, 128)), id="printable-range"),
-        ],
-    )
-    def test_lossless_roundtrip(
-        self, text: str, tokenizer: PreTrainedTokenizerFast
-    ) -> None:
         ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+        assert ids == list(expected)
+        assert bytes(ids) == expected
+
         decoded = tokenizer.decode(ids, clean_up_tokenization_spaces=False)
-        assert decoded == text
+        assert decoded == expected.decode("utf-8") == text
 
     def test_decode_joins_the_whole_byte_sequence(
         self, tokenizer: PreTrainedTokenizerFast
