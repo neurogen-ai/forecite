@@ -5,6 +5,31 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.13.1
+
+A module-level test suite with full loss coverage.
+
+- **Test architecture**: tests are grouped into module and context suites under
+  `tests/`, with table-driven scenario coverage. The suite drops from 115 files
+  to 40 without losing behaviour, and runs in about one minute.
+- **Loss coverage**: a new behavioural suite covers every shipped loss,
+  including reductions, `ignore_index`, empty batches, NaN and inf handling,
+  gradients, and the Wasserstein target smoother.
+- **Coverage restoration**: the general UTF-8 byte table path and byte-level
+  alias detection are tested again.
+- **Documentation**: `docs/design/tests.md` defines the tiers, black-box rules,
+  table policy, layout, and coverage-preservation rule.
+
+### Known limits
+
+- Shared test builders and MLflow fakes are still duplicated across suites.
+  Centralising them under `tests/support/` is the next step.
+- The Modal suite skips unless the optional `modal` dependency is installed.
+- Sampler, formater, optimizer, model, and several tracker suites remain
+  deferred.
+
+Record: [plans/releases/archive/0.13.1.md](plans/releases/archive/0.13.1.md)
+
 ## 0.13.0
 
 Portable Docker build contexts and lazy dataset source resolution.
