@@ -31,6 +31,13 @@ BOS_ID = 256
 EOS_ID = 257
 
 
+class _SourceStub:
+    """Minimal source handler whose identity is stable."""
+
+    def source_identity(self) -> None:
+        return None
+
+
 def _config(**overrides: object) -> TextScalarDatasetConfig:
     base: dict[str, object] = {
         "loc": "source",
@@ -270,7 +277,9 @@ def test_formatter_is_forwarded_through_config_copies(
     )
     formatter = ThresholdTargetFormater(thresholds=[0.3])
     ds = TextScalarDataset(
-        config=_config(), source=object(), formatter=formatter  # type: ignore[arg-type]
+        config=_config(),
+        source=_SourceStub(),
+        formatter=formatter,
     )
 
     assert ds.with_config(pad=False).formatter is formatter
@@ -294,7 +303,7 @@ def test_dataset_thresholds_convenience_builds_the_formatter(
 
     ds = TextScalarDataset(
         config=_config(return_id=False),
-        source=object(),  # type: ignore[arg-type]
+        source=_SourceStub(),  # type: ignore[arg-type]
         thresholds=[0.5],
     )
 
@@ -311,7 +320,7 @@ def test_dataset_rejects_formatter_and_thresholds_together() -> None:
     with pytest.raises(ValueError, match="either formatter or thresholds"):
         TextScalarDataset(
             config=_config(),
-            source=object(),  # type: ignore[arg-type]
+            source=_SourceStub(),  # type: ignore[arg-type]
             formatter=formatter,
             thresholds=[0.25],
         )
