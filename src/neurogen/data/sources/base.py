@@ -103,6 +103,29 @@ class SourceHandler(ABC):
             except ValidationError as exc:
                 raise self.config_error(_validation_reason(exc)) from exc
 
+    def __eq__(self, other: object) -> bool:
+        """Compare handlers by description, not by object identity.
+
+        Jobs are pickled across the Modal boundary, so a restored handler is a
+        different object holding the same description. Equality therefore
+        compares the handler type and the constructor inputs. Resolved state
+        (staging paths, clients) is not part of the description.
+        """
+        if not isinstance(other, SourceHandler):
+            return NotImplemented
+        return (
+            type(self) is type(other)
+            and self.loc == other.loc
+            and self.name == other.name
+            and self.dataset == other.dataset
+            and self.config == other.config
+        )
+
+    # Defining __eq__ drops the inherited object.__hash__. The config values
+    # can hold a live client (see S3SourceConfig), so handlers stay unhashable
+    # rather than gaining a hash built from unsafe fields.
+    __hash__ = None  # type: ignore[assignment]
+
     def config_error(
         self,
         reason: str,
