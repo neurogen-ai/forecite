@@ -51,18 +51,28 @@ def _wheel(directory: Path, name: str, payload: bytes) -> Path:
 
 
 def _source_snapshot(tmp_path: Path) -> ProjectSnapshot:
+    """Stage a source tree whose modes are fixed, not inherited from umask."""
     root = tmp_path / "staged"
+    root.mkdir(parents=True)
+    root.chmod(0o755)
     package = root / "demo"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("", encoding="utf-8")
+    package.mkdir()
+    package.chmod(0o755)
+    init = package / "__init__.py"
+    init.write_text("", encoding="utf-8")
+    init.chmod(0o644)
     experiments = package / "experiments"
     experiments.mkdir()
-    (experiments / "__init__.py").write_text("", encoding="utf-8")
-    (root / "neurogen.toml").write_text(
-        '[project]\npackage = "demo"\n', encoding="utf-8"
-    )
+    experiments.chmod(0o755)
+    experiments_init = experiments / "__init__.py"
+    experiments_init.write_text("", encoding="utf-8")
+    experiments_init.chmod(0o644)
+    config = root / "neurogen.toml"
+    config.write_text('[project]\npackage = "demo"\n', encoding="utf-8")
+    config.chmod(0o644)
     script = root / "scripts" / "run.sh"
     script.parent.mkdir()
+    script.parent.chmod(0o755)
     script.write_text("#!/bin/sh\n", encoding="utf-8")
     script.chmod(0o755)
     return ProjectSnapshot(
