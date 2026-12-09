@@ -135,17 +135,46 @@ class TestLoadSweep:
 
 class TestValidateSweep:
     @pytest.mark.parametrize(
-        "variables",
+        ("variables", "expected_fragments"),
         [
-            pytest.param({"_N_QUERIES": [32, 64]}, id="single"),
-            pytest.param({"_N_QUERIES": [32], "seed": [None, 0]}, id="optional-none"),
-            pytest.param({"_TOP_K": [1, 2], "seed": [0]}, id="two-names"),
+            pytest.param(
+                {"_N_QUERIES": [32, 64]},
+                ["_N_QUERIES = 32", "_N_QUERIES = 64"],
+                id="single",
+            ),
+            pytest.param(
+                {"_N_QUERIES": [32], "seed": [None, 0]},
+                ["_N_QUERIES = 32", "seed: int | None = None", "seed: int | None = 0"],
+                id="optional-none",
+            ),
+            pytest.param(
+                {"_TOP_K": [1, 2], "seed": [0]},
+                ["_TOP_K = 1", "_TOP_K = 2", "seed: int | None = 0"],
+                id="two-names",
+            ),
         ],
     )
     def test_accepts_scalar_targets(
-        self, base_config: Path, variables: dict[str, list[object]]
+        self,
+        base_config: Path,
+        variables: dict[str, list[object]],
+        expected_fragments: list[str],
     ) -> None:
-        validate_sweep(single_grid_spec(**variables), base_config=base_config)
+        """An accepted name is also rendable: every swept value appears in a
+        config that still parses."""
+        spec = single_grid_spec(**variables)
+        validate_sweep(spec, base_config=base_config)
+        rendered = [
+            render_config(
+                "retrieval_forecast", overrides, base_config=base_config
+            ).decode("utf-8")
+            for overrides in grid(spec)
+        ]
+        assert rendered
+        for text in rendered:
+            assert ast.parse(text)
+        for fragment in expected_fragments:
+            assert any(fragment in text for text in rendered), fragment
 
     @pytest.mark.parametrize(
         ("variables", "message"),
@@ -256,23 +285,33 @@ class TestRenderConfig:
                 "seed: int | None = 7",
             )
 
-    def test_round_trips_through_validation(self, base_config: Path) -> None:
-        spec = single_grid_spec(_N_QUERIES=[32], _TOP_K=[4])
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            pytest.param(
+                single_grid_spec(_N_QUERIES=[32], _TOP_K=[4]), id="single"
+            ),
+            pytest.param(
+                staged_spec({"_N_QUERIES": [32]}, {"_N_QUERIES": [64], "seed": [7]}),
+                id="staged",
+            ),
+        ],
+    )
+    def test_round_trips_through_validation(
+        self, base_config: Path, spec: SweepSpec
+    ) -> None:
+        """Every validated combination renders a config that still parses and
+        carries the swept values it was given."""
         validate_sweep(spec, base_config=base_config)
-        for overrides in grid(spec):
-            temp = render_config(
+        combos = grid(spec)
+        assert combos
+        for overrides in combos:
+            text = render_config(
                 "retrieval_forecast", overrides, base_config=base_config
-            )
-            assert ast.parse(temp.decode("utf-8"))  # temp config still parses
-
-    def test_staged_form_round_trips_through_render(self, base_config: Path) -> None:
-        spec = staged_spec({"_N_QUERIES": [32]}, {"_N_QUERIES": [64], "seed": [7]})
-        validate_sweep(spec, base_config=base_config)
-        for overrides in grid(spec):
-            temp = render_config(
-                "retrieval_forecast", overrides, base_config=base_config
-            )
-            assert ast.parse(temp.decode("utf-8"))
+            ).decode("utf-8")
+            assert ast.parse(text)
+            for name in overrides:
+                assert name in text
 
     def test_accepts_source_bytes(self, base_config: Path) -> None:
         source = base_config.read_bytes()
