@@ -311,7 +311,7 @@ class TestGetitem:
             byte_encoded=True,
             max_len=8,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
         )[0]
 
         assert batch.x.tolist() == [BOS_ID, 1, 2, 3, EOS_ID, 0, 0, 0]

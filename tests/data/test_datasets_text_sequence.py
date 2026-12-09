@@ -140,7 +140,7 @@ class TestConfig:
         only surfaced as a confusing "requires tokenizer_name" error.
         """
         with pytest.raises(ValidationError, match="tokeniser_name"):
-            _config(tokeniser_name="builtin:single_byte_level")
+            _config(tokeniser_name="builtin:single_byte")
 
 
 class TestDataTypeGuards:
@@ -233,7 +233,7 @@ class TestInit:
                 [[1, 2, 3]],
                 x=["tokens"],
                 add_special_tokens=True,
-                tokenizer_name="builtin:single_byte_level",
+                tokenizer_name="builtin:single_byte",
             )
 
     def test_stores_only_bos_eos_ids(self, tmp_path: Path) -> None:
@@ -242,7 +242,7 @@ class TestInit:
             [[1, 2, 3]],
             byte_encoded=True,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
         )
 
         assert dataset.bos_id == BOS_ID
@@ -442,7 +442,7 @@ class TestSpecialTokensInGetitem:
             byte_encoded=True,
             max_len=8,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
         )[0]
 
         assert batch.x.tolist() == [BOS_ID, 1, 2, 3, EOS_ID, 0, 0, 0]
@@ -469,7 +469,7 @@ class TestSpecialTokensInGetitem:
             byte_encoded=True,
             max_len=5,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
             truncate_method="truncate",
         )[0]
 
@@ -490,7 +490,7 @@ class TestSpecialTokensInGetitem:
             byte_encoded=True,
             max_len=4,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
             byte_align="both",
         )
         dataset.eos_id = 0x85
@@ -685,9 +685,9 @@ class TestByteCounts:
     @pytest.mark.parametrize(
         "tokenizer_name",
         [
-            pytest.param("builtin:single_byte_level", id="scheme"),
-            pytest.param("single_byte_level", id="bare"),
-            pytest.param("single-byte-level", id="dashed-alias"),
+            pytest.param("builtin:single_byte", id="scheme"),
+            pytest.param("single_byte", id="bare"),
+            pytest.param("single-byte", id="dashed-alias"),
         ],
     )
     def test_counts_the_offset_target_window(
@@ -710,7 +710,7 @@ class TestByteCounts:
     ) -> None:
         """Non byte-level ids are decoded and measured in UTF-8 bytes.
 
-        The ``single_byte_level`` table can assume one byte per id; every other
+        The ``single_byte`` table can assume one byte per id; every other
         tokeniser must decode the token, so a 2-byte character counts 2 while an
         undecodable token and the BOS/EOS specials count 0.
         """
@@ -741,7 +741,7 @@ class TestByteCounts:
             byte_encoded=True,
             max_len=5,
             add_special_tokens=True,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
         )[0]
 
         assert batch.x.tolist() == [BOS_ID, 65, 66, 67, EOS_ID]
@@ -763,7 +763,7 @@ class TestByteCounts:
             [[ord("h"), ord("i")]],
             byte_encoded=True,
             max_len=4,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name="builtin:single_byte",
         )
 
         assert dataset.bytes_per_token is not None
@@ -793,7 +793,7 @@ class TestCacheManifest:
 
     def test_generic_manifest_excludes_special_token_fields(self) -> None:
         config = _config(
-            add_special_tokens=True, tokenizer_name="builtin:single_byte_level"
+            add_special_tokens=True, tokenizer_name="builtin:single_byte"
         )
 
         manifest = config_manifest(config)
