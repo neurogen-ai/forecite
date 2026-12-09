@@ -153,6 +153,7 @@ class _FakeStateStore:
     def __init__(self) -> None:
         self.loaded: list[dict[str, int]] = []
         self.steps = 0
+        self.zero_grads = 0
         self._state = {"counter": 0}
 
     def state_dict(self) -> dict[str, int]:
@@ -163,6 +164,9 @@ class _FakeStateStore:
 
     def step(self) -> None:
         self.steps += 1
+
+    def zero_grad(self, *, set_to_none: bool = True) -> None:  # noqa: ARG002
+        self.zero_grads += 1
 
 
 # --------------------------------------------------------------------------
@@ -195,10 +199,9 @@ def partial_strategy() -> ClassificationStrategy:
     strategy.stream_sync = lambda: None
     strategy.accumulation_steps = 2
     strategy.examples_per_epoch = 4
-    strategy.epoch_i = 1
-    strategy._batch_i = 0
-    strategy._batch_steps_i = 0
-    strategy._total_steps_i = 0
+    # ``start_epoch`` is the public way to open a fresh epoch: it anchors the
+    # epoch index and resets the per-epoch batch and step counters.
+    strategy.start_epoch(epoch=1)
     return strategy
 
 
@@ -211,7 +214,22 @@ def classification_strategy() -> tuple[
     strategy.model = StubModel(torch.zeros(2, 1))
     strategy.loss_fn = loss
     strategy.tracker = tracker
+    strategy.optimizer = _FakeStateStore()
     return strategy, tracker, loss
+
+
+def nan_guard_strategy() -> tuple[ClassificationStrategy, _FakeInspector]:
+    """Strategy that has run two two-row batches, i.e. at training step 4.
+
+    The step position is arranged through the public step path: the NaN report
+    and its artifact name encode it, so the counter is never written directly.
+    """
+    strategy, _, _ = classification_strategy()
+    inspector = _FakeInspector()
+    strategy.nan_inspector = inspector  # type: ignore[assignment]
+    for _ in range(2):
+        strategy.training_step(batch([1.0, 2.0]))
+    return strategy, inspector
 
 
 def base_strategy(**overrides) -> _PlainStrategy:
@@ -249,16 +267,18 @@ class TestBaseContract:
         ]
         assert isinstance(strategy.scheduler, torch.optim.lr_scheduler.LRScheduler)
 
-    def test_start_epoch_resets_counters(self) -> None:
-        strategy = partial_strategy()
-        strategy._total_steps_i = 99
+    def test_start_epoch_anchors_batch_steps_to_the_epoch_start(self) -> None:
+        strategy, tracker, _ = classification_strategy()
 
         strategy.start_epoch(epoch=3)
+        strategy.training_step(batch([1.0, 2.0]))
 
         assert strategy.epoch_i == 3
-        assert strategy.batch_i == 0
-        assert strategy._batch_steps_i == 0
-        assert strategy._total_steps_i == 0
+        # The first batch of epoch 3 is emitted at the epoch's first example:
+        # ``(epoch - 1) * examples_per_epoch + examples seen so far``.
+        assert [(name, step) for name, _, step in tracker.batch_metrics] == [
+            ("train_loss-batch", 8)
+        ]
 
     def test_scheduler_step_advances_the_scheduler(self) -> None:
         strategy = partial_strategy()
@@ -317,30 +337,48 @@ class TestClassification:
         assert tracker.feed_names() == ["val_y", "val_ids", "val_logits"]
         assert "val_probs" not in tracker.feed_names()
 
-    def test_training_step_logs_loss_and_advances_counters(self) -> None:
+    def test_training_step_emits_batch_steps_and_steps_at_the_accumulation_boundary(
+        self,
+    ) -> None:
         strategy, tracker, _ = classification_strategy()
 
         returned = strategy.training_step(batch([1.0, 2.0]))
+        strategy.training_step(batch([1.0, 2.0]))
 
         assert returned == pytest.approx(0.5)
         # The loss is logged per batch, weighted by the batch size.
         assert ("train_loss", pytest.approx(0.5), 2) in tracker.metrics
-        # One batch of two rows at epoch 1, first batch step: the derived batch
-        # step is ``(epoch - 1) * examples_per_epoch + batch_steps``.
-        assert tracker.batch_metrics == [("train_loss-batch", 0.5, 0)]
-        assert strategy.batch_i == 1
-        assert strategy._batch_steps_i == 2
-        assert strategy._total_steps_i == 2
+        # Batch steps count examples seen since the epoch started, so the
+        # second batch of two rows lands two steps later.
+        assert [(name, step) for name, _, step in tracker.batch_metrics] == [
+            ("train_loss-batch", 0),
+            ("train_loss-batch", 2),
+        ]
+        # ``accumulation_steps=2``: only the second batch triggers a step,
+        # and the update clears the accumulated gradients.
+        assert strategy.optimizer.steps == 1
+        assert strategy.optimizer.zero_grads == 1
 
-    def test_validation_step_does_not_advance_counters(self) -> None:
+    def test_validation_steps_do_not_move_the_training_batch_step(self) -> None:
         strategy, tracker, _ = classification_strategy()
 
         returned = strategy.validation_step(batch([1.0, 2.0]))
 
         assert returned == pytest.approx(0.5)
         assert ("val_loss", pytest.approx(0.5), 2) in tracker.metrics
-        assert [n for n in tracker.metric_names() if n.startswith("train_")] == []
-        assert strategy._total_steps_i == 0
+        assert tracker.metric_names() == ["val_loss"]
+        assert tracker.batch_metrics == []
+
+        strategy.training_step(batch([1.0, 2.0]))
+
+        # The validation batch consumed no train step: the first training
+        # batch still emits batch step 0 and stays inside the accumulation
+        # window.
+        assert [(name, step) for name, _, step in tracker.batch_metrics] == [
+            ("train_loss-batch", 0)
+        ]
+        assert strategy.optimizer.steps == 0
+        assert strategy.optimizer.zero_grads == 0
 
 
 class TestAccumulation:
@@ -386,12 +424,6 @@ class TestAccumulation:
 class TestNanGuard:
     """The NaN guard reports then raises, and the hook lifecycle is explicit."""
 
-    def _strategy(self) -> _PlainStrategy:
-        strategy = object.__new__(_PlainStrategy)
-        strategy.nan_inspector = _FakeInspector()  # type: ignore[assignment]
-        strategy._total_steps_i = 7
-        return strategy
-
     @pytest.mark.parametrize(
         ("value", "raises"),
         [
@@ -403,38 +435,39 @@ class TestNanGuard:
     def test_guard_reports_then_raises(
         self, value: float, raises: bool
     ) -> None:
-        strategy = self._strategy()
+        strategy, inspector = nan_guard_strategy()
 
         if raises:
             with pytest.raises(
                 RuntimeError, match="Loss is NaN, training collapsed"
             ):
                 strategy.guard_finite_loss(value)
-            assert len(strategy.nan_inspector.reports) == 1
-            loss, step = strategy.nan_inspector.reports[0]
+            assert len(inspector.reports) == 1
+            loss, step = inspector.reports[0]
             assert not math.isfinite(loss)
-            assert step == 7
+            # The report names the training step the run had reached.
+            assert step == 4
         else:
             strategy.guard_finite_loss(value)
-            assert strategy.nan_inspector.reports == []
+            assert inspector.reports == []
 
     def test_set_nan_diagnostics_installs_and_removes_hooks(self) -> None:
-        strategy = self._strategy()
+        strategy, inspector = nan_guard_strategy()
 
         strategy.set_nan_diagnostics(True)
-        assert strategy.nan_inspector.installs == 1
-        assert strategy.nan_inspector.config.capture_activations is True
+        assert inspector.installs == 1
+        assert inspector.config.capture_activations is True
 
         strategy.set_nan_diagnostics(False)
-        assert strategy.nan_inspector.removes == 1
-        assert strategy.nan_inspector.config.capture_activations is False
+        assert inspector.removes == 1
+        assert inspector.config.capture_activations is False
 
     def test_close_removes_hooks(self) -> None:
-        strategy = self._strategy()
+        strategy, inspector = nan_guard_strategy()
 
         strategy.close()
 
-        assert strategy.nan_inspector.removes == 1
+        assert inspector.removes == 1
 
     @pytest.mark.parametrize(
         ("active_run", "approx", "upload_fails", "expected_suffix"),
@@ -464,8 +497,8 @@ class TestNanGuard:
 
         monkeypatch.setattr(mlflow, "active_run", lambda: active_run)
         monkeypatch.setattr(mlflow, "log_text", _log_text)
-        strategy = self._strategy()
-        strategy.nan_inspector.approx = approx
+        strategy, inspector = nan_guard_strategy()
+        inspector.approx = approx
 
         # A failed upload must not replace the training-collapse error.
         with pytest.raises(RuntimeError, match="Loss is NaN, training collapsed"):
@@ -477,7 +510,7 @@ class TestNanGuard:
             assert len(uploaded) == 1
             text, artifact_file = uploaded[0]
             assert text == "report"
-            assert artifact_file.startswith("diagnostics/nan_report_step7_")
+            assert artifact_file.startswith("diagnostics/nan_report_step4_")
             assert artifact_file.endswith(expected_suffix)
 
     def test_non_finite_loss_does_not_step_the_optimizer(self) -> None:
