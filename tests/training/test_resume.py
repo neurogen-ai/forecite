@@ -80,22 +80,56 @@ class TestRngCaptureRestore:
         restore_rng_state(state)
         assert np.array_equal(np.random.rand(4), expected)
 
+    def test_restore_returns_the_process_to_the_captured_streams(self) -> None:
+        """Restore is exact for every captured stream, not just the next draw.
+
+        A resumed run asks the RNG for exactly what the uninterrupted run
+        would have asked; any drift between the snapshot and the restored
+        process state breaks that replay.
+        """
+        torch.manual_seed(21)
+        random.seed(21)
+        np.random.seed(21)
+        state = capture_rng_state()
+
+        torch.manual_seed(99)
+        random.seed(99)
+        np.random.seed(99)
+        _ = torch.rand(5), random.random(), np.random.rand(3)
+
+        restore_rng_state(state)
+
+        assert torch.equal(torch.get_rng_state(), state["torch_cpu"])
+        assert random.getstate() == state["python"]
+        restored_numpy = np.random.get_state()
+        assert restored_numpy[0] == state["numpy"][0]
+        assert np.array_equal(restored_numpy[1], state["numpy"][1])
+        assert restored_numpy[2:] == state["numpy"][2:]
+
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-    def test_restore_after_cuda_map_location(self) -> None:
+    def test_restore_coerces_cuda_map_location_tensors(self) -> None:
         """A checkpoint loaded with ``map_location=cuda`` moves the RNG
         ByteTensors off CPU; restore must coerce them back or
         ``torch.set_rng_state`` raises ``TypeError``."""
         torch.manual_seed(11)
         state = capture_rng_state()
+        expected_cpu_draw = torch.rand(4)
+        cuda_states = [s.clone() for s in state.get("torch_cuda", [])]
         moved: dict[str, object] = {
             "torch_cpu": state["torch_cpu"].cuda(),
             "python": state["python"],
-            "torch_cuda": [s.cuda() for s in state.get("torch_cuda", [])],
+            "torch_cuda": [s.cuda() for s in cuda_states],
         }
         if "numpy" in state:
             moved["numpy"] = state["numpy"]
 
+        torch.manual_seed(999)
         restore_rng_state(moved)  # type: ignore[arg-type]
+
+        assert torch.equal(torch.get_rng_state(), state["torch_cpu"])
+        assert torch.equal(torch.rand(4), expected_cpu_draw)
+        for restored, original in zip(torch.cuda.get_rng_state_all(), cuda_states):
+            assert torch.equal(restored, original)
 
 
 class TestLocalCheckpointPersistence:

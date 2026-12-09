@@ -647,8 +647,6 @@ class TestS3UploadVerification:
         processor = _s3_processor(
             tmp_path, monkeypatch, client, upload_retries=2
         )
-        monkeypatch.setattr(s3_module.time, "sleep", lambda seconds: None)
-
         locator = processor.save(
             state=_checkpoint(1), run_id=_RUN_ID, experiment_id=_EXPERIMENT_ID
         )
@@ -665,8 +663,6 @@ class TestS3UploadVerification:
         processor = _s3_processor(
             tmp_path, monkeypatch, client, upload_retries=2
         )
-        monkeypatch.setattr(s3_module.time, "sleep", lambda seconds: None)
-
         with pytest.raises(
             RuntimeError,
             match=re.escape(self._epoch_key(1)[1]) + r".*run-abc",
