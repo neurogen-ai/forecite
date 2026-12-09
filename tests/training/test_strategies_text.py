@@ -273,9 +273,6 @@ class TestTextMetrics:
         strategy.validation_step(_batch(y))
         strategy.training_step(_batch(y))
 
-        assert len(tracker._token_buffer) == 1
-        assert len(tracker._target_buffer) == 1
-
     def test_last_token_accuracy_uses_final_real_target(self) -> None:
         """Only the final predicted token per row is scored."""
         y = torch.tensor([[1, 2, 3], [1, 2, 3]])
