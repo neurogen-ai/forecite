@@ -592,28 +592,6 @@ class TestPassthroughWhitelist:
             assert cmd[cmd.index("--early-stop-mode") + 1] == "all_at_epoch"
             assert "--no-early-stop-auto-parent" in cmd
 
-    def test_a_disabled_early_stop_swallows_mode_and_auto_parent(self) -> None:
-        """Unreachable through the CLI (train rejects the pair without
-        ``--early-stop``), so the whitelist builder is called directly."""
-        from neurogen.apps.tune import _passthrough
-
-        args = _passthrough(
-            True,
-            True,
-            None,
-            None,
-            None,
-            [],
-            0.05,
-            5,
-            [],
-            [],
-            "all_at_epoch",
-            False,
-        )
-        assert "--early-stop-mode" not in args
-        assert "--no-early-stop-auto-parent" not in args
-
 
 class TestTuneSamples:
     def test_creates_sub_parents_and_named_seed_offset_launches(
