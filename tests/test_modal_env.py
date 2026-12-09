@@ -39,7 +39,6 @@ def _env(tracking_uri: str = "http://127.0.0.1:5000") -> Env:
             "default": "local",
             "local": {
                 "base_dir": "/tmp/data",
-                "dataset_cache": "/tmp/data-cache",
             },
             "s3": {
                 "endpoint_url": "https://objects.example.invalid",
@@ -110,7 +109,6 @@ def test_container_env_preserves_local_and_repins_s3_staging() -> None:
     env = container_env(_env(), _cfg(), tracking_uri="http://mlflow:5000")
     assert env.source["local"] == {
         "base_dir": "/tmp/data",
-        "dataset_cache": "/tmp/data-cache",
     }
     assert env.source["s3"] == {
         "endpoint_url": "https://objects.example.invalid",
@@ -126,7 +124,6 @@ def test_container_env_respects_custom_volume_labels() -> None:
     assert env.source["modal"]["volume"] == "my-stage"
     assert env.source["local"] == {
         "base_dir": "/tmp/data",
-        "dataset_cache": "/tmp/data-cache",
     }
     assert env.source["s3"]["staging_dir"] == "/modal/my-stage/remote"
 
