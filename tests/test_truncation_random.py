@@ -15,6 +15,14 @@ from neurogen.data.datasets.text_sequence_dataset import (
 from neurogen.data.datasets.truncation import random_truncation_offset
 
 
+
+class _SourceStub:
+    """Minimal source handler whose identity is stable."""
+
+    def source_identity(self) -> None:
+        return None
+
+
 def test_deterministic_for_same_inputs() -> None:
     first = random_truncation_offset(
         seed=1, epoch=2, index=3, length=10, max_len=4
@@ -136,7 +144,7 @@ def _patch_io(monkeypatch, tmp_path) -> None:
 def test_derived_copies_keep_trunc_seed(tmp_path, monkeypatch) -> None:
     _patch_io(monkeypatch, tmp_path)
     dataset = TextSequenceDataset(
-        config=_config(), source=object(), trunc_seed=9
+        config=_config(), source=_SourceStub(), trunc_seed=9
     )
 
     assert dataset.with_window(t_start=None, t_end=None).trunc_seed == 9
