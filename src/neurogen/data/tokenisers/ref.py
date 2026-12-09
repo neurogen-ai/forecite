@@ -3,7 +3,7 @@
 A tokeniser is selected with a reference of the form ``<scheme>:<name>``:
 
 - ``builtin:name`` - a tokeniser assembled from code in
-  :mod:`data.tokenisers` (for example ``single_byte_level``), with no Hub
+  :mod:`data.tokenisers` (for example ``single_byte``), with no Hub
   download.
 - ``local:name``   - the tokeniser artefact of a model registered with
   :mod:`data.preprocess.models` (the local ``ModelStore`` registry).

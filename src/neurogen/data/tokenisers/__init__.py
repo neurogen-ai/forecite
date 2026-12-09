@@ -6,7 +6,7 @@ tokenizer instance; :func:`load_tokenizer` wraps it with the disk cache that
 the preprocess tokenise step and the training strategy share.
 
 - ``builtin:name`` - assembled from code in this package (for example
-  ``single_byte_level``), with no Hub download.
+  ``single_byte``), with no Hub download.
 - ``local:name``   - the tokenizer artefact of a model registered with
   :mod:`data.preprocess.models` (the local ``ModelStore`` registry).
 - ``hf:name``      - a Hugging Face id or filesystem path
@@ -31,7 +31,7 @@ from .ref import (
     TokeniserRef,
     parse_tokeniser_ref,
 )
-from .single_byte_level import (
+from .single_byte import (
     BOS_TOKEN,
     BOS_TOKEN_ID,
     BYTE_VOCAB_SIZE,
@@ -41,13 +41,14 @@ from .single_byte_level import (
     PAD_TOKEN_ID,
     TOKENIZER_NAME,
     VOCAB_SIZE,
-    build_single_byte_level_tokenizer,
+    SingleByteTokenizer,
+    build_single_byte_tokenizer,
     bytes_to_unicode,
 )
 
 _BUILTIN_BUILDERS = {
-    TOKENIZER_NAME: build_single_byte_level_tokenizer,
-    "single-byte-level": build_single_byte_level_tokenizer,
+    TOKENIZER_NAME: build_single_byte_tokenizer,
+    "single-byte": build_single_byte_tokenizer,
 }
 
 
@@ -126,7 +127,8 @@ __all__ = [
     "PAD_TOKEN_ID",
     "TOKENIZER_NAME",
     "VOCAB_SIZE",
-    "build_single_byte_level_tokenizer",
+    "SingleByteTokenizer",
+    "build_single_byte_tokenizer",
     "bytes_to_unicode",
     "canonical_tokeniser_ref",
     "is_builtin_tokenizer",
