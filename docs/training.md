@@ -488,7 +488,7 @@ The denominator is a per-example `n_bytes` field on `TextSequenceBatch`. The
 dataset owns it because it owns truncation and the offset target: the count is
 taken from the final target window, not the source row. The dataset also builds
 the per-vocabulary-id byte table once, when its `tokenizer_name` is set. Special
-ids are zero, and the builtin `single_byte_level` layout assigns one byte to ids
+ids are zero, and the builtin `single_byte` layout assigns one byte to ids
 `0..255`. Every other token is decoded and measured. A dataset without a
 tokenizer ref puts zero bytes on the batch, so the strategy logs nothing.
 
