@@ -247,7 +247,6 @@ class TestInit:
 
         assert dataset.bos_id == BOS_ID
         assert dataset.eos_id == EOS_ID
-        assert "tokenizer" not in vars(dataset)
 
     def test_derived_copies_keep_trunc_seed(self, tmp_path: Path) -> None:
         frames = {"x": pl.DataFrame({"x": [[1, 2, 3]]})}
@@ -654,19 +653,86 @@ class TestTargetWindow:
         assert batch.target_mask.all()
 
 
+class _StubTokenizer:
+    """A general (non byte-level) tokeniser with known decoded lengths.
+
+    Ids ``0``/``1`` decode to ``a`` (1 UTF-8 byte) and ``é`` (2 bytes); id ``2``
+    decodes to nothing (``None``), so it contributes no bytes; ``10``/``11`` are
+    the BOS/EOS specials and are zeroed by the dataset.
+    """
+
+    all_special_ids = [10, 11]
+    bos_token_id = 10
+    eos_token_id = 11
+
+    def __init__(self) -> None:
+        self._tokens: list[str | None] = ["a", "é", None] + ["x"] * 7 + [
+            "<bos>",
+            "<eos>",
+        ]
+
+    def __len__(self) -> int:
+        return len(self._tokens)
+
+    def convert_ids_to_tokens(self, token_id: int) -> str | None:
+        return self._tokens[token_id]
+
+    def convert_tokens_to_string(self, tokens: list[str]) -> str:
+        return "".join(tokens)
+
+
 class TestByteCounts:
-    def test_counts_the_offset_target_window(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "tokenizer_name",
+        [
+            pytest.param("builtin:single_byte_level", id="scheme"),
+            pytest.param("single_byte_level", id="bare"),
+            pytest.param("single-byte-level", id="dashed-alias"),
+        ],
+    )
+    def test_counts_the_offset_target_window(
+        self, tmp_path: Path, tokenizer_name: str
+    ) -> None:
         # x is [A, B, C, D, E]; the offset-2 target is [C, D, E, pad, pad].
         batch = _dataset(
             tmp_path,
             [[65, 66, 67, 68, 69]],
             offset=2,
             max_len=5,
-            tokenizer_name="builtin:single_byte_level",
+            tokenizer_name=tokenizer_name,
         )[0]
 
         assert batch.y.tolist() == [67, 68, 69, 0, 0]
         assert int(batch.n_bytes.item()) == 3
+
+    def test_counts_decoded_token_lengths_for_a_general_tokenizer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Non byte-level ids are decoded and measured in UTF-8 bytes.
+
+        The ``single_byte_level`` table can assume one byte per id; every other
+        tokeniser must decode the token, so a 2-byte character counts 2 while an
+        undecodable token and the BOS/EOS specials count 0.
+        """
+        monkeypatch.setattr(
+            text_sequence_dataset,
+            "load_tokenizer",
+            lambda reference: _StubTokenizer(),
+        )
+        batch = _dataset(
+            tmp_path,
+            [[10, 0, 1, 2, 11]],
+            max_len=5,
+            # Token id 0 is a real token here, so keep it distinct from padding.
+            pad_token_id=99,
+            tokenizer_name="hf:stub/utf8",
+        )[0]
+
+        assert batch.y.tolist() == [10, 0, 1, 2, 11]
+        assert int(batch.n_bytes.item()) == 3  # 0 (BOS) + 1 + 2 + 0 + 0 (EOS)
+        assert batch.target_mask is not None
+        # The empty-decoding token is dropped from the scored positions.
+        assert batch.target_mask.tolist() == [True, True, True, False, True]
 
     def test_excludes_specials_and_padding(self, tmp_path: Path) -> None:
         batch = _dataset(
