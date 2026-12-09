@@ -119,15 +119,16 @@ because test modules are imported as packages under `tests/`.
 
 ```text
 tests/
-  support/               shared fakes and builders
+  support/
   training/
     test_engine.py
     test_early_stop.py
     test_strategies.py
+    test_strategies_text.py
     test_tracking.py
     test_checkpointing.py
+    test_resume.py
     test_losses.py
-    test_optimizers_schedulers.py
     test_pipeline.py
   data/
     test_datasets_text_sequence.py
@@ -136,9 +137,9 @@ tests/
     test_datasets_truncation.py
     test_sources.py
     test_preprocess.py
+    test_preprocess_cli.py
+    test_embeddings.py
     test_tokenisers.py
-    test_samplers.py
-    test_formaters.py
   config/
     test_resolution.py
     test_experiment_configs.py
@@ -155,16 +156,22 @@ tests/
     test_run_lifecycle.py
   apps/
     test_cli_train_eval.py
-    test_cli_preprocess.py
     test_cli_project.py
     test_cli_tune.py
-    test_cli_cache_image_deploy.py
-  project/
-    test_project.py
   pins/
     test_packaging.py
     test_release.py
 ```
+
+Deferred targets from the earlier layout: `tests/project/test_project.py`,
+`tests/training/test_optimizers_schedulers.py`, `tests/data/test_samplers.py`,
+`tests/data/test_formaters.py`, and dedicated CLI files for preprocess, cache,
+and image. Those behaviours currently live in the nearest module suite.
+
+Six root-level files remain outside this layout:
+`test_auto_batch.py`, `test_model_batch_conformance.py`, `test_nan_inspector.py`,
+`test_param_count.py`, `test_rhlm_shape.py`, and `test_rhlm_tokenizer.py`.
+They are small, stable, and owned by no module directory yet.
 
 ## Grouping inside a file
 
@@ -243,6 +250,26 @@ and belong in a separate model-conformance wave.
 Losses are in scope now. `training/losses/*` gets numeric input/output tables
 for every shipped loss, including reduction, `ignore_index`, empty batch, NaN
 propagation, and gradient flow.
+
+## Current state
+
+After the first consolidation pass the suite is 40 files and about 1,380 test
+functions, with 181 parametrized tables. The full suite runs in about one
+minute.
+
+Known residuals from that pass:
+
+- Shared builders and MLflow fakes are still repeated across suites. The next
+  support pass should add `tests/support/builders.py` and
+  `tests/support/mlflow_fakes.py` and migrate the duplicates.
+- The Modal suite skips without the optional `modal` dependency, so it has no
+  signal in the default environment. Either add it to the dev group or keep a
+  stub package for tests.
+- `training/test_tracking.py` and `runtime/test_modal.py` still reach a few
+  private seams. Each needs a small public seam rather than more private
+  patching.
+- The project library suite and the separate cache and image CLI suites are
+  deferred; their behaviours currently live in the nearest module suite.
 
 ## Migration rule
 
