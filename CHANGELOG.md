@@ -20,7 +20,8 @@ Portable Docker build contexts and lazy dataset source resolution.
   `ENTRYPOINT`; its default `CMD` blocks. Docs cover base-image digest pinning.
 - **Lazy sources**: Only the selected source section is validated. Bare names
   follow `[source].default`; explicit `local:`, `modal:`, `modal://`, and
-  `s3://` forms select a backend. S3 stages named train/val splits; S3 dataset
+  `s3://` forms select a backend. S3 stages named train/val splits and falls
+  back to parquet files at the staged root, not nested directories; S3 dataset
   upload is not implemented.
 - **Transport and logs**: Modal remaps S3 staging onto the staged volume.
   `s3://` settings and configs bootstrap from `[source.s3]` with AWS
