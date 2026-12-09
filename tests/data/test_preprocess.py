@@ -206,7 +206,7 @@ class TestPipeline:
         job = PreprocessJob(
             origin=origin,
             destination=destination,
-            steps=(TokeniseStep(tokeniser="builtin:single_byte_level", cols=("text",)),),
+            steps=(TokeniseStep(tokeniser="builtin:single_byte", cols=("text",)),),
             rows_per_part=10,
         )
         result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
@@ -231,7 +231,7 @@ class TestPipeline:
             destination=destination,
             steps=(
                 TokeniseStep(
-                    tokeniser="builtin:single_byte_level",
+                    tokeniser="builtin:single_byte",
                     cols=("text",),
                     suffix="_tok",
                 ),

@@ -140,14 +140,14 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
         (TokeniseStep(tokeniser="local:demo", cols=("text",)),),
     ),
     (
-        ["tokenise:text,tokeniser=builtin:single-byte-level"],
+        ["tokenise:text,tokeniser=builtin:single-byte"],
         {},
-        (TokeniseStep(tokeniser="builtin:single-byte-level", cols=("text",)),),
+        (TokeniseStep(tokeniser="builtin:single-byte", cols=("text",)),),
     ),
     (
-        ["tokenise:text,tokeniser=single_byte_level"],
+        ["tokenise:text,tokeniser=single_byte"],
         {},
-        (TokeniseStep(tokeniser="builtin:single_byte_level", cols=("text",)),),
+        (TokeniseStep(tokeniser="builtin:single_byte", cols=("text",)),),
     ),
     (
         ["embed:text,embedder=modernbert-base"],
@@ -352,7 +352,7 @@ def test_parse_ops(
             id="invalid-lang-policy",
         ),
         pytest.param(
-            ["tokenise:text,tokeniser=builtin:single_byte_levl"],
+            ["tokenise:text,tokeniser=builtin:single_byte_tokn"],
             {},
             "Known builtins",
             id="unknown-builtin-tokeniser",
@@ -413,7 +413,7 @@ def test_malformed_embedder_reference_rejected(bad: str) -> None:
         pytest.param("bogus:x", id="unknown-scheme"),
         pytest.param("builtin:", id="empty-builtin-name"),
         pytest.param("local:a:b", id="extra-colon"),
-        pytest.param("builtin:single_byte_levl", id="typo-builtin"),
+        pytest.param("builtin:single_byte_tokn", id="typo-builtin"),
         pytest.param(
             "builtin:definitely-not-a-tokeniser", id="unknown-builtin-name"
         ),
@@ -563,7 +563,7 @@ def test_cli_unknown_builtin_tokeniser_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "tokenise:text,tokeniser=builtin:single_byte_levl",
+            "tokenise:text,tokeniser=builtin:single_byte_tokn",
             "--source-base-dir",
             base_dir,
         ],
