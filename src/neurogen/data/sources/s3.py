@@ -358,7 +358,7 @@ class S3SourceHandler(SourceHandler):
         candidate = root / split
         if candidate.is_dir() and any(candidate.rglob("*.parquet")):
             return candidate
-        if any(root.rglob("*.parquet")):
+        if any(root.glob("*.parquet")):
             return root
         available = sorted(
             child.name
