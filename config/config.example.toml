@@ -2,8 +2,7 @@
 #
 # Copy this file to <project root>/config.toml and edit it there. The CLI reads
 # machine settings from the project root only: the directory holding the
-# `neurogen.toml` marker or the `[tool.neurogen]` table (a legacy project may
-# keep the file at <project root>/config/config.toml). A directory without a
+# `neurogen.toml` marker or the `[tool.neurogen]` table. A directory without a
 # project marker reads no config at all and falls back to the library
 # defaults.
 
@@ -123,8 +122,8 @@ HF_HOME = "/root/.cache/huggingface"
 # Local model registry for the `local:` embedder scheme. Each entry names a
 # model and its four paths: `config` (JSON architecture), `code` (standalone
 # builder), `weights` (state dict) and `tokenizer` (dir or file). Relative
-# paths resolve against the repo root (the directory holding pyproject.toml);
-# absolute paths are used as-is. The model name may not contain : / \ " '.
+# paths resolve against the project root; absolute paths are used as-is. The
+# model name may not contain : / \ " '.
 [models.rhlm-example]
 config = "example_local_embedder/config.json"
 code = "example_local_embedder/model.py"

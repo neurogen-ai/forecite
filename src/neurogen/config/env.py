@@ -1,10 +1,9 @@
 """Environment / machine settings.
 
 Typed :class:`Env` dataclass loaded from ``config.toml`` at the project root
-(``<project root>/config.toml``, or the legacy ``<project root>/config/config.toml``)
-with optional CLI overrides. A directory with no project marker reads no config
-and falls back to the library defaults (plan section 7.3).  No module-level
-singletons or PEP 562 shims remain.
+(``<project root>/config.toml``) with optional CLI overrides. A directory with
+no project marker reads no config and falls back to the library defaults (plan
+section 7.3).  No module-level singletons or PEP 562 shims remain.
 """
 
 from __future__ import annotations

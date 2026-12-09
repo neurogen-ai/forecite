@@ -161,7 +161,6 @@ Without a project, the library defaults apply: `sqlite:///mlflow.db` for
 tracking, `mlflow://` for artifacts, and no Modal section. A Modal run
 therefore needs a project. The Modal keys are in
 [docs/modal-runtime.md](https://github.com/neurogen-ai/forecite/blob/main/docs/modal-runtime.md).
-Projects from before 0.1 may keep the file at `config/config.toml`.
 
 For a hosted MLflow server, follow
 [docs/MLflow-Cloud.md](https://github.com/neurogen-ai/forecite/blob/main/docs/MLflow-Cloud.md).

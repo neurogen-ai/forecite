@@ -330,7 +330,7 @@ weights = "example_local_embedder/weights.pt"
 tokenizer = "example_local_embedder/tokenizer"
 ```
 
-Relative paths resolve against the repo root; absolute paths are used as-is.
+Relative paths resolve against the project root; absolute paths are used as-is.
 `LocalRuntime` registers the table on construction, so `local:rhlm-example`
 resolves with no CLI flag. Entries can also be added from Python with
 `register_model`. A malformed table (unknown or missing keys, non-string path,
