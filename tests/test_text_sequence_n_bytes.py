@@ -25,6 +25,13 @@ EOS_ID = 257
 PAD_ID = 258
 
 
+class _SourceStub:
+    """Minimal source handler whose identity is stable."""
+
+    def source_identity(self) -> None:
+        return None
+
+
 def _dataset_for_row(
     row: list[int],
     *,
@@ -108,7 +115,7 @@ def test_init_builds_byte_table_without_special_injection(
         return_id=False,
     )
 
-    ds = TextSequenceDataset(config=config, source=object())
+    ds = TextSequenceDataset(config=config, source=_SourceStub())
 
     assert ds.bytes_per_token is not None
     assert int(ds.bytes_per_token[ord("h")]) == 1
