@@ -140,7 +140,7 @@ def is_byte_encoded(dtype: pl.DataType) -> bool:
 
 
 def _is_byte_level_tokenizer(reference: str) -> bool:
-    """True when ``reference`` names the builtin single-byte-level tokenizer.
+    """True when ``reference`` names the builtin single-byte tokenizer.
 
     Only that tokenizer maps token id ``i`` to UTF-8 byte ``i`` for ``i`` in
     ``0..255``; every other tokenizer needs its tokens decoded to measure a
