@@ -39,12 +39,13 @@ def test_env_models_are_exposed() -> None:
     assert env.models["demo"]["config"] == "c.json"
 
 
-def test_load_env_returns_models_mapping() -> None:
+def test_load_env_reads_models_from_settings() -> None:
     from neurogen.config.env import load_env
 
-    env = load_env()
-    # The real config.toml may or may not carry [models]; it must be a dict.
-    assert isinstance(env.models, dict)
+    models = {"demo": {"config": "c.json"}}
+    env = load_env(settings={"models": models})
+
+    assert env.models == models
 
 
 def test_load_env_rejects_non_table_models(monkeypatch: pytest.MonkeyPatch) -> None:
