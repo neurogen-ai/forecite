@@ -95,6 +95,7 @@ def _backend(tmp_path: Path, fake: FakeS3, **tuning: object):
 
 
 def _resolve(handler: s3_module.S3SourceHandler) -> s3_module.S3SourceHandler:
+    """Stage the handler once; re-staging means resolving a fresh handler."""
     handler.resolve()
     return handler
 
@@ -190,7 +191,7 @@ def test_failed_stage_preserves_every_previous_file_and_manifest(
     fake.failures["prefix/b.parquet"] = [OSError("connection reset")] * 10
 
     with pytest.raises(OSError):
-        _resolve(backend)
+        _resolve(_backend(tmp_path, fake))
 
     # Both object downloads happen before any rename, so the failed stage
     # leaves the entire previous complete cache untouched.
@@ -212,7 +213,7 @@ def test_resume_downloads_only_the_missing_file(
     (first.resolve() / "b.parquet").unlink()
     fake.get_calls.clear()
 
-    second = _resolve(backend)
+    second = _resolve(_backend(tmp_path, fake))
 
     assert fake.get_calls == ["prefix/b.parquet"]
     assert (second.resolve() / "b.parquet").read_bytes() == b"b"
@@ -231,7 +232,7 @@ def test_stage_cleans_stale_temp_and_deleted_remote_files(
     stale_part.write_bytes(b"partial")
 
     del fake.objects["prefix/b.parquet"]
-    second = _resolve(backend)
+    second = _resolve(_backend(tmp_path, fake))
 
     assert not stale_part.exists()
     assert not (second.resolve() / "b.parquet").exists()
@@ -274,7 +275,7 @@ def test_partial_manifest_resumes_from_its_complete_entries(
     fake.etags["prefix/c.parquet"] = _md5(b"c")
     fake.get_calls.clear()
 
-    second = _resolve(backend)
+    second = _resolve(_backend(tmp_path, fake))
 
     assert fake.get_calls == ["prefix/c.parquet"]
     assert [entry.key for entry in second.manifest.objects] == [
@@ -298,7 +299,7 @@ def test_multipart_etag_is_accepted_and_checked(
     fake.objects["prefix/a.parquet"] = b"changed body"
     fake.response_etags["prefix/a.parquet"] = f"{_md5(b'other')}-2"
     with pytest.raises(RuntimeError, match="ETag"):
-        _resolve(backend)
+        _resolve(_backend(tmp_path, fake))
 
 
 def test_downloaded_size_mismatch_aborts(

@@ -477,7 +477,7 @@ def test_download_etag_mismatch_aborts_and_keeps_previous_file(
     fake.etags["prefix/a.parquet"] = _md5(b"new")
     fake.response_etags["prefix/a.parquet"] = _md5(b"different")
     with pytest.raises(RuntimeError, match="ETag"):
-        _resolve(backend)
+        _resolve(_backend(tmp_path, fake))
 
     assert (first.resolve() / "a.parquet").read_bytes() == b"old"
     assert (first.resolve() / "manifest.json").read_text(
