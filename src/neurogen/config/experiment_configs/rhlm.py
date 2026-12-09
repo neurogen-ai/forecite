@@ -39,12 +39,12 @@ STAGING_DISK_RESERVE = "10 GiB"
 X_COLS = ["text_bytes"]
 META_COLS = []
 MAX_LEN = 128
-# Matches the builtin single-byte-level tokenizer: 256 byte ids plus BOS/EOS/PAD.
+# Matches the builtin single-byte tokenizer: 256 byte ids plus BOS/EOS/PAD.
 PAD_TOKEN_ID = 258
 VOCAB_SIZE = 259
 # Shared by the dataset config and the model config so the param walker sees
 # one ``tokenizer_name`` value, not two conflicting bare keys.
-TOKENISER_NAME = "builtin:single_byte_level"
+TOKENISER_NAME = "builtin:single_byte"
 
 # Integer batch sizes, or "auto" to probe the largest that fits at
 # run start. Auto resolves before the DataLoader is built.

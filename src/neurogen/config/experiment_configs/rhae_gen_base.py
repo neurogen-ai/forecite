@@ -36,12 +36,12 @@ SOURCE_NAME = "example-tokenised"
 STAGING_MAX_WORKERS = 4
 STAGING_RETRIES = 3
 STAGING_DISK_RESERVE = "10 GiB"
-TOKENISER_NAME = "builtin:single_byte_level"
+TOKENISER_NAME = "builtin:single_byte"
 OFFSET = 4
 X_COLS = ["text_bytes"]
 META_COLS = []
 MAX_LEN = 256
-# Matches the builtin single-byte-level tokenizer: 256 byte ids plus BOS/EOS/PAD.
+# Matches the builtin single-byte tokenizer: 256 byte ids plus BOS/EOS/PAD.
 PAD_TOKEN_ID = 258
 VOCAB_SIZE = 259
 
