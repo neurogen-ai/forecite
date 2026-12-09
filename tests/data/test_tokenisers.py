@@ -3,7 +3,7 @@
 Covers ``data.tokenisers.ref`` (reference parsing), ``data.tokenisers.cache``
 (the shared ``load_tokenizer`` entry point and its cache layout),
 ``data.tokenisers.resolve_tokenizer``/``canonical_tokeniser_ref`` dispatch, and
-the local single-byte-level tokenizer contract.
+the local single-byte tokenizer contract.
 
 The byte-level layout is load-bearing: ``model.cfg.vocab_size``/``pad_id`` and
 the cross-entropy ``ignore_index`` are set against ``259``/``258``, so these
@@ -27,7 +27,7 @@ from neurogen.data.tokenisers import (
     PAD_TOKEN_ID,
     TOKENIZER_NAME,
     VOCAB_SIZE,
-    build_single_byte_level_tokenizer,
+    build_single_byte_tokenizer,
     bytes_to_unicode,
     canonical_tokeniser_ref,
     is_builtin_tokenizer,
@@ -60,7 +60,7 @@ def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def tokenizer() -> PreTrainedTokenizerFast:
-    return build_single_byte_level_tokenizer()
+    return build_single_byte_tokenizer()
 
 
 class _FakeStore:
@@ -93,9 +93,9 @@ class TestTokeniserRefParsing:
             ),
             pytest.param("local:rhlm-small", LOCAL_SCHEME, "rhlm-small", id="local"),
             pytest.param(
-                "builtin:single_byte_level",
+                "builtin:single_byte",
                 BUILTIN_SCHEME,
-                "single_byte_level",
+                "single_byte",
                 id="builtin",
             ),
         ],
@@ -109,8 +109,8 @@ class TestTokeniserRefParsing:
         assert parse_tokeniser_ref("any-tokenizer").scheme == DEFAULT_SCHEME == HF_SCHEME
 
     def test_whitespace_is_trimmed(self) -> None:
-        assert parse_tokeniser_ref("  builtin:single_byte_level  ") == TokeniserRef(
-            BUILTIN_SCHEME, "single_byte_level"
+        assert parse_tokeniser_ref("  builtin:single_byte  ") == TokeniserRef(
+            BUILTIN_SCHEME, "single_byte"
         )
 
     def test_schemes_are_stable(self) -> None:
@@ -150,17 +150,17 @@ class TestTokeniserDiskCache:
         assert path == tokeniser_cache_path("openai/gpt-oss-120b")
 
     def test_builtin_load_writes_nothing_to_cache(self) -> None:
-        tokenizer = load_tokenizer("builtin:single_byte_level")
+        tokenizer = load_tokenizer("builtin:single_byte")
         assert isinstance(tokenizer, PreTrainedTokenizerFast)
         assert not tokeniser_cache_dir().exists()
 
     def test_bare_builtin_alias_writes_nothing_to_cache(self) -> None:
-        tokenizer = load_tokenizer("single_byte_level")
+        tokenizer = load_tokenizer("single_byte")
         assert isinstance(tokenizer, PreTrainedTokenizerFast)
         assert not tokeniser_cache_dir().exists()
 
     def test_hf_load_caches_then_reuses(self) -> None:
-        real = build_single_byte_level_tokenizer()
+        real = build_single_byte_tokenizer()
         cache_path = tokeniser_cache_path("hf:demo/tokenizer")
 
         with patch(
@@ -185,7 +185,7 @@ class TestTokeniserDiskCache:
         assert isinstance(second, PreTrainedTokenizerFast)
 
     def test_hf_load_passes_kwargs_on_download(self) -> None:
-        real = build_single_byte_level_tokenizer()
+        real = build_single_byte_tokenizer()
         with patch(
             "neurogen.data.tokenisers.cache.AutoTokenizer.from_pretrained",
             return_value=real,
@@ -195,7 +195,7 @@ class TestTokeniserDiskCache:
         download.assert_called_once_with("demo/tokenizer", cache_dir="/cache")
 
     def test_hf_load_with_kwargs_bypasses_disk_cache(self) -> None:
-        real = build_single_byte_level_tokenizer()
+        real = build_single_byte_tokenizer()
         cache_path = tokeniser_cache_path("hf:demo/tokenizer")
 
         with patch(
@@ -210,7 +210,7 @@ class TestTokeniserDiskCache:
 
     def test_local_loads_artefact_without_caching(self, tmp_path: Path) -> None:
         artefact = tmp_path / "artefact"
-        build_single_byte_level_tokenizer().save_pretrained(artefact)
+        build_single_byte_tokenizer().save_pretrained(artefact)
 
         with patch("neurogen.data.preprocess.models.ModelStore", _FakeStore(artefact)):
             tokenizer = load_tokenizer("local:demo")
@@ -219,10 +219,10 @@ class TestTokeniserDiskCache:
         assert not tokeniser_cache_dir().exists()
 
 
-# ---- single-byte-level tokenizer contract ----
+# ---- single-byte tokenizer contract ----
 
 
-class TestSingleByteLevelTokeniser:
+class TestSingleByteTokeniser:
     def test_layout_constants(self, tokenizer: PreTrainedTokenizerFast) -> None:
         assert len(tokenizer) == VOCAB_SIZE == 259
         assert tokenizer.bos_token_id == BOS_TOKEN_ID == 256
@@ -279,6 +279,24 @@ class TestSingleByteLevelTokeniser:
         decoded = tokenizer.decode(ids, clean_up_tokenization_spaces=False)
         assert decoded == text
 
+    def test_decode_joins_the_whole_byte_sequence(
+        self, tokenizer: PreTrainedTokenizerFast
+    ) -> None:
+        """Multi-byte characters must survive as one sequence-level decode."""
+        assert tokenizer.decode([195, 169], clean_up_tokenization_spaces=False) == "é"
+        assert tokenizer.convert_tokens_to_string(["Ã", "©"]) == "é"
+
+    def test_isolated_partial_utf8_decodes_to_nothing(
+        self, tokenizer: PreTrainedTokenizerFast
+    ) -> None:
+        assert tokenizer.decode([195], clean_up_tokenization_spaces=False) == ""
+        assert tokenizer.decode([169], clean_up_tokenization_spaces=False) == ""
+
+    def test_invalid_utf8_bytes_are_ignored(
+        self, tokenizer: PreTrainedTokenizerFast
+    ) -> None:
+        assert tokenizer.decode([255], clean_up_tokenization_spaces=False) == ""
+
     def test_bos_eos_inserted_on_add_special_tokens(
         self, tokenizer: PreTrainedTokenizerFast
     ) -> None:
@@ -286,6 +304,20 @@ class TestSingleByteLevelTokeniser:
         assert ids[0] == BOS_TOKEN_ID
         assert ids[-1] == EOS_TOKEN_ID
         assert ids[1:-1] == list("hi".encode("utf-8"))
+
+    def test_specials_are_literal_when_not_skipped(
+        self, tokenizer: PreTrainedTokenizerFast
+    ) -> None:
+        ids = tokenizer("hi", add_special_tokens=True)["input_ids"]
+        assert (
+            tokenizer.decode(
+                ids,
+                skip_special_tokens=False,
+                clean_up_tokenization_spaces=False,
+            )
+            == "<s>hi</s>"
+        )
+        assert tokenizer.decode(ids, skip_special_tokens=True) == "hi"
 
     def test_padding_uses_pad_id(self, tokenizer: PreTrainedTokenizerFast) -> None:
         encoded = tokenizer(
@@ -329,12 +361,12 @@ class TestTokeniserDispatch:
         ("reference", "expected"),
         [
             pytest.param(TOKENIZER_NAME, True, id="bare-name"),
-            pytest.param("single-byte-level", True, id="bare-hyphen-alias"),
-            pytest.param("builtin:single_byte_level", True, id="explicit-builtin"),
-            pytest.param("builtin:single-byte-level", True, id="explicit-alias"),
+            pytest.param("single-byte", True, id="bare-hyphen-alias"),
+            pytest.param("builtin:single_byte", True, id="explicit-builtin"),
+            pytest.param("builtin:single-byte", True, id="explicit-alias"),
             pytest.param("openai/gpt-oss-120b", False, id="bare-hub-id"),
-            pytest.param("hf:single_byte_level", False, id="explicit-hf"),
-            pytest.param("local:single_byte_level", False, id="explicit-local"),
+            pytest.param("hf:single_byte", False, id="explicit-hf"),
+            pytest.param("local:single_byte", False, id="explicit-local"),
         ],
     )
     def test_is_builtin_tokenizer(self, reference: str, expected: bool) -> None:
@@ -343,13 +375,13 @@ class TestTokeniserDispatch:
     @pytest.mark.parametrize(
         ("reference", "canonical"),
         [
-            pytest.param(TOKENIZER_NAME, "builtin:single_byte_level", id="bare-name"),
+            pytest.param(TOKENIZER_NAME, "builtin:single_byte", id="bare-name"),
             pytest.param(
-                "single-byte-level", "builtin:single-byte-level", id="bare-alias"
+                "single-byte", "builtin:single-byte", id="bare-alias"
             ),
             pytest.param(
-                "builtin:single_byte_level",
-                "builtin:single_byte_level",
+                "builtin:single_byte",
+                "builtin:single_byte",
                 id="explicit-builtin",
             ),
             pytest.param("hf:some/tokenizer", "hf:some/tokenizer", id="explicit-hf"),
@@ -378,9 +410,9 @@ class TestTokeniserDispatch:
         "name",
         [
             pytest.param(TOKENIZER_NAME, id="bare-name"),
-            pytest.param("single-byte-level", id="bare-alias"),
-            pytest.param("builtin:single_byte_level", id="explicit-builtin"),
-            pytest.param("builtin:single-byte-level", id="explicit-alias"),
+            pytest.param("single-byte", id="bare-alias"),
+            pytest.param("builtin:single_byte", id="explicit-builtin"),
+            pytest.param("builtin:single-byte", id="explicit-alias"),
         ],
     )
     def test_resolve_returns_builtin_build(self, name: str) -> None:
@@ -398,7 +430,7 @@ class TestTokeniserDispatch:
             resolve_tokenizer("bogus:thing")
 
     def test_resolve_local_scheme_uses_model_store(self, tmp_path: Path) -> None:
-        build_single_byte_level_tokenizer().save_pretrained(tmp_path)
+        build_single_byte_tokenizer().save_pretrained(tmp_path)
 
         with patch("neurogen.data.preprocess.models.ModelStore", _FakeStore(tmp_path)):
             resolved = resolve_tokenizer("local:demo")
