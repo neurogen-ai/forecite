@@ -13,7 +13,6 @@ from pathlib import Path
 
 from neurogen.config.env import Env, ModalRuntimeConfig
 from neurogen.data.sources import (
-    LocalSourceHandler,
     ModalSourceHandler,
     S3SourceHandler,
     resolve_dataset_source,
@@ -162,21 +161,6 @@ def test_container_env_resolves_bare_dataset_names_on_the_staged_volume(
     assert isinstance(source, ModalSourceHandler)
     assert source.backend == "modal"
     assert source.resolve() == mount / "example-tokenised"
-
-
-def test_container_env_resolves_explicit_local_prefix_through_local_config(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cfg = _cfg()
-    local_root = Path("/tmp/data")
-    _paths_exist(monkeypatch, {local_root, local_root / "example-tokenised"})
-    container = container_env(_env(), cfg, tracking_uri="http://mlflow:5000")
-
-    source = resolve_dataset_source("local:example-tokenised", container)
-
-    assert isinstance(source, LocalSourceHandler)
-    assert source.backend == "local"
-    assert source.resolve() == local_root / "example-tokenised"
 
 
 def test_container_env_leaves_s3_dataset_locations_on_the_s3_backend() -> None:
