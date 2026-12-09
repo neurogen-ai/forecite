@@ -1,4 +1,14 @@
-"""Tests for the train/eval pipeline jobs (2.0 step 3)."""
+"""Behaviour suite for :mod:`neurogen.training.pipeline`.
+
+Covers the public job specs (``TrainJob``/``EvalJob``/``RunResult``), the
+public entry points ``effective_compile_mode``, ``run_eval_pipeline`` and
+``run_train_pipeline``, and the module-level seams those entry points build
+on. The pipeline's public surface is thin, so the small pure helpers
+(``experiment_file``, ``build_run_context``, ``model_source_file``,
+``_dry_run_config``, ``_effective_early_stop_config``) are exercised directly:
+they carry behaviour (temp-file cleanup, dtype mapping, dry-run override,
+auto-parent wiring) with no observable public return value of its own.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +21,11 @@ import torch
 
 from neurogen.config.env import Env
 from neurogen.runtime.base import RunResult
+from neurogen.training.callbacks.early_stop import (
+    EarlyStopConfig,
+    EarlyStopMode,
+    EarlyStopRule,
+)
 from neurogen.training.pipeline import (
     EvalJob,
     TrainJob,
@@ -23,6 +38,9 @@ from neurogen.training.pipeline._common import (
     model_source_file,
 )
 from neurogen.training.pipeline.eval import _dry_run_config
+from neurogen.training.pipeline.train import _effective_early_stop_config
+
+PARENT_TAG = "mlflow.parentRunId"
 
 
 def _env() -> Env:
@@ -124,29 +142,49 @@ class TestHelpers:
         assert ctx.device.type == "cpu"
         assert ctx.compile_mode == "max-autotune"
 
-    def test_effective_compile_mode(self) -> None:
+    @pytest.mark.parametrize(
+        ("diagnose_nan", "compile_mode", "expected"),
+        [
+            pytest.param(True, "max-autotune", "", id="diagnose-nan-forces-eager"),
+            pytest.param(False, "max-autotune", "max-autotune", id="keeps-mode"),
+        ],
+    )
+    def test_effective_compile_mode(
+        self, diagnose_nan: bool, compile_mode: str, expected: str
+    ) -> None:
         assert (
             effective_compile_mode(
-                diagnose_nan=True, compile_mode="max-autotune"
+                diagnose_nan=diagnose_nan, compile_mode=compile_mode
             )
-            == ""
-        )
-        assert (
-            effective_compile_mode(
-                diagnose_nan=False, compile_mode="max-autotune"
-            )
-            == "max-autotune"
+            == expected
         )
 
     def test_dry_run_config_appends_subsample_override(self) -> None:
         assert _dry_run_config(b"X = 1\n") == b"X = 1\n\nSUBSAMPLE = 512\n"
 
-    def test_build_run_context_dtype(self) -> None:
-        assert build_run_context(gpu=False, dtype="fp32").dtype is torch.float32
-        assert build_run_context(gpu=False, dtype="bf16").dtype is torch.bfloat16
-        assert build_run_context(gpu=False, dtype="fp16").dtype is torch.float16
+    @pytest.mark.parametrize(
+        ("dtype", "expected"),
+        [
+            pytest.param("fp32", torch.float32, id="fp32"),
+            pytest.param("bf16", torch.bfloat16, id="bf16"),
+            pytest.param("fp16", torch.float16, id="fp16"),
+        ],
+    )
+    def test_build_run_context_dtype(
+        self, dtype: str, expected: torch.dtype
+    ) -> None:
+        assert build_run_context(gpu=False, dtype=dtype).dtype is expected
+
+    def test_build_run_context_rejects_unknown_dtype(self) -> None:
         with pytest.raises(ValueError, match="Unknown dtype"):
             build_run_context(gpu=False, dtype="fp8")
+
+    def test_model_source_file_resolves_engine(self) -> None:
+        from neurogen.training.engine import Engine
+
+        file = model_source_file(Engine)
+        assert file is not None
+        assert file.name == "engine.py"
 
 
 class TestEvalFailFast:
@@ -160,7 +198,9 @@ class TestEvalFailFast:
             ),
         )
 
-    def test_missing_eval_run_id_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_missing_eval_run_id_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(
             "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
             "__post_init__",
@@ -170,7 +210,9 @@ class TestEvalFailFast:
         with pytest.raises(ValueError, match="eval_run_id is empty"):
             run_eval_pipeline(job)
 
-    def test_no_experiment_file_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_no_experiment_file_raises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(
             "neurogen.training.checkpointing.mlflow_store.MLflowArtifactProcessor."
             "__post_init__",
@@ -250,9 +292,89 @@ class TestEvalFailFast:
         assert recorded == ["eval-abc123"]
 
 
-def test_model_source_file_resolves_engine() -> None:
-    from neurogen.training.engine import Engine
+def _config(
+    *,
+    parent_ids: tuple[str, ...] = (),
+    run_names: tuple[str, ...] = (),
+    auto_parent: bool = True,
+    mode: EarlyStopMode = EarlyStopMode.all_any_epoch,
+) -> EarlyStopConfig:
+    return EarlyStopConfig(
+        rules=(
+            EarlyStopRule(
+                metric="val_accuracy",
+                threshold=0.05,
+                patience=2,
+                direction="max",
+                mode=mode,
+            ),
+        ),
+        parent_ids=parent_ids,
+        run_names=run_names,
+        default_mode=mode,
+        auto_parent=auto_parent,
+    )
 
-    file = model_source_file(Engine)
-    assert file is not None
-    assert file.name == "engine.py"
+
+class TestAutoParentWiring:
+    """The train pipeline appends the run's MLflow parent id to the refs."""
+
+    @pytest.mark.parametrize(
+        ("tags", "expected_parent_ids", "expected_scope", "same_config"),
+        [
+            pytest.param(
+                {PARENT_TAG: "parent-1"},
+                ("parent-1",),
+                "filtered",
+                False,
+                id="appends-and-scope-filtered",
+            ),
+            pytest.param(
+                {"other": "tag"},
+                (),
+                "all_runs",
+                True,
+                id="no-parent-tag",
+            ),
+        ],
+    )
+    def test_auto_parent_effective_ids(
+        self,
+        tags: dict[str, str],
+        expected_parent_ids: tuple[str, ...],
+        expected_scope: str,
+        same_config: bool,
+    ) -> None:
+        config = _config()
+
+        effective = _effective_early_stop_config(config, tags)
+
+        assert effective.parent_ids == expected_parent_ids
+        assert effective.reference_scope == expected_scope
+        assert (effective is config) is same_config
+
+    def test_auto_parent_disabled_leaves_the_config_unchanged(self) -> None:
+        config = _config(auto_parent=False)
+
+        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
+
+        assert effective is config
+        assert effective.parent_ids == ()
+
+    def test_auto_parent_does_not_duplicate_an_existing_parent_id(self) -> None:
+        config = _config(parent_ids=("parent-1",))
+
+        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
+
+        assert effective is config
+        assert effective.parent_ids == ("parent-1",)
+
+    def test_auto_parent_appends_after_the_explicit_parent_ids(self) -> None:
+        config = _config(parent_ids=("explicit-1", "explicit-2"))
+
+        effective = _effective_early_stop_config(config, {PARENT_TAG: "parent-1"})
+
+        assert effective.parent_ids == ("explicit-1", "explicit-2", "parent-1")
+        assert effective.rules == config.rules
+        assert effective.run_names == config.run_names
+        assert effective.default_mode is config.default_mode
