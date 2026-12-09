@@ -234,6 +234,7 @@ class TestBinaryCrossEntropy:
         [
             pytest.param([[0.0]], [[0.0]], None, LN2, id="zero-logit-negative"),
             pytest.param([[0.0]], [[1.0]], None, LN2, id="zero-logit-positive"),
+            pytest.param([0.0], [[1.0]], None, LN2, id="one-dim-logits"),
             pytest.param([[2.0]], [[1.0]], None, 0.1269280, id="confident-correct"),
             pytest.param([[-2.0]], [[0.0]], None, 0.1269280, id="confident-correct-negative"),
             pytest.param([[1.0], [1.0]], [[1.0], [0.0]], None, 0.8132617, id="two-rows"),
@@ -287,15 +288,15 @@ class TestBinaryCrossEntropy:
     @pytest.mark.parametrize("dtype", [torch.long, torch.float32])
     def test_accepts_multilabel_target_dtypes(self, dtype: torch.dtype) -> None:
         loss_fn = BinaryCrossEntropyLoss(config=None)
-        logits = torch.randn(4, 3, requires_grad=True)
         targets = torch.tensor(
             [[0, 1, 1], [1, 0, 0], [1, 1, 0], [0, 0, 1]], dtype=dtype
         )
 
-        result = loss_fn(SimpleNamespace(logits=logits), batch(targets))
+        result = loss_fn(SimpleNamespace(logits=torch.zeros(4, 3)), batch(targets))
 
+        # Every logit is zero, so every element costs ln(2) whatever its target.
         assert result.ndim == 0
-        assert torch.isfinite(result)
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
 
     def test_empty_batch_returns_nan(self) -> None:
         result = BinaryCrossEntropyLoss(config=None)(
@@ -390,18 +391,35 @@ class TestCrossEntropy:
         assert four_rows.item() == pytest.approx(LN3, abs=1e-6)
 
     @pytest.mark.parametrize(
-        ("targets", "expected"),
+        ("logits", "targets", "expected"),
         [
-            pytest.param([0, 1], LN3, id="ignored-row-excluded"),
-            pytest.param([1, 1], LN3, id="all-counted"),
-            pytest.param([0], float("nan"), id="single-ignored-row"),
+            pytest.param(
+                [[0.0, 10.0, 0.0], [0.0, 0.0, 0.0]],
+                [0, 1],
+                LN3,
+                id="ignored-row-excluded",
+            ),
+            pytest.param(
+                [[0.0, 10.0, 0.0], [0.0, 0.0, 0.0]],
+                [1, 1],
+                0.5493515,
+                id="all-rows-counted",
+            ),
+            pytest.param(
+                [[0.0, 10.0, 0.0]],
+                [0],
+                float("nan"),
+                id="only-row-ignored",
+            ),
         ],
     )
-    def test_ignore_index_table(self, targets: list, expected: float) -> None:
+    def test_ignore_index_table(
+        self, logits: list, targets: list, expected: float
+    ) -> None:
         loss_fn = CrossEntropyLoss(n_classes=3, ignore_index=0)
 
         result = loss_fn(
-            SimpleNamespace(logits=torch.zeros(len(targets), 3)),
+            SimpleNamespace(logits=torch.tensor(logits, dtype=torch.float32)),
             batch(torch.tensor(targets, dtype=torch.long)),
         )
 
@@ -483,6 +501,25 @@ class TestCrossEntropy:
                 batch(torch.tensor([[0.0], [1.0], [2.0]])),
             )
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "production defect: CrossEntropyLoss(weights=...) stores the tensor "
+            "but F.cross_entropy never receives weight=, so class weights are "
+            "silently ignored"
+        ),
+    )
+    def test_class_weights_change_the_loss(self) -> None:
+        loss_fn = CrossEntropyLoss(n_classes=2, weights=torch.tensor([0.0, 1.0]))
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.tensor([[10.0, 0.0], [0.0, 0.0]])),
+            batch(torch.tensor([0, 1], dtype=torch.long)),
+        )
+
+        # A zero weight drops the confidently-wrong class-0 row, leaving ln(2).
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
+
 
 class TestSequenceCrossEntropy:
     @pytest.mark.parametrize(
@@ -511,14 +548,17 @@ class TestSequenceCrossEntropy:
 
     def test_ignore_index_skips_padding_tokens(self) -> None:
         loss_fn = SequenceCrossEntropyLoss(n_classes=4, ignore_index=0)
-
-        result = loss_fn(
-            SimpleNamespace(logits=torch.zeros(1, 3, 4)),
-            batch(torch.tensor([[1, 0, 2]], dtype=torch.long)),
+        # The pad token's logits are confidently wrong for its target, so a loss
+        # that kept or zero-filled the row could not land on ln(4).
+        logits = torch.tensor(
+            [[[0.0, 10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]]
         )
 
-        # Only the two non-padding tokens count; a summed or zero-filled pad
-        # would move the value away from ln(4).
+        result = loss_fn(
+            SimpleNamespace(logits=logits),
+            batch(torch.tensor([[0, 1, 2]], dtype=torch.long)),
+        )
+
         assert result.item() == pytest.approx(LN4, abs=1e-6)
 
     def test_all_tokens_ignored_returns_nan(self) -> None:
@@ -787,18 +827,20 @@ class TestWassersteinEntropy:
     target = torch.tensor([[0.0, 1.0, 0.0]])
     sigma = torch.tensor([0.5])
 
-    def loss_fn(self, beta: float) -> WassersteinEntropyLoss:
-        return WassersteinEntropyLoss(config(beta=beta, gamma=1.0), device=CPU)
+    def loss_fn(self, beta: float, gamma: float = 1.0) -> WassersteinEntropyLoss:
+        return WassersteinEntropyLoss(config(beta=beta, gamma=gamma), device=CPU)
 
     def test_beta_zero_reduces_to_norm_entropy(self) -> None:
+        probs = torch.tensor([[0.3, 0.4, 0.3], [0.3, 0.4, 0.3]])
+
         result = self.loss_fn(beta=0.0)(
-            probs=self.probs,
+            probs=probs,
             sigma=torch.tensor([0.5, 0.5]),
             target=torch.tensor([[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]]),
             config=None,
         )
 
-        assert result.item() == pytest.approx(norm_entropy_loss(self.probs).item(), abs=1e-6)
+        assert result.item() == pytest.approx(norm_entropy_loss(probs).item(), abs=1e-6)
 
     def test_beta_one_reduces_to_wasserstein_distance(self) -> None:
         loss_fn = self.loss_fn(beta=1.0)
@@ -812,12 +854,22 @@ class TestWassersteinEntropy:
             wasserstein_loss(self.probs, smoothed).item(), abs=1e-6
         )
 
-    def test_blends_entropy_and_wasserstein(self) -> None:
-        result = self.loss_fn(beta=0.25)(
-            probs=self.probs, sigma=self.sigma, target=self.target, config=None
+    @pytest.mark.parametrize(
+        ("sigma", "gamma", "expected"),
+        [
+            pytest.param(0.5, 1.0, 0.8401162, id="gamma-one"),
+            pytest.param(1.0, 1.0, 0.7563354, id="unit-sigma"),
+            pytest.param(1.0, 2.0, 0.7529536, id="gamma-two"),
+        ],
+    )
+    def test_blends_entropy_and_wasserstein(
+        self, sigma: float, gamma: float, expected: float
+    ) -> None:
+        result = self.loss_fn(beta=0.25, gamma=gamma)(
+            probs=self.probs, sigma=torch.tensor([sigma]), target=self.target, config=None
         )
 
-        assert result.item() == pytest.approx(0.8401162, abs=1e-5)
+        assert result.item() == pytest.approx(expected, abs=1e-5)
 
     def test_gradients_flow_to_probs(self) -> None:
         probs = self.probs.clone().requires_grad_(True)
@@ -836,12 +888,12 @@ class TestWassersteinSigma:
     probs = torch.tensor([[0.3, 0.4, 0.3]])
     target = torch.tensor([[0.0, 1.0, 0.0]])
 
-    def loss_fn(self, beta: float) -> WassersteinSigmaLoss:
-        return WassersteinSigmaLoss(config(beta=beta, gamma=1.0), device=CPU)
+    def loss_fn(self, beta: float, gamma: float = 1.0) -> WassersteinSigmaLoss:
+        return WassersteinSigmaLoss(config(beta=beta, gamma=gamma), device=CPU)
 
     def test_beta_zero_returns_mean_sigma(self) -> None:
         result = self.loss_fn(beta=0.0)(
-            probs=self.probs,
+            probs=torch.tensor([[0.3, 0.4, 0.3], [0.3, 0.4, 0.3]]),
             sigma=torch.tensor([0.2, 0.4]),
             target=torch.tensor([[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]]),
             config=None,
@@ -860,12 +912,22 @@ class TestWassersteinSigma:
             wasserstein_loss(self.probs, smoothed).item(), abs=1e-6
         )
 
-    def test_blends_mean_sigma_and_wasserstein(self) -> None:
-        result = self.loss_fn(beta=0.25)(
-            probs=self.probs, sigma=torch.tensor([0.5]), target=self.target, config=None
+    @pytest.mark.parametrize(
+        ("sigma", "gamma", "expected"),
+        [
+            pytest.param(0.5, 1.0, 0.4717465, id="gamma-one"),
+            pytest.param(1.0, 1.0, 0.7629657, id="unit-sigma"),
+            pytest.param(1.0, 2.0, 0.7595839, id="gamma-two"),
+        ],
+    )
+    def test_blends_mean_sigma_and_wasserstein(
+        self, sigma: float, gamma: float, expected: float
+    ) -> None:
+        result = self.loss_fn(beta=0.25, gamma=gamma)(
+            probs=self.probs, sigma=torch.tensor([sigma]), target=self.target, config=None
         )
 
-        assert result.item() == pytest.approx(0.4717465, abs=1e-5)
+        assert result.item() == pytest.approx(expected, abs=1e-5)
 
     def test_gradients_flow_to_probs_and_sigma(self) -> None:
         probs = self.probs.clone().requires_grad_(True)
@@ -880,16 +942,26 @@ class TestWassersteinSigma:
 
 
 class TestWassersteinCrossEntropy:
+    def test_constructor_requires_n_classes(self) -> None:
+        """Pins the shipped constructor defect; the blend test below covers __call__."""
+        with pytest.raises(TypeError, match="n_classes"):
+            WassersteinCrossEntropyLoss(config(beta=0.25, gamma=1.0), device=CPU)
+
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "production bug: WassersteinCrossEntropyLoss.__init__ calls "
-            "CrossEntropyLoss() without its required n_classes, and __call__ "
-            "passes (logits, targets) to a loss that takes (output, batch)"
+            "production defect: __call__ passes (logits, targets) to "
+            "CrossEntropyLoss, which takes (output, batch)"
         ),
     )
     def test_blends_cross_entropy_and_wasserstein(self) -> None:
-        loss_fn = WassersteinCrossEntropyLoss(config(beta=0.25, gamma=1.0), device=CPU)
+        # __init__ is bypassed so the blend body is exercised on its own; the
+        # constructor defect has its own test above and a partial fix must show
+        # up here as an XPASS failure, not as a second swallowed exception.
+        loss_fn = object.__new__(WassersteinCrossEntropyLoss)
+        loss_fn.beta = torch.tensor(0.25)
+        loss_fn.gamma = torch.tensor(1.0)
+        loss_fn.ce_loss_fn = CrossEntropyLoss(n_classes=3)
 
         result = loss_fn(
             logits=torch.tensor([[0.0, 2.0, 0.0]]),
@@ -900,3 +972,54 @@ class TestWassersteinCrossEntropy:
         )
 
         assert result.ndim == 0
+
+
+class TestLossCallContract:
+    """Strategies call a loss as ``loss(output, batch)``.
+
+    The four ``nn.Module`` losses honour that call shape. The bare Wasserstein
+    classes (``WassersteinEntropyLoss``, ``WassersteinSigmaLoss``,
+    ``WassersteinCrossEntropyLoss``) are not ``nn.Module`` and take
+    ``(probs, sigma, target, config)`` instead, so they are not listed here.
+    """
+
+    @pytest.mark.parametrize(
+        ("loss_fn", "output", "token_batch"),
+        [
+            pytest.param(
+                MAE(config=None),
+                SimpleNamespace(prediction=torch.zeros(1, 1)),
+                batch(torch.ones(1, 1)),
+                id="mae",
+            ),
+            pytest.param(
+                MAE_Var(),
+                SimpleNamespace(prediction=torch.zeros(1, 1), sigma=torch.ones(1, 1)),
+                batch(torch.ones(1, 1)),
+                id="mae-var",
+            ),
+            pytest.param(
+                BinaryCrossEntropyLoss(config=None),
+                SimpleNamespace(logits=torch.zeros(1, 1)),
+                batch(torch.ones(1, 1)),
+                id="binary-cross-entropy",
+            ),
+            pytest.param(
+                WassersteinLoss(
+                    config=SimpleNamespace(
+                        model=SimpleNamespace(model=SimpleNamespace(n_out=3))
+                    )
+                ),
+                SimpleNamespace(probs=torch.tensor([[0.2, 0.3, 0.5]])),
+                batch(torch.tensor([2], dtype=torch.long)),
+                id="wasserstein",
+            ),
+        ],
+    )
+    def test_loss_accepts_output_then_batch(
+        self, loss_fn: object, output: SimpleNamespace, token_batch: TokenBatch
+    ) -> None:
+        result = loss_fn(output, token_batch)
+
+        assert result.ndim == 0
+        assert torch.isfinite(result)
