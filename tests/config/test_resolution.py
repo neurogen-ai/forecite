@@ -52,6 +52,7 @@ from neurogen.config.source import (
     resolve_config_source,
     run_provenance_tags,
 )
+from neurogen.project import resolve_project
 
 runner = CliRunner()
 
@@ -63,6 +64,64 @@ ENV: Any = object()
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _use_experiment_dir(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """Point the builtin experiment directory at ``path`` for one test.
+
+    ``load_experiment`` resolves a bare ``<name>`` only inside the installed
+    ``neurogen.experiments`` package, and offers no directory argument, so this
+    helper keeps the one private seam the named-builtin contract needs. The
+    public parameter that would remove it is ``load_experiment(...,
+    directory=...)`` beside ``load_experiment_from_path``'s explicit path.
+    """
+    monkeypatch.setattr(loader, "_EXPERIMENTS_DIR", path)
+
+
+@contextmanager
+def _experiment_package(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Path]:
+    """A temp project whose ``demo.experiments`` package is importable.
+
+    The package modules and the project root on ``sys.path`` are removed on
+    exit, so a later suite importing its own ``demo`` package is unaffected.
+    """
+    existing = {n for n in sys.modules if n == "demo" or n.startswith("demo.")}
+    (root / "neurogen.toml").write_text('[project]\npackage = "demo"\n')
+    experiments = root / "demo" / "experiments"
+    experiments.mkdir(parents=True)
+    (root / "demo" / "__init__.py").write_text("")
+    (experiments / "__init__.py").write_text("")
+    (experiments / "helpers.py").write_text('NAME = "helpers"\n')
+    monkeypatch.chdir(root)
+    project = resolve_project()
+    assert project is not None
+    monkeypatch.syspath_prepend(str(project.root))
+    try:
+        yield experiments
+    finally:
+        current = [n for n in sys.modules if n == "demo" or n.startswith("demo.")]
+        for name in current:
+            if name not in existing:
+                sys.modules.pop(name, None)
+
+
+def _project_stub_source(*, artifact: bool) -> str:
+    """A project experiment source that imports its name from a sibling and
+    uses it for the built Experiment."""
+    name = 'NAME + "-artifact"' if artifact else "NAME"
+    return (
+        "from neurogen.config.experiment import Experiment\n"
+        "from .helpers import NAME\n\n"
+        f"experiment_name = {name}\n\n"
+        "def build(runtime, env):\n"
+        "    return Experiment(\n"
+        "        experiment_name=experiment_name, model=None, strategy=None,\n"
+        "        tracker=None, train_loader=None, val_loader=None, checkpoints=None,\n"
+        "        epochs=1, eval_interval=1, checkpoint_interval=1,\n"
+        "    )\n"
+    )
 
 
 def _stub_module_text(
@@ -126,7 +185,7 @@ class TestLoader:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (tmp_path / "stub.py").write_text(_stub_module_text(build_returns="stub"))
-        monkeypatch.setattr(loader, "_EXPERIMENTS_DIR", tmp_path)
+        _use_experiment_dir(monkeypatch, tmp_path)
 
         experiment = load_experiment("stub", RUNTIME, env=ENV)
 
@@ -136,7 +195,7 @@ class TestLoader:
     def test_named_unknown_experiment_names_the_available_builtins(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(loader, "_EXPERIMENTS_DIR", tmp_path)
+        _use_experiment_dir(monkeypatch, tmp_path)
         with pytest.raises(ValueError, match=r"^Unknown experiment 'nope'\."):
             load_experiment("nope", RUNTIME, env=ENV)
 
@@ -212,38 +271,54 @@ class TestLoader:
         message: str,
     ) -> None:
         (tmp_path / "stub.py").write_text(module_text)
-        monkeypatch.setattr(loader, "_EXPERIMENTS_DIR", tmp_path)
+        _use_experiment_dir(monkeypatch, tmp_path)
         with pytest.raises(ValueError, match=message):
             load_experiment("stub", RUNTIME, env=ENV)
 
-    def test_module_name_sets_the_artifact_module_identity(
+    def test_module_name_loads_the_artifact_under_the_project_experiment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A carried project artifact executes under its real dotted name, so
+        its relative imports resolve against the installed project package and
+        the artifact's own bytes still win."""
+        artifact = tmp_path / "carried" / "stub.py"
+        artifact.parent.mkdir()
+        artifact.write_text(_project_stub_source(artifact=True))
+
+        with _experiment_package(tmp_path, monkeypatch) as experiments:
+            (experiments / "stub.py").write_text(
+                _project_stub_source(artifact=False)
+            )
+            ref = resolve_experiment("stub", project=resolve_project())
+            assert ref.module == "demo.experiments.stub"
+            assert ref.builtin is False
+
+            experiment = load_experiment_from_path(
+                artifact, RUNTIME, env=ENV, module_name=ref.module
+            )
+            # ``from .helpers import NAME`` resolved, and the carried bytes are
+            # what ran instead of the installed module of the same name.
+            assert experiment.experiment_name == "helpers-artifact"
+            assert ref.module in sys.modules
+
+    def test_path_load_runs_under_the_resolved_artifact_identity(
         self, tmp_path: Path
     ) -> None:
-        """A carried project artifact executes under its real dotted name."""
         module = tmp_path / "stub.py"
         module.write_text(_stub_module_text(build_returns="stub"))
-        key = "demo.experiments.stub"
-        sys.modules.pop(key, None)
-        try:
-            load_experiment_from_path(module, RUNTIME, env=ENV, module_name=key)
-            loaded = sys.modules[key]
-            assert loaded.__name__ == key
-            assert loaded.__package__ == "demo.experiments"
-            assert Path(loaded.__file__).resolve() == module.resolve()
-        finally:
-            sys.modules.pop(key, None)
 
-    def test_no_module_name_keeps_the_artifact_identity(self, tmp_path: Path) -> None:
-        module = tmp_path / "stub.py"
-        module.write_text(_stub_module_text(build_returns="stub"))
-        key = "neurogen.experiments._artifact.stub"
-        sys.modules.pop(key, None)
+        ref = resolve_experiment(str(module))
+        assert ref.builtin is False
+        assert ref.config_module is None
+
+        sys.modules.pop(ref.module, None)
         try:
-            load_experiment_from_path(module, RUNTIME, env=ENV)
-            loaded = sys.modules[key]
-            assert loaded.__package__ == "neurogen.experiments._artifact"
+            experiment = load_experiment_from_path(module, RUNTIME, env=ENV)
+
+            assert experiment.experiment_name == "stub"
+            assert ref.module in sys.modules
         finally:
-            sys.modules.pop(key, None)
+            sys.modules.pop(ref.module, None)
 
     def test_declared_seed_copies_through_when_build_wires_it(
         self, tmp_path: Path
@@ -300,8 +375,9 @@ class TestLoader:
         assert numpy_match is True
 
     def test_instance_config_path_is_the_config_package_sibling(self) -> None:
-        assert experiment_config_path("rhae") == (
-            Path(loader.__file__).with_name("experiment_configs") / "rhae.py"
+        assert (
+            experiment_config_path("rhae")
+            == resolve_experiment("neurogen:rhae").config_path
         )
 
     def test_read_experiment_config_returns_the_shipped_bytes(self) -> None:
