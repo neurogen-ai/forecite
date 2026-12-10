@@ -436,10 +436,17 @@ Their configs carry the knobs a run needs:
   `tokenizer_name`
 - temporal windowing: `time_col`, `t_start`, `t_end`
 - sampling: `subsample`
-- outputs: `return_id`; `TextSequenceDataset` adds `offset` and does not take
-  `y` (its target is the offset view of the input). `TextScalarDataset` adds
-  `y`, takes the label transform from the constructor as a `formatter` or a
-  `thresholds=` list, and does not take `offset`.
+- outputs: `return_id`; `TextSequenceDataset` adds `offset` and `n_targets`
+  and does not take `y` (its target is the offset view of the input).
+  `TextScalarDataset` adds `y`, takes the label transform from the constructor
+  as a `formatter` or a `thresholds=` list, and does not take `offset`.
+
+`offset` shifts the target window relative to the start of `x`. `n_targets`
+(`None` by default) keeps only the final `n_targets` positions of that offset
+target, so an explicit value returns a shorter `y`. `None` stores `max_len` as
+the effective target length and leaves `y` unchanged. The trim runs on the
+unpadded target after regular truncation, then `y` pads to the target length,
+and the dataset recomputes `target_mask` and `n_bytes` from the final target.
 
 `byte_align` (`off`, `left`, `right`, `both`; default `off`) aligns the
 per-item truncation window to UTF-8 character boundaries, so a multi-byte

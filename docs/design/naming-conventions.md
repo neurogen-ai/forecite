@@ -71,7 +71,7 @@ from the config.
   dataclasses), because datasets are served through persistent DataLoader
   workers and Modal dispatch. Put reusable ones under `data/formaters/`.
 - Post-cache config fields (those applied only in `__getitem__`, e.g.
-  `max_len`, `offset`, `pad`, `truncate`, `add_special_tokens`,
+  `max_len`, `offset`, `n_targets`, `pad`, `truncate`, `add_special_tokens`,
   `tokenizer_name`) are added to the dataset's `CACHE_EXCLUDE` so changing them
   reuses the cache. The one trap: `truncate_method="drop"` applies `max_len`
   during the build, so the effective limit is recorded separately as
