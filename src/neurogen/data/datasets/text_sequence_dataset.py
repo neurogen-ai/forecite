@@ -78,6 +78,11 @@ class TextSequenceDatasetConfig(BaseModel):
     meta_cols: list[str] = []
     filter: pl.Expr | None = None
     max_len: int
+    # Per-item target window: keep only the final ``n_targets`` positions of
+    # the offset target. ``None`` means the whole target and stores
+    # ``max_len`` on the dataset; an explicit value may shorten ``y`` to that
+    # length. It never changes the cached frame.
+    n_targets: int | None = None
     pad_token_id: int
     add_special_tokens: bool = False
     tokenizer_name: str | None = None
@@ -287,6 +292,7 @@ CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
     "silent",
     "max_len",
     "offset",
+    "n_targets",
 }
 
 
@@ -311,7 +317,8 @@ def cache_manifest(
     limit is recorded as ``drop_max_len`` only in that case (otherwise a
     changed ``max_len`` would serve a frame dropped at the old limit).
     ``offset`` is only read in ``__getitem__`` and never shapes the frame.
-    ``byte_align`` is likewise a per-item truncation rule, so it reworks the
+    ``n_targets`` likewise only trims the target in ``__getitem__``.
+    ``byte_align`` is a per-item truncation rule, so it reworks the
     window at read time rather than the cached frame.
     ``pad``/``pad_token_id`` are already excluded by ``POST_CACHE_FIELDS``, so
     the ``pad=False`` copy also matches.
@@ -337,7 +344,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
     Assumes the parquet source already contains tokenised list columns
     (e.g. ``title abstract_tokens`` produced by the preprocess tokenise step).
     The target is the input window shifted ``config.offset`` tokens ahead
-    (``offset=0`` is a plain autoencoder); pair it with
+    (``offset=0`` is a plain autoencoder). An explicit ``config.n_targets``
+    keeps only the final ``n_targets`` positions of that target. Pair it with
     ``TextSequenceStrategy``.
     """
 
@@ -365,6 +373,16 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         self.epoch_counter = multiprocessing.Value("i", 0)
         self.data_path = assert_dataset_present(source, config.name)
         self.max_len = config.max_len
+        if config.n_targets is not None and config.n_targets <= 0:
+            raise ValueError(
+                f"{config.name}: n_targets ({config.n_targets}) must be "
+                "positive when set"
+            )
+        # ``None`` keeps the historical whole-target behaviour but still
+        # exposes the effective target length as ``max_len``.
+        self.n_targets = (
+            config.max_len if config.n_targets is None else config.n_targets
+        )
         if config.min_len > config.max_len:
             raise ValueError(
                 f"{config.name}: min_len ({config.min_len}) must be "
@@ -660,22 +678,42 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         else:
             y = x[self.offset :]
 
+        # ``offset=0`` is a plain autoencoder: the target is the input. Read it
+        # before padding so an explicit ``n_targets`` selects real input tail
+        # tokens rather than the padding added below.
+        if self.offset == 0:
+            y = x
+
+        # An explicit ``n_targets`` keeps only the final positions of the
+        # unpadded target view. ``None`` must remain a no-op, including for a
+        # ``truncate=False`` copy whose target can be longer than ``max_len``.
+        if self.config.n_targets is not None:
+            y = y[-self.n_targets :]
+
         # Pad both: a short source, or a target window that runs off the end,
-        # takes ``pad_token_id`` in its tail. Padding ``y`` up to ``x`` (not
-        # ``max_len``) keeps the two aligned when ``truncate=False`` leaves
-        # ``x`` longer than a window.
+        # takes ``pad_token_id`` in its tail. With no explicit ``n_targets``,
+        # padding ``y`` up to ``x`` (not ``max_len``) keeps the two aligned when
+        # ``truncate=False`` leaves ``x`` longer than a window. An explicit
+        # target length pads only to that length, capped by the padded input so
+        # a target longer than the available input keeps the whole old target.
         if self.pad:
             if x.size(0) < self.max_len:
                 x = nn.functional.pad(
                     x, (0, self.max_len - x.size(0)), value=self.pad_value
                 )
-            if y.size(0) < x.size(0):
+            target_len = (
+                x.size(0)
+                if self.config.n_targets is None
+                else min(self.n_targets, x.size(0))
+            )
+            if y.size(0) < target_len:
                 y = nn.functional.pad(
-                    y, (0, x.size(0) - y.size(0)), value=self.pad_value
+                    y, (0, target_len - y.size(0)), value=self.pad_value
                 )
 
-        # ``offset=0`` is a plain autoencoder: the target is the input.
-        if self.offset == 0:
+        # Keep the plain offset-0 copy sharing the padded input, as before.
+        # An explicit ``n_targets`` owns its shorter target instead.
+        if self.offset == 0 and self.config.n_targets is None:
             y = x
 
         mask = (x != self.pad_value).bool()
