@@ -113,6 +113,7 @@ class TestConfig:
         assert config.truncate_method == "truncate"
         assert config.min_len == 2
         assert config.offset == 0
+        assert config.n_targets is None
 
     @pytest.mark.parametrize("byte_align", ["left", "right", "both"])
     def test_rejects_multiple_x_columns_when_aligning(
@@ -653,6 +654,215 @@ class TestTargetWindow:
         assert batch.target_mask.all()
 
 
+class TestNTargets:
+    def test_none_stores_max_len_and_keeps_target(
+        self, tmp_path: Path
+    ) -> None:
+        dataset = _dataset(
+            tmp_path,
+            [[1, 2, 3, 4, 5, 6, 7]],
+            offset=2,
+            max_len=5,
+        )
+
+        batch = dataset[0]
+
+        assert dataset.n_targets == 5
+        assert batch.x.tolist() == [1, 2, 3, 4, 5]
+        assert batch.y.tolist() == [3, 4, 5, 6, 7]
+        assert batch.target_mask is not None
+        assert batch.target_mask.all()
+
+    def test_explicit_keeps_last_target_tokens(self, tmp_path: Path) -> None:
+        batch = _dataset(
+            tmp_path,
+            [list(range(1, 11))],
+            offset=2,
+            max_len=5,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5]
+        assert batch.y.tolist() == [6, 7]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True]
+
+    def test_larger_than_target_keeps_whole_target(
+        self, tmp_path: Path
+    ) -> None:
+        batch = _dataset(
+            tmp_path,
+            [[1, 2, 3]],
+            offset=1,
+            max_len=5,
+            n_targets=8,
+        )[0]
+
+        assert batch.y.tolist() == [2, 3, 0, 0, 0]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True, False, False, False]
+
+    def test_source_short_keeps_real_target_tail(
+        self, tmp_path: Path
+    ) -> None:
+        # The offset target runs out before ``max_len``; trim the real tail
+        # rather than the padding added to reach the target length.
+        batch = _dataset(
+            tmp_path,
+            [[1, 2, 3, 4, 5]],
+            offset=2,
+            max_len=5,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5]
+        assert batch.y.tolist() == [4, 5]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True]
+
+    def test_none_keeps_long_truncate_false_target(
+        self, tmp_path: Path
+    ) -> None:
+        # ``None`` must preserve the historical target, which can be longer
+        # than ``max_len`` when ``truncate=False`` keeps the full input.
+        batch = _dataset(
+            tmp_path,
+            [list(range(1, 8))],
+            offset=2,
+            max_len=5,
+            truncate=False,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5, 6, 7]
+        assert batch.y.tolist() == [3, 4, 5, 6, 7, 0, 0]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True] * 5 + [False] * 2
+
+    def test_mask_and_bytes_follow_trimmed_target(
+        self, tmp_path: Path
+    ) -> None:
+        batch = _dataset(
+            tmp_path,
+            [list(range(65, 75))],
+            offset=2,
+            max_len=5,
+            n_targets=2,
+            tokenizer_name="builtin:single_byte",
+        )[0]
+
+        assert batch.y.tolist() == [70, 71]
+        assert batch.target_mask is not None
+        assert batch.target_mask.all()
+        assert int(batch.n_bytes.item()) == 2
+
+    def test_offset_zero_trims_plain_autoencoder_target(
+        self, tmp_path: Path
+    ) -> None:
+        batch = _dataset(
+            tmp_path,
+            [[1, 2, 3, 4, 5]],
+            offset=0,
+            max_len=5,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5]
+        assert batch.y.tolist() == [4, 5]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True]
+
+    def test_truncate_false_without_padding_trims_full_target(
+        self, tmp_path: Path
+    ) -> None:
+        batch = _dataset(
+            tmp_path,
+            [list(range(1, 8))],
+            offset=2,
+            max_len=5,
+            truncate=False,
+            pad=False,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5, 6, 7]
+        assert batch.y.tolist() == [6, 7]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True]
+
+    def test_truncate_false_with_padding_trims_before_padding(
+        self, tmp_path: Path
+    ) -> None:
+        # The trim runs on the unpadded target, so padding cannot hide the
+        # real tail when ``truncate=False`` leaves x longer than max_len.
+        batch = _dataset(
+            tmp_path,
+            [list(range(1, 8))],
+            offset=2,
+            max_len=5,
+            truncate=False,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [1, 2, 3, 4, 5, 6, 7]
+        assert batch.y.tolist() == [6, 7]
+        assert batch.target_mask is not None
+        assert batch.target_mask.tolist() == [True, True]
+
+    def test_random_truncation_keeps_last_target_tokens(
+        self, tmp_path: Path
+    ) -> None:
+        row = list(range(1, 21))
+        start = random_truncation_offset(
+            seed=0,
+            epoch=0,
+            index=0,
+            length=len(row),
+            max_len=5,
+            offset=2,
+            min_len=3,
+        )
+        batch = _dataset(
+            tmp_path,
+            [row],
+            offset=2,
+            max_len=5,
+            truncate_method="random",
+            min_len=3,
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == row[start : start + 5]
+        assert batch.y.tolist() == row[start + 5 : start + 7]
+        assert batch.target_mask is not None
+        assert batch.target_mask.all()
+
+    def test_aligned_window_trims_aligned_target(
+        self, tmp_path: Path
+    ) -> None:
+        row = [A] * 7 + E_ACUTE * 2
+        batch = _dataset(
+            tmp_path,
+            [row],
+            byte_encoded=True,
+            offset=1,
+            max_len=5,
+            byte_align="both",
+            n_targets=2,
+        )[0]
+
+        assert batch.x.tolist() == [A] * 5
+        assert batch.y.tolist() == [A, A]
+        assert batch.target_mask is not None
+        assert batch.target_mask.all()
+
+    @pytest.mark.parametrize("n_targets", [0, -1])
+    def test_rejects_nonpositive_n_targets(
+        self, tmp_path: Path, n_targets: int
+    ) -> None:
+        with pytest.raises(ValueError, match="n_targets"):
+            _dataset(tmp_path, [[1, 2, 3]], n_targets=n_targets)
+
+
 class _StubTokenizer:
     """A general (non byte-level) tokeniser with known decoded lengths.
 
@@ -775,12 +985,21 @@ class TestByteCounts:
 class TestCacheManifest:
     @pytest.mark.parametrize(
         "field",
-        ["byte_align", "max_len", "offset", "truncate", "truncate_method"],
+        [
+            "byte_align",
+            "max_len",
+            "offset",
+            "n_targets",
+            "truncate",
+            "truncate_method",
+        ],
     )
     def test_dataset_manifest_excludes_per_item_fields(self, field: str) -> None:
         # Per-item truncation is applied in ``__getitem__`` and never shapes the
         # cached frame, so a copy with different values must hit the same cache.
-        config = _config(max_len=8, offset=0, byte_align="both")
+        config = _config(
+            max_len=8, offset=0, byte_align="both", n_targets=2
+        )
 
         manifest = cache_manifest(
             config,
