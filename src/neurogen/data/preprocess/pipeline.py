@@ -338,14 +338,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             logger=logger,
         )
         for step in job.steps:
-            if isinstance(step, (CleanStep, DropNaStep)):
-                rows_before = _measure_lf(lf, True)
-                lf = HANDLERS[type(step)](lf, step, ctx)
-                rows_after = _measure_lf(lf, True)
-                delta = f"{type(step).__name__} row delta {rows_after - rows_before:,.0f}"
-                logger.info(delta)
-            else:
-                lf = HANDLERS[type(step)](lf, step, ctx)
+            lf = HANDLERS[type(step)](lf, step, ctx)
 
         if job.dry_run:
             print(lf.collect())
@@ -359,12 +352,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             compression="zstd",
             compression_level=job.compression_level,
         )
-        n_written = (
-            pl.scan_parquet(output_fname)
-            .select(pl.len())
-            .collect(engine="streaming")
-            .item()
-        )
+        n_written = _measure_lf(pl.scan_parquet(output_fname), True)
         progress_bar.update(progress, advance=n_written)
 
     metadata: dict[str, Any] = {k: str(v) for k, v in job.params.items()}
