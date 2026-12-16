@@ -103,7 +103,14 @@ def discover_project_ops(project: Project) -> list[OpRef]:
     for path in sorted(preprocess_dir.glob("*.py")):
         if path.name.startswith("_"):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        try:
+            tree = ast.parse(
+                path.read_text(encoding="utf-8"), filename=str(path)
+            )
+        except (SyntaxError, UnicodeDecodeError, OSError) as exc:
+            raise ValueError(
+                f"{path}: cannot parse preprocess op module: {exc}"
+            ) from exc
         module = f"{project.package}.preprocess.{path.stem}"
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
