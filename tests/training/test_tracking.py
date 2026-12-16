@@ -379,6 +379,12 @@ class TestMulticlassClassificationTracker:
         )
         assert _scores(tracker)["val_top2_accuracy"] == pytest.approx(expected)
 
+    def test_top_k_with_two_classes_raises(self) -> None:
+        with pytest.raises(ValueError, match="n_classes >= 3"):
+            MulticlassClassificationTracker(
+                device=CPU, dtype=FP32, n_classes=2, top_k=(1,)
+            )
+
     def test_roc_auc_uses_one_vs_rest(self, logged_figures: list[str]) -> None:
         from sklearn.metrics import roc_auc_score
 

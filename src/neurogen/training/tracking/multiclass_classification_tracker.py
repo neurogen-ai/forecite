@@ -41,7 +41,8 @@ class MulticlassClassificationTracker(MetricTracker):
     args:
         n_classes: number of mutually exclusive classes.
         ignore_index: target value to drop before scoring, or ``None``.
-        top_k: top-k accuracies to log; each must satisfy ``0 < k < n_classes``.
+        top_k: top-k accuracies to log; each must satisfy ``0 < k < n_classes``
+            and requires ``n_classes >= 3``.
         curve_class_cap: maximum number of classes to plot ROC/PR curves for.
         confusion_class_cap: largest class count drawn as a confusion heatmap;
             wider matrices are exported as a CSV artifact instead.
@@ -81,6 +82,12 @@ class MulticlassClassificationTracker(MetricTracker):
                     f"top_k values must be positive and less than "
                     f"n_classes={n_classes}, got {k}"
                 )
+        if top_k and n_classes < 3:
+            raise ValueError(
+                "top_k is only meaningful for n_classes >= 3; "
+                f"got n_classes={n_classes}, top_k={tuple(top_k)}. "
+                "sklearn rejects 2-column scores for binary targets."
+            )
         super().__init__(
             device=device,
             dtype=dtype,
