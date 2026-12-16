@@ -6,9 +6,18 @@ import json
 from typing import Any
 
 import polars as pl
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from neurogen.data.preprocess.steps import TOKEN_SUFFIX
+from neurogen.data.preprocess.ops import preprocess_op
+from neurogen.data.preprocess.steps import TOKEN_SUFFIX, StepContext
 from neurogen.data.tokenisers import load_tokenizer
+
+__all__ = [
+    "TOKEN_DTYPE",
+    "TokeniseConfig",
+    "TokeniseOp",
+    "main",
+]
 
 # Token ids are byte values plus BOS/EOS/PAD, so every id fits in 16 bits
 # (<= 65535). UInt16 instead of Int64 quarters the on-disk and in-memory cost
@@ -22,6 +31,51 @@ _tokenisers: dict[tuple[str, str], Any] = {}
 
 def _cache_key(tokeniser_path: str, tokeniser_kwargs: dict[str, Any]) -> tuple[str, str]:
     return tokeniser_path, json.dumps(tokeniser_kwargs, sort_keys=True, default=str)
+
+
+class TokeniseConfig(BaseModel):
+    """Configuration for the tokenise op."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+    tokeniser: str = "hf:whitespace"
+    suffix: str | None = None  # None -> TOKEN_SUFFIX
+    tokeniser_kwargs: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("tokeniser")
+    @classmethod
+    def _canonical_tokeniser(cls, value: str) -> str:
+        # Imported lazily: the tokeniser package pulls transformers at import
+        # time and this module must stay import-light for discovery.
+        from neurogen.data.tokenisers import canonical_tokeniser_ref
+
+        try:
+            return canonical_tokeniser_ref(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"invalid tokeniser reference {value!r}: {exc}"
+            ) from None
+
+
+@preprocess_op("tokenise")
+class TokeniseOp:
+    """Tokenise text columns into ``List(UInt16)`` token id columns."""
+
+    config = TokeniseConfig
+
+    def __init__(self, config: TokeniseConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx: StepContext) -> pl.LazyFrame:
+        del ctx
+        return main(
+            lf=lf,
+            tokeniser_path=self.config.tokeniser,
+            columns=list(self.config.cols),
+            suffix=self.config.suffix or TOKEN_SUFFIX,
+            tokeniser_kwargs=self.config.tokeniser_kwargs,
+        )
 
 
 def main(
