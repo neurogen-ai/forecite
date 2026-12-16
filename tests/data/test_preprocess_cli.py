@@ -2,13 +2,15 @@
 
 ``neurogen.apps.preprocess_ops._parse_ops`` is the pure-op parser named in
 docs/design/tests.md as a table-tier target: ordered ``--op`` values and the
-clean-param accumulators in, step specs or a ``typer.BadParameter`` out. The
-app section drives the real Typer command for the failures that must surface
-as a clean parameter error rather than a traceback.
+clean-param accumulators in, ``OpStep`` specs or a ``typer.BadParameter`` out.
+The app section drives the real Typer command for the failures that must
+surface as a clean parameter error rather than a traceback.
 """
 
 from __future__ import annotations
 
+import json
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,37 +22,74 @@ from typer.testing import CliRunner
 
 from neurogen.apps.preprocess import main as preprocess_main
 from neurogen.apps.preprocess_ops import _parse_ops, _split_top_level
-from neurogen.data.preprocess.steps import (
-    ByteEncodingStep,
-    CleanStep,
-    DropNaStep,
-    EmbedStep,
-    LengthTrim,
-    PipelineStep,
-    TokeniseStep,
-)
-
+from neurogen.data.preprocess.discovery import BUILTIN_OPS
+from neurogen.data.preprocess.ops import OpRef, OpRegistry
+from neurogen.data.preprocess.steps import OpStep
 
 # ------------------------------------------------------------- parse table
 
-_PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] = [
+#: Module and class each builtin op name resolves to, as recorded on OpStep.
+_OP_CLASSES: dict[str, tuple[str, str]] = {
+    "clean": ("neurogen.data.preprocess.clean", "CleanOp"),
+    "dropna": ("neurogen.data.preprocess.dropna", "DropNaOp"),
+    "tokenise": ("neurogen.data.preprocess.tokenise", "TokeniseOp"),
+    "embed": ("neurogen.data.preprocess.embed", "EmbedOp"),
+    "byte-encoding": ("neurogen.data.preprocess.byte_encoding", "ByteEncodingOp"),
+}
+
+#: Config-model defaults for each builtin op, keyed by op name.
+_DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
+    "clean": {
+        "lowercase": False,
+        "drop_quality": True,
+        "lang_policy": "mark",
+        "trim": None,
+        "require_terminal_period": False,
+    },
+    "dropna": {},
+    "tokenise": {
+        "tokeniser": "hf:whitespace",
+        "suffix": None,
+        "tokeniser_kwargs": {},
+    },
+    "embed": {
+        "embedder": "hf:minilm",
+        "embedder_kwargs": {},
+        "suffix": None,
+    },
+    "byte-encoding": {"suffix": None},
+}
+
+
+def _step(op: str, cols: list[str], **overrides: Any) -> OpStep:
+    """Expected ``OpStep`` for a builtin op, defaults filled from its config."""
+    module, cls = _OP_CLASSES[op]
+    return OpStep(
+        op=op,
+        module=module,
+        cls=cls,
+        config={"cols": cols, **_DEFAULT_CONFIGS[op], **overrides},
+    )
+
+
+_PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
     (
         ["clean:text", "tokenise:title,abstract", "dropna:title,abstract", "embed:text"],
         {},
         (
-            CleanStep(col="text"),
-            TokeniseStep(tokeniser="hf:whitespace", cols=("title", "abstract")),
-            DropNaStep(cols=("title", "abstract")),
-            EmbedStep(embedder_key="hf:minilm", cols=("text",)),
+            _step("clean", ["text"]),
+            _step("tokenise", ["title", "abstract"]),
+            _step("dropna", ["title", "abstract"]),
+            _step("embed", ["text"]),
         ),
     ),
     (
         ["clean:text", "byte-encoding:title,abstract", "dropna:title"],
         {},
         (
-            CleanStep(col="text"),
-            ByteEncodingStep(cols=("title", "abstract")),
-            DropNaStep(cols=("title",)),
+            _step("clean", ["text"]),
+            _step("byte-encoding", ["title", "abstract"]),
+            _step("dropna", ["title"]),
         ),
     ),
     (
@@ -64,20 +103,20 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
             "require_terminal_period": [True, False],
         },
         (
-            CleanStep(
-                col="a",
+            _step(
+                "clean",
+                ["a"],
                 lowercase=True,
                 drop_quality=False,
                 lang_policy="off",
-                trim=LengthTrim(min_chars=20),
+                trim={"min_chars": 20, "max_sigma": None},
                 require_terminal_period=True,
             ),
-            CleanStep(
-                col="b",
-                lowercase=False,
-                drop_quality=True,
+            _step(
+                "clean",
+                ["b"],
                 lang_policy="drop",
-                trim=LengthTrim(max_sigma=3.0),
+                trim={"min_chars": None, "max_sigma": 3.0},
                 require_terminal_period=False,
             ),
         ),
@@ -85,84 +124,71 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
     (
         ["clean:a", "clean:b"],
         {"lowercase": [True]},
-        (CleanStep(col="a", lowercase=True), CleanStep(col="b")),
+        (_step("clean", ["a"], lowercase=True), _step("clean", ["b"])),
     ),
     (
         ["tokenise:t", "embed:e"],
         {},
-        (
-            TokeniseStep(tokeniser="hf:whitespace", cols=("t",)),
-            EmbedStep(embedder_key="hf:minilm", cols=("e",)),
-        ),
+        (_step("tokenise", ["t"]), _step("embed", ["e"])),
     ),
     (
         ["tokenise:a,tokeniser=spacy", "tokenise:b", "embed:x,y,embedder=bge", "embed:z"],
         {},
         (
-            TokeniseStep(tokeniser="hf:spacy", cols=("a",)),
-            TokeniseStep(tokeniser="hf:whitespace", cols=("b",)),
-            EmbedStep(embedder_key="hf:bge", cols=("x", "y")),
-            EmbedStep(embedder_key="hf:minilm", cols=("z",)),
+            _step("tokenise", ["a"], tokeniser="hf:spacy"),
+            _step("tokenise", ["b"]),
+            _step("embed", ["x", "y"], embedder="hf:bge"),
+            _step("embed", ["z"]),
         ),
     ),
     (
         ["tokenise:text,suffix=_tok", "embed:text,abstract,suffix=_vec", "byte-encoding:title,suffix=_raw"],
         {},
         (
-            TokeniseStep(tokeniser="hf:whitespace", cols=("text",), suffix="_tok"),
-            EmbedStep(
-                embedder_key="hf:minilm", cols=("text", "abstract"), suffix="_vec"
-            ),
-            ByteEncodingStep(cols=("title",), suffix="_raw"),
+            _step("tokenise", ["text"], suffix="_tok"),
+            _step("embed", ["text", "abstract"], suffix="_vec"),
+            _step("byte-encoding", ["title"], suffix="_raw"),
         ),
     ),
     (
         ["tokenise:title,abstract,suffix=_tok"],
         {},
-        (
-            TokeniseStep(
-                tokeniser="hf:whitespace", cols=("title", "abstract"), suffix="_tok"
-            ),
-        ),
+        (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
     (
         ["tokenise:col=title,col=abstract,suffix=_tok"],
         {},
-        (
-            TokeniseStep(
-                tokeniser="hf:whitespace", cols=("title", "abstract"), suffix="_tok"
-            ),
-        ),
+        (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
     (
         ["tokenise:text,tokeniser=local:demo"],
         {},
-        (TokeniseStep(tokeniser="local:demo", cols=("text",)),),
+        (_step("tokenise", ["text"], tokeniser="local:demo"),),
     ),
     (
         ["tokenise:text,tokeniser=builtin:single-byte"],
         {},
-        (TokeniseStep(tokeniser="builtin:single-byte", cols=("text",)),),
+        (_step("tokenise", ["text"], tokeniser="builtin:single-byte"),),
     ),
     (
         ["tokenise:text,tokeniser=single_byte"],
         {},
-        (TokeniseStep(tokeniser="builtin:single_byte", cols=("text",)),),
+        (_step("tokenise", ["text"], tokeniser="builtin:single_byte"),),
     ),
     (
         ["embed:text,embedder=modernbert-base"],
         {},
-        (EmbedStep(embedder_key="hf:modernbert-base", cols=("text",)),),
+        (_step("embed", ["text"], embedder="hf:modernbert-base"),),
     ),
     (
         ["embed:text,embedder=local:rhlm-small"],
         {},
-        (EmbedStep(embedder_key="local:rhlm-small", cols=("text",)),),
+        (_step("embed", ["text"], embedder="local:rhlm-small"),),
     ),
     (
         ["embed:text,embedder=tf:some-model"],
         {},
-        (EmbedStep(embedder_key="tf:some-model", cols=("text",)),),
+        (_step("embed", ["text"], embedder="tf:some-model"),),
     ),
     (
         ["tokenise:a", "tokenise:b", "embed:x", "embed:y"],
@@ -171,35 +197,19 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
             "embedder_kwargs": ["batch_size=16"],
         },
         (
-            TokeniseStep(
-                tokeniser="hf:whitespace",
-                cols=("a",),
-                tokeniser_kwargs={"cache_dir": "/tmp/tok"},
-            ),
-            TokeniseStep(
-                tokeniser="hf:whitespace",
-                cols=("b",),
-                tokeniser_kwargs={"cache_dir": "/tmp/tok"},
-            ),
-            EmbedStep(
-                embedder_key="hf:minilm",
-                cols=("x",),
-                embedder_kwargs={"batch_size": 16},
-            ),
-            EmbedStep(
-                embedder_key="hf:minilm",
-                cols=("y",),
-                embedder_kwargs={"batch_size": 16},
-            ),
+            _step("tokenise", ["a"], tokeniser_kwargs={"cache_dir": "/tmp/tok"}),
+            _step("tokenise", ["b"], tokeniser_kwargs={"cache_dir": "/tmp/tok"}),
+            _step("embed", ["x"], embedder_kwargs={"batch_size": 16}),
+            _step("embed", ["y"], embedder_kwargs={"batch_size": 16}),
         ),
     ),
     (
         ["embed:text"],
         {"embedder_kwargs": ["device=cpu,batch_size=16", "batch_size=32"]},
         (
-            EmbedStep(
-                embedder_key="hf:minilm",
-                cols=("text",),
+            _step(
+                "embed",
+                ["text"],
                 embedder_kwargs={"device": "cpu", "batch_size": 32},
             ),
         ),
@@ -213,9 +223,9 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
             ]
         },
         (
-            EmbedStep(
-                embedder_key="hf:minilm",
-                cols=("text",),
+            _step(
+                "embed",
+                ["text"],
                 embedder_kwargs={
                     "device": "cpu",
                     "batch_size": 16,
@@ -229,13 +239,13 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[PipelineStep, ...]]] =
 ]
 
 _PARSE_IDS = [
-    "ordering-across-kinds",
+    "ordering-across-ops",
     "byte-encoding-in-order",
     "clean-params-attach-in-order",
     "clean-params-exhausted-use-defaults",
     "tokenise-embed-defaults",
     "inline-tokeniser-and-embedder",
-    "inline-suffix-per-kind",
+    "inline-suffix-per-op",
     "bare-columns",
     "col-key-columns",
     "tokeniser-local-scheme",
@@ -258,18 +268,75 @@ _PARSE_IDS = [
     ],
 )
 def test_parse_ops(
-    ops: list[str], params: dict[str, Any], expected: tuple[PipelineStep, ...]
+    ops: list[str], params: dict[str, Any], expected: tuple[OpStep, ...]
 ) -> None:
     assert _parse_ops(ops, **params) == expected
+
+
+def test_parse_ops_uses_model_defaults() -> None:
+    """Configs are the JSON dump of each op's model, defaults included."""
+    steps = _parse_ops(
+        [
+            "clean:text",
+            "dropna:text",
+            "tokenise:text",
+            "embed:text",
+            "byte-encoding:text",
+        ]
+    )
+    assert [step.config for step in steps] == [
+        {
+            "cols": ["text"],
+            "lowercase": False,
+            "drop_quality": True,
+            "lang_policy": "mark",
+            "trim": None,
+            "require_terminal_period": False,
+        },
+        {"cols": ["text"]},
+        {
+            "cols": ["text"],
+            "tokeniser": "hf:whitespace",
+            "suffix": None,
+            "tokeniser_kwargs": {},
+        },
+        {
+            "cols": ["text"],
+            "embedder": "hf:minilm",
+            "embedder_kwargs": {},
+            "suffix": None,
+        },
+        {"cols": ["text"], "suffix": None},
+    ]
+
+
+def test_parse_ops_configs_are_json_safe() -> None:
+    steps = _parse_ops(
+        ["clean:a", "tokenise:t,suffix=_tok", "embed:e"],
+        trim_min_chars=[5],
+        tokeniser_kwargs=["batch_size=16"],
+        embedder_kwargs=["device=cpu,cache=true"],
+    )
+    for step in steps:
+        assert json.loads(json.dumps(step.config)) == step.config
 
 
 @pytest.mark.parametrize(
     ("ops", "params", "match"),
     [
-        pytest.param(["frobnicate:text"], {}, "unknown op kind", id="unknown-kind"),
-        pytest.param(["no-colon-here"], {}, "malformed op spec", id="no-colon"),
-        pytest.param(["clean:"], {}, "malformed op spec", id="empty-body"),
-        pytest.param(["clean:   "], {}, "malformed op spec", id="blank-body"),
+        pytest.param(
+            ["frobnicate:text"], {}, "unknown preprocess op", id="unknown-op"
+        ),
+        pytest.param(
+            ["no-colon-here"],
+            {},
+            "expected '<op>:<colspec>'",
+            id="no-colon",
+        ),
+        pytest.param(["clean:"], {}, "empty column specification", id="empty-body"),
+        pytest.param(
+            ["clean:   "], {}, "empty column specification", id="blank-body"
+        ),
         pytest.param(
             ["dropna:title,title"], {}, "duplicate column", id="duplicate-within-op"
         ),
@@ -289,7 +356,10 @@ def test_parse_ops(
             ["byte-encoding:title,"], {}, "empty column", id="empty-column-name"
         ),
         pytest.param(
-            ["clean:title,abstract"], {}, "exactly one column", id="clean-multi-column"
+            ["clean:title,abstract"],
+            {},
+            "clean requires exactly one column",
+            id="clean-multi-column",
         ),
         pytest.param(
             ["tokenise:text,sufix=_tok"],
@@ -300,7 +370,7 @@ def test_parse_ops(
         pytest.param(
             ["byte-encoding:text,embedder=x"],
             {},
-            "valid keys: col, suffix",
+            "valid keys: cols, suffix",
             id="unknown-key-valid-keys",
         ),
         pytest.param(
@@ -310,10 +380,16 @@ def test_parse_ops(
             id="duplicate-suffix",
         ),
         pytest.param(
-            ["tokenise:text,suffix="], {}, "empty value for key 'suffix'", id="empty-suffix"
+            ["tokenise:text,suffix="],
+            {},
+            "empty value for key 'suffix'",
+            id="empty-suffix",
         ),
         pytest.param(
-            ["clean:text,suffix=_tok"], {}, "unknown key 'suffix'", id="suffix-on-clean"
+            ["clean:text,suffix=_tok"],
+            {},
+            "unknown key 'suffix'",
+            id="suffix-on-clean",
         ),
         pytest.param(
             ["clean:text"],
@@ -354,7 +430,7 @@ def test_parse_ops(
         pytest.param(
             ["tokenise:text,tokeniser=builtin:single_byte_tokn"],
             {},
-            "Known builtins",
+            "invalid tokeniser reference|Known builtins",
             id="unknown-builtin-tokeniser",
         ),
     ],
@@ -403,7 +479,7 @@ def test_clean_flags_without_a_clean_op_rejected(
     ],
 )
 def test_malformed_embedder_reference_rejected(bad: str) -> None:
-    with pytest.raises(typer.BadParameter):
+    with pytest.raises(typer.BadParameter, match="embedder"):
         _parse_ops([f"embed:text,embedder={bad}"])
 
 
@@ -421,7 +497,7 @@ def test_malformed_embedder_reference_rejected(bad: str) -> None:
     ],
 )
 def test_malformed_tokeniser_reference_rejected(bad: str) -> None:
-    with pytest.raises(typer.BadParameter):
+    with pytest.raises(typer.BadParameter, match="tokeniser"):
         _parse_ops([f"tokenise:text,tokeniser={bad}"])
 
 
@@ -429,8 +505,84 @@ def test_kwargs_are_per_step_copies() -> None:
     steps = _parse_ops(
         ["tokenise:a", "tokenise:b"], tokeniser_kwargs=["cache_dir=/tmp/tok"]
     )
-    assert steps[0].tokeniser_kwargs == steps[1].tokeniser_kwargs
-    assert steps[0].tokeniser_kwargs is not steps[1].tokeniser_kwargs
+    first, second = (step.config["tokeniser_kwargs"] for step in steps)
+    assert first == second
+    assert first is not second
+
+
+_PROJECT_OP_SOURCE = '''
+from pydantic import BaseModel, ConfigDict
+
+from neurogen.data.preprocess.ops import preprocess_op
+
+
+class ShoutConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+    mark: str = "!"
+
+
+@preprocess_op("demo-shout")
+class ShoutOp:
+    config = ShoutConfig
+
+    def __init__(self, config: ShoutConfig) -> None:
+        self.config = config
+
+    def process(self, lf, ctx):
+        return lf
+'''
+
+
+@pytest.fixture
+def project_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[OpRegistry, OpRef]:
+    """Registry with the builtins plus one op loaded from a temp module."""
+    module_name = "demo_project_ops"
+    module_path = tmp_path / f"{module_name}.py"
+    module_path.write_text(_PROJECT_OP_SOURCE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    ref = OpRef(
+        name="demo-shout",
+        module=module_name,
+        cls="ShoutOp",
+        origin="project",
+        source=module_path,
+    )
+    try:
+        yield OpRegistry((*BUILTIN_OPS, ref)), ref
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+def test_project_op_parses_through_same_path(
+    project_registry: tuple[OpRegistry, OpRef],
+) -> None:
+    registry, ref = project_registry
+    steps = _parse_ops(
+        ["clean:text", "demo-shout:title,mark=?"], registry=registry
+    )
+    assert steps == (
+        _step("clean", ["text"]),
+        OpStep(
+            op="demo-shout",
+            module=ref.module,
+            cls="ShoutOp",
+            config={"cols": ["title"], "mark": "?"},
+        ),
+    )
+
+
+def test_project_op_rejects_unknown_config_key(
+    project_registry: tuple[OpRegistry, OpRef],
+) -> None:
+    registry, _ = project_registry
+    with pytest.raises(
+        typer.BadParameter, match="unknown key 'shout'.*valid keys: cols, mark"
+    ):
+        _parse_ops(["demo-shout:text,shout=1"], registry=registry)
 
 
 @pytest.mark.parametrize(
@@ -464,6 +616,13 @@ def _other() -> None:
 app = _root
 
 runner = CliRunner()
+
+
+def _plain_output(output: str) -> str:
+    """Collapse Rich's error panel borders and wrapping into plain text."""
+    border = " \u2502\u256d\u256e\u2570\u256f\u2500"
+    lines = (line.strip(border) for line in output.splitlines())
+    return " ".join(part for part in lines if part)
 
 
 def test_typer_preserves_repeated_option_order() -> None:
@@ -569,7 +728,27 @@ def test_cli_unknown_builtin_tokeniser_is_bad_parameter(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "Unknown builtin tokeniser" in result.output
+    # Rich wraps the error panel, so compare against unwrapped text.
+    assert "Unknown builtin tokeniser" in _plain_output(result.output)
+    assert "Traceback" not in result.output
+
+
+def test_cli_unknown_config_key_is_bad_parameter(tmp_path: Path) -> None:
+    """An unknown config field must fail at parse time as a CLI error."""
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "tokenise:text,sufix=_tok",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    assert "did you mean 'suffix'" in _plain_output(result.output)
     assert "Traceback" not in result.output
 
 
