@@ -16,6 +16,7 @@ import math
 from contextlib import nullcontext
 from types import SimpleNamespace
 
+import mlflow
 import pytest
 import torch
 import torch.nn as nn
@@ -23,12 +24,15 @@ import torch.nn as nn
 import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
 from neurogen.config.numerics import NumericsConfig
 from neurogen.data.datasets.types import TokenBatch
-from neurogen.training.losses import BinaryCrossEntropyLoss
+from neurogen.training.losses import BinaryCrossEntropyLoss, CrossEntropyLoss
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
 from neurogen.training.strategies.base import BaseStrategy, StrategyConfig
 from neurogen.training.strategies.classification import ClassificationStrategy
 from neurogen.training.tracking.base import MetricTracker
+from neurogen.training.tracking.multiclass_classification_tracker import (
+    MulticlassClassificationTracker,
+)
 
 CPU = torch.device("cpu")
 
@@ -96,6 +100,20 @@ class StubLoss:
         self.calls += 1
         assert out.logits.shape[0] == batch.y.shape[0]
         return torch.tensor(0.5, requires_grad=True)
+
+
+class RecordingMulticlassTracker(MulticlassClassificationTracker):
+    """Real multiclass tracker that records the store names the strategy feeds."""
+
+    def __init__(self) -> None:
+        super().__init__(device=CPU, dtype=torch.float32, n_classes=3)
+        self.fed_names: list[str] = []
+
+    def process_values(
+        self, values: tuple[torch.Tensor, ...], store_names: tuple[str, ...]
+    ) -> None:
+        self.fed_names.extend(store_names)
+        super().process_values(values, store_names)
 
 
 class _PlainStrategy(BaseStrategy):
@@ -180,6 +198,19 @@ def batch(id_values: list[float]) -> TokenBatch:
         id=torch.tensor(id_values),
         x=torch.zeros(rows, 3, dtype=torch.long),
         y=torch.zeros(rows, 1),
+        mask=torch.ones(rows, 3, dtype=torch.bool),
+        weight=None,
+        date=None,
+    )
+
+
+def multiclass_batch(ids: list[float], y: list[int]) -> TokenBatch:
+    """Three-row batch whose ``y`` carries long class indices shaped ``(3, 1)``."""
+    rows = len(y)
+    return TokenBatch(
+        id=torch.tensor(ids),
+        x=torch.zeros(rows, 3, dtype=torch.long),
+        y=torch.tensor(y, dtype=torch.long).unsqueeze(-1),
         mask=torch.ones(rows, 3, dtype=torch.bool),
         weight=None,
         date=None,
@@ -358,6 +389,54 @@ class TestClassification:
         # and the update clears the accumulated gradients.
         assert strategy.optimizer.steps == 1
         assert strategy.optimizer.zero_grads == 1
+
+    def test_multiclass_tracker_scores_the_logits_the_strategy_feeds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The seam: strategy stores logits, the real CE loss and multiclass
+        tracker turn them into accuracy and per-class metrics."""
+
+        class _LogitStubModel(StubModel):
+            """Returns grad-carrying ``(3, 3)`` logits that predict ``0, 1, 2``."""
+
+            def __init__(self) -> None:
+                super().__init__(torch.eye(3) * 2.0)
+                self.logits.requires_grad_(True)
+
+        monkeypatch.setattr(mlflow, "log_figure", lambda *args, **kwargs: None)
+        monkeypatch.setattr(mlflow, "log_text", lambda *args, **kwargs: None)
+        tracker = RecordingMulticlassTracker()
+        strategy = partial_strategy()
+        strategy.model = _LogitStubModel()
+        strategy.loss_fn = CrossEntropyLoss(n_classes=3)
+        strategy.tracker = tracker
+        strategy.optimizer = _FakeStateStore()
+
+        strategy.training_step(multiclass_batch([1.0, 2.0, 3.0], [0, 1, 2]))
+        strategy.validation_step(multiclass_batch([4.0, 5.0, 6.0], [0, 2, 1]))
+
+        tracker.calc_metrics(prefix="train", step=0)
+        tracker.calc_metrics(prefix="val", step=0)
+
+        # Raw logits are the only model output the tracker is fed.
+        assert tracker.fed_names == [
+            "train_y",
+            "train_ids",
+            "train_logits",
+            "val_y",
+            "val_ids",
+            "val_logits",
+        ]
+        scores = {
+            name: points[0].score for name, points in tracker.metric_store.items()
+        }
+        # Fixed logits predict 0/1/2, so the train batch is perfect while the
+        # val batch (0, 2, 1) scores one of three.
+        assert scores["train_accuracy"] == pytest.approx(1.0)
+        assert scores["val_accuracy"] == pytest.approx(1.0 / 3.0)
+        for class_index in range(3):
+            assert f"train_precision:class-{class_index}" in scores
+            assert f"val_recall:class-{class_index}" in scores
 
     def test_validation_steps_do_not_move_the_training_batch_step(self) -> None:
         strategy, tracker, _ = classification_strategy()
