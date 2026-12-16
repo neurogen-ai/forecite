@@ -1,10 +1,27 @@
-"""Embedder protocol and key-based registry."""
+"""Embed op plus the embedder protocol and key-based registry."""
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from .model_ref import parse_model_ref, validate_model_name
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from neurogen.data.preprocess.model_ref import parse_model_ref, validate_model_name
+from neurogen.data.preprocess.ops import preprocess_op
+from neurogen.data.preprocess.steps import EMBED_SUFFIX, StepContext
+
+if TYPE_CHECKING:
+    import polars as pl
+
+__all__ = [
+    "EmbedConfig",
+    "EmbedOp",
+    "SelectedOutputEmbedder",
+    "TextEmbedder",
+    "available_embedders",
+    "get_embedder",
+    "register_embedder",
+]
 
 
 @runtime_checkable
@@ -148,3 +165,79 @@ def _get_local_embedder(name: str, **kwargs: object) -> TextEmbedder:
 
 def available_embedders() -> list[str]:
     return list(_EMBEDDERS)
+
+
+class EmbedConfig(BaseModel):
+    """Configuration for the embed op."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+    embedder: str = "hf:minilm"
+    embedder_kwargs: dict[str, Any] = Field(default_factory=dict)
+    suffix: str | None = None  # None -> EMBED_SUFFIX
+
+    @field_validator("embedder")
+    @classmethod
+    def _canonical_embedder(cls, value: str) -> str:
+        try:
+            return parse_model_ref(value).reference
+        except ValueError as exc:
+            raise ValueError(
+                f"invalid embedder reference {value!r}: {exc}"
+            ) from None
+
+
+@preprocess_op("embed")
+class EmbedOp:
+    """Embed text columns into fixed-size Polars ``Array`` columns."""
+
+    config = EmbedConfig
+
+    def __init__(self, config: EmbedConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx: StepContext) -> pl.LazyFrame:
+        # Deferred imports keep this registry module free of polars at module
+        # load; the op body is only reached through lazy op loading.
+        import polars as pl
+
+        from neurogen.data.preprocess.embed_dtype import polars_dtype_for_shape
+        from neurogen.data.preprocess.embed_registry import embedder_config
+
+        ref = parse_model_ref(self.config.embedder)
+
+        # BOS/EOS wrapping is an HF preprocessing convention carried by the
+        # metadata registry; other schemes tokenise inside their own embedder.
+        if ref.scheme == "hf":
+            spec = embedder_config(self.config.embedder)
+            bos_token, eos_token = spec.bos_token, spec.eos_token
+        else:
+            bos_token, eos_token = "", ""
+
+        embedder = ctx.get_embedder(
+            self.config.embedder, **self.config.embedder_kwargs
+        )
+        dtype = polars_dtype_for_shape(embedder.output_shape)
+
+        def embed_batch(series: pl.Series) -> pl.Series:
+            texts = [t if isinstance(t, str) else "" for t in series.to_list()]
+            vectors = embedder.encode(texts)
+            return pl.Series(vectors, dtype=dtype)
+
+        frame = lf.drop_nulls(list(self.config.cols))
+        if bos_token or eos_token:
+            frame = frame.with_columns(
+                [
+                    (
+                        pl.lit(bos_token) + pl.col(col) + pl.lit(eos_token)
+                    ).alias(col)
+                    for col in self.config.cols
+                ]
+            )
+        return frame.with_columns([
+            pl.col(col)
+            .map_batches(embed_batch, return_dtype=dtype)
+            .alias(f"{col}{self.config.suffix or EMBED_SUFFIX}")
+            for col in self.config.cols
+        ])
