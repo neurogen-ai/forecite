@@ -457,7 +457,7 @@ Lightning-compatible hook names: `configure_optimizers`, `start_epoch`,
   must expose `.logits`, and the strategy stores them as `{prefix}_logits`. It
   never reads or stores probabilities: the selected loss owns the
   binary/multiclass distinction, and the tracker derives probabilities and
-  predictions from the gathered logits and its configured `n_out`.
+  predictions from the gathered logits and its configured class count.
 - **`TextSequenceStrategy`** - the autoencoder strategy for `TextSequenceBatch`.
   The model output must expose `.logits`. It logs per-batch perplexity, token
   accuracy, bits-per-byte, and tail accuracies, and owns the validation
@@ -606,12 +606,40 @@ Subclasses declare which stores they consume via `store_names` and override
 
 | Tracker | For |
 |---|---|
-| `BinaryClassificationTracker` | binary tasks: ROC/PR curves, thresholded metrics |
-| `ClassificationTracker` | multiclass, or binary at `n_out=1` |
+| `BinaryClassificationTracker` | single-logit binary tasks, plus a separate multilabel path |
+| `MulticlassClassificationTracker` | single-label K-way classification from `(B, n_classes)` logits |
 | `OrdinalRegressionTracker` | ordinal citation bands |
 | `HSRegregressionTracker` | heteroscedastic regression |
 | `RegregressionTracker` | plain regression |
 | `TextAutoencoderTracker` | text-sequence autoencoders: validation-only ROUGE and BLEU |
+
+`BinaryClassificationTracker` derives probabilities with a sigmoid and keeps
+the single-logit binary path, where thresholds are swept to report best
+accuracy and best F1. When the gathered logits store is wider than one column
+it takes its separate multilabel path instead: per-class thresholded precision,
+recall, and F1 averaged macro and micro, plus per-class ROC/PR curves capped at
+the first 10 classes.
+
+`MulticlassClassificationTracker` owns the single-label K-way path, taking
+`(B, n_classes)` logits and `(B,)` class-index targets. It owns the whole
+transform, because the strategy stores only logits:
+
+- softmax over the class axis gives probabilities; `argmax` gives predictions.
+- Accuracy and balanced accuracy are always logged; top-k accuracy only for the
+  configured `top_k` values, which require `n_classes >= 3`.
+- Macro, micro, and weighted precision, recall, and F1, computed from the
+  per-class support and the confusion matrix.
+- Per-class precision, recall, F1, and support.
+- One-vs-rest ROC-AUC and PR-AUC per class, plus their macro and
+  support-weighted means, and multiclass log loss.
+- `ignore_index` targets are dropped before scoring, and classes with no
+  positive or no negative examples are skipped in the averaged curve metrics.
+  `curve_class_cap` limits how many classes get ROC/PR plots, and
+  `confusion_class_cap` switches a wide confusion matrix from a heatmap to a
+  CSV artifact.
+
+It stores no probability tensor. Probabilities and predictions exist only
+inside `calc_metrics`, derived from the gathered `{prefix}_logits`.
 
 `TextAutoencoderTracker` holds no logit stores, because per-token logits of
 shape `(B, T, V)` would grow with the vocabulary. It decodes and scores the
@@ -622,6 +650,8 @@ Supporting modules cover curve plots, metric computation, and the MLflow
 logging helpers.
 
 Code: src/neurogen/training/tracking/metric_tracker.py,
+src/neurogen/training/tracking/binary_classification_tracker.py,
+src/neurogen/training/tracking/multiclass_classification_tracker.py,
 src/neurogen/training/tracking/best_metrics.py,
 src/neurogen/training/tracking/plot_funcs.py,
 src/neurogen/training/tracking/log_lrs.py, src/neurogen/training/tracking/params.py,
