@@ -1,5 +1,4 @@
 from .binary_classification_tracker import BinaryClassificationTracker
-from .classification_tracker import ClassificationTracker
 from .heteroscadastic_regression_tracker import HSRegregressionTracker
 from .log_lrs import log_lrs
 from .metric_tracker import MetricTracker
@@ -25,7 +24,6 @@ __all__ = [
     "RegregressionTracker",
     "OrdinalRegressionTracker",
     "BinaryClassificationTracker",
-    "ClassificationTracker",
     "MulticlassClassificationTracker",
     "TextAutoencoderTracker",
     "ComparisonRow",
