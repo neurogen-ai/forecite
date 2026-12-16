@@ -45,7 +45,10 @@ def test_decorator_accepts_valid_op() -> None:
     class DemoOp:
         config = _Config
 
-        def process(self, lf: pl.LazyFrame) -> pl.LazyFrame:
+        def __init__(self, config: _Config) -> None:
+            self.config = config
+
+        def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
             return lf
 
     assert DemoOp.__preprocess_op_name__ == "demo-op"
@@ -84,6 +87,31 @@ def test_decorator_rejects_missing_process() -> None:
         @preprocess_op("no-process")
         class NoProcessOp:
             config = _Config
+
+
+def test_decorator_rejects_process_without_ctx() -> None:
+    with pytest.raises(TypeError, match=r"process\(self, lf, ctx\)"):
+
+        @preprocess_op("bad-process")
+        class BadProcessOp:
+            config = _Config
+
+            def __init__(self, config: _Config) -> None:
+                self.config = config
+
+            def process(self, lf: pl.LazyFrame) -> pl.LazyFrame:
+                return lf
+
+
+def test_decorator_rejects_constructor_without_config() -> None:
+    with pytest.raises(TypeError, match=r"__init__\(self, config\)"):
+
+        @preprocess_op("bad-init")
+        class BadInitOp:
+            config = _Config
+
+            def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+                return lf
 
 
 # ------------------------------------------------------------- registry
@@ -136,7 +164,10 @@ class Cfg(BaseModel):
 class ActualOp:
     config = Cfg
 
-    def process(self, lf):
+    def __init__(self, config):
+        self.config = config
+
+    def process(self, lf, ctx):
         return lf
 """,
         encoding="utf-8",
@@ -427,6 +458,55 @@ def test_load_op_rejects_invalid_config(
                     module=module_name,
                     cls="AddColumnOp",
                     config={"value": 7},
+                )
+            )
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+_RAISING_CONSTRUCTOR_SOURCE = """
+from pydantic import BaseModel, ConfigDict
+
+from neurogen.data.preprocess.ops import preprocess_op
+
+
+class Cfg(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+
+
+@preprocess_op("raises-on-init")
+class RaisesOnInitOp:
+    config = Cfg
+
+    def __init__(self, config: Cfg) -> None:
+        raise TypeError("constructor refuses")
+
+    def process(self, lf, ctx):
+        return lf
+"""
+
+
+def test_load_op_wraps_constructor_type_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module_name = "raising_constructor_op"
+    (tmp_path / f"{module_name}.py").write_text(
+        _RAISING_CONSTRUCTOR_SOURCE, encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        with pytest.raises(
+            ValueError,
+            match=r"raises-on-init.*cannot be constructed.*constructor refuses",
+        ):
+            load_op(
+                OpStep(
+                    op="raises-on-init",
+                    module=module_name,
+                    cls="RaisesOnInitOp",
+                    config={"cols": ["text"]},
                 )
             )
     finally:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import importlib
+import inspect
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -69,6 +70,21 @@ def preprocess_op(name: str) -> Any:
                 f"preprocess op {name!r} ({cls.__module__}.{cls.__qualname__}) "
                 "must implement a callable 'process' method"
             )
+        try:
+            inspect.signature(cls).bind(object())
+        except TypeError as exc:
+            raise TypeError(
+                f"preprocess op {name!r} ({cls.__module__}.{cls.__qualname__}) "
+                f"must define __init__(self, config) accepting one config "
+                f"argument: {exc}"
+            ) from exc
+        try:
+            inspect.signature(cls.process).bind(None, object(), object())
+        except TypeError as exc:
+            raise TypeError(
+                f"preprocess op {name!r} ({cls.__module__}.{cls.__qualname__}) "
+                f"must define process(self, lf, ctx): {exc}"
+            ) from exc
         cls.__preprocess_op_name__ = name  # type: ignore[attr-defined]
         return cls
 
@@ -164,4 +180,10 @@ def load_op(step: OpStep) -> PreprocessOp:
             f"declare a pydantic BaseModel 'config'"
         )
     config = config_cls.model_validate(step.config)
-    return cls(config)  # type: ignore[no-any-return]
+    try:
+        return cls(config)  # type: ignore[no-any-return]
+    except TypeError as exc:
+        raise ValueError(
+            f"preprocess op {step.op!r} ({step.module}.{step.cls}) cannot be "
+            f"constructed from its config: {exc}"
+        ) from exc
