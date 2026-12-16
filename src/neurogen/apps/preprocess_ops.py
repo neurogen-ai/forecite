@@ -2,20 +2,21 @@
 
 Pure parsing: turns ordered ``--op`` values plus the clean-param
 accumulators (as Typer delivers repeated options, in call order) into a
-tuple of :class:`~src.data.preprocess.steps.PipelineStep` specs.
+tuple of :class:`~neurogen.data.preprocess.steps.OpStep` specs.
 
-Op spec format is ``<kind>:<token>[,<token>...]`` where each token is either
-a bare column name or a ``key=value`` pair, e.g.::
+Every op name - builtin or project - is resolved through an
+:class:`~neurogen.data.preprocess.ops.OpRegistry`. Op spec format is
+``<op>:<token>[,<token>...]`` where each token is either a bare column name
+or a ``key=value`` pair, e.g.::
 
     --op "clean:text" --op "dropna:title,abstract"
     --op "tokenise:text,suffix=_tok,tokeniser=builtin:single_byte"
     --op "embed:text,abstract,embedder=hf:modernbert-base"
     --op "byte-encoding:title,suffix=_raw"
 
-Keys are per kind: ``col`` (all kinds, repeatable, equivalent to a bare
-column), ``suffix`` (tokenise/embed/byte-encoding; output name becomes
-``<col><suffix>``), ``tokeniser`` (tokenise) and ``embedder`` (embed).
-Unknown keys are rejected with a close-match suggestion.
+A bare token or ``col=`` appends to the op's ``cols``; any other key becomes a
+field of the op's config model. Fields the model does not declare are
+rejected by Pydantic with a close-match suggestion.
 
 ``--tokeniser-kwargs`` and ``--embedder-kwargs`` are comma-separated
 ``key=value`` lists. Repeated occurrences of a flag merge into one dict
@@ -24,9 +25,9 @@ Values are JSON-decoded when possible, so ``batch_size=16`` is an int,
 ``cache=true`` a bool and ``device=cpu`` stays a string; a value that looks
 like JSON but fails to parse is rejected.
 
-Clean params stay as flags consumed in order via cursors: each clean op takes
-the next value from its kind's param lists, and defaults apply once the list
-is exhausted.
+Clean params stay as flags consumed in order via a cursor: each op resolved
+as ``clean`` takes the next value from its param lists and the config
+defaults apply once a list is exhausted.
 """
 
 from __future__ import annotations
@@ -36,27 +37,17 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import typer
+from pydantic import BaseModel, ValidationError
+
+from neurogen.data.preprocess.discovery import build_op_registry
+from neurogen.data.preprocess.ops import OpRef, OpRegistry
 
 if TYPE_CHECKING:
-    from neurogen.data.preprocess.steps import PipelineStep
+    from neurogen.data.preprocess.steps import OpStep
 
 __all__ = ["_parse_ops"]
 
-_KINDS = {"clean", "dropna", "tokenise", "embed", "byte-encoding"}
 _LANG_POLICIES = {"mark", "drop", "off"}
-_DEFAULT_EMBEDDER_KEY = "minilm"
-_DEFAULT_TOKENISER = "whitespace"
-
-#: Keys accepted per op kind. ``col`` is repeatable and equivalent to a bare
-#: column token; the rest are single-instance.
-_KIND_KEYS: dict[str, tuple[str, ...]] = {
-    "clean": ("col",),
-    "dropna": ("col",),
-    "tokenise": ("col", "suffix", "tokeniser"),
-    "embed": ("col", "suffix", "embedder"),
-    "byte-encoding": ("col", "suffix"),
-}
-_SINGLE_KEYS = frozenset({"suffix", "tokeniser", "embedder"})
 _OPENERS = "{[("
 _CLOSERS = "}])"
 _JSON_PREFIXES = ("{", "[", '"')
@@ -107,48 +98,6 @@ def _split_top_level(text: str) -> list[str]:
     return parts
 
 
-def _canonical_embedder_key(value: str) -> str:
-    """Validate an embedder reference and return its canonical form.
-
-    Fails fast with a :class:`typer.BadParameter` (not a raw ValueError) so a
-    malformed ``embedder=`` value is reported at CLI parse time. Bare names
-    are normalized to ``hf:<name>``.
-    """
-    from neurogen.data.preprocess.model_ref import parse_model_ref
-
-    try:
-        return parse_model_ref(value).reference
-    except ValueError as exc:
-        raise _bad(str(exc)) from None
-
-
-def _canonical_tokeniser_key(value: str) -> str:
-    """Validate a tokeniser reference and return its canonical form.
-
-    Fails fast with a :class:`typer.BadParameter` (not a raw ValueError) so a
-    malformed or unknown ``tokeniser=`` value is reported at CLI parse time
-    instead of after the run's progress bar appears. Bare names normalise
-    exactly as :func:`data.tokenisers.resolve_tokenizer` does, and
-    ``builtin:`` names are checked against the builder table.
-    """
-    from neurogen.data.tokenisers import canonical_tokeniser_ref
-
-    try:
-        return canonical_tokeniser_ref(value)
-    except ValueError as exc:
-        raise _bad(str(exc)) from None
-
-
-def _unknown_key(kind: str, key: str, spec: str) -> typer.BadParameter:
-    valid = _KIND_KEYS[kind]
-    close = difflib.get_close_matches(key, valid, n=1)
-    hint = f"; did you mean {close[0]!r}?" if close else ""
-    return _bad(
-        f"unknown key {key!r} for op {kind!r} in {spec!r}; "
-        f"valid keys: {', '.join(valid)}{hint}"
-    )
-
-
 def _parse_kwarg_value(raw: str, flag: str) -> Any:
     """JSON-decode a kwargs value, falling back to the raw string."""
     try:
@@ -182,12 +131,10 @@ def _merge_kwargs(values: list[str], flag: str) -> dict[str, Any]:
     return merged
 
 
-def _parse_op_tokens(
-    kind: str, spec: str, body: str
-) -> tuple[list[str], dict[str, str]]:
-    """Split one op body into its columns and its single-instance options."""
+def _parse_op_tokens(spec: str, body: str) -> tuple[list[str], dict[str, Any]]:
+    """Split one op body into its columns and its config fields."""
     cols: list[str] = []
-    options: dict[str, str] = {}
+    fields: dict[str, Any] = {}
     for raw in _split_top_level(body):
         token = raw.strip()
         if not token:
@@ -200,27 +147,77 @@ def _parse_op_tokens(
         value = value.strip()
         if not key:
             raise _bad(f"malformed op spec {spec!r}: empty key in {token!r}")
-        if key not in _KIND_KEYS[kind]:
-            raise _unknown_key(kind, key, spec)
         if not value:
             raise _bad(f"empty value for key {key!r} in op {spec!r}")
         if key == "col":
             cols.append(value)
-        elif key in _SINGLE_KEYS:
-            if key in options:
-                raise _bad(f"duplicate key {key!r} in op {spec!r}")
-            options[key] = value
+            continue
+        if key in fields:
+            raise _bad(f"duplicate key {key!r} in op {spec!r}")
+        fields[key] = _parse_kwarg_value(value, spec)
     if not cols:
         raise _bad(f"malformed op spec {spec!r}: no columns given")
     dupes = {c for c in cols if cols.count(c) > 1}
     if dupes:
         raise _bad(f"duplicate column(s) {sorted(dupes)} in op {spec!r}")
-    return cols, options
+    return cols, fields
+
+
+def _format_validation_error(
+    exc: ValidationError, config_cls: type[BaseModel], spec: str
+) -> str:
+    """Render a config-model failure as one CLI-friendly message."""
+    valid = list(config_cls.model_fields)
+    parts: list[str] = []
+    for error in exc.errors():
+        loc = ".".join(str(item) for item in error["loc"])
+        if error["type"] == "extra_forbidden":
+            key = str(error["loc"][0]) if error["loc"] else ""
+            close = difflib.get_close_matches(key, valid, n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            parts.append(
+                f"unknown key {key!r} in {spec!r}{hint}; "
+                f"valid keys: {', '.join(valid)}"
+            )
+        elif loc:
+            parts.append(f"{loc}: {error['msg']}")
+        else:
+            parts.append(error["msg"])
+    return f"invalid op config for {spec!r}: " + "; ".join(parts)
+
+
+def _resolve_config(
+    registry: OpRegistry, ref: OpRef, spec: str, raw: dict[str, Any]
+) -> OpStep:
+    """Load the op class, validate ``raw`` against its config, build the step."""
+    from neurogen.data.preprocess.steps import OpStep
+
+    try:
+        cls = registry.load_class(ref)
+    except ValueError as exc:
+        raise _bad(str(exc)) from None
+    config_cls = getattr(cls, "config", None)
+    if not (isinstance(config_cls, type) and issubclass(config_cls, BaseModel)):
+        raise _bad(
+            f"preprocess op {ref.name!r} ({ref.module}.{ref.cls}) does not "
+            "declare a pydantic BaseModel 'config'"
+        )
+    try:
+        config = config_cls.model_validate(raw)
+    except ValidationError as exc:
+        raise _bad(_format_validation_error(exc, config_cls, spec)) from None
+    return OpStep(
+        op=ref.name,
+        module=ref.module,
+        cls=ref.cls,
+        config=config.model_dump(mode="json"),
+    )
 
 
 def _parse_ops(
     ops: list[str],
     *,
+    registry: OpRegistry | None = None,
     lowercase: list[bool] | None = None,
     trim_min_chars: list[int] | None = None,
     trim_max_sigma: list[float] | None = None,
@@ -229,19 +226,14 @@ def _parse_ops(
     drop_quality: list[bool] | None = None,
     tokeniser_kwargs: list[str] | None = None,
     embedder_kwargs: list[str] | None = None,
-) -> tuple[PipelineStep, ...]:
-    """Parse ordered op specs and param accumulators into pipeline steps.
+) -> tuple[OpStep, ...]:
+    """Parse ordered op specs and param accumulators into op steps.
 
-    Raises :class:`typer.BadParameter` on any validation error.
+    Op names resolve through ``registry`` (builtin-only when omitted). Raises
+    :class:`typer.BadParameter` on any validation error.
     """
-    from neurogen.data.preprocess.steps import (
-        ByteEncodingStep,
-        CleanStep,
-        DropNaStep,
-        EmbedStep,
-        LengthTrim,
-        TokeniseStep,
-    )
+    if registry is None:
+        registry = build_op_registry(None)
 
     lowercase = lowercase or []
     trim_min_chars = trim_min_chars or []
@@ -262,84 +254,79 @@ def _parse_ops(
     merged_tokeniser_kwargs = _merge_kwargs(tokeniser_kwargs, "--tokeniser-kwargs")
     merged_embedder_kwargs = _merge_kwargs(embedder_kwargs, "--embedder-kwargs")
 
-    steps: list[PipelineStep] = []
+    steps: list[OpStep] = []
     clean_count = 0
+    has_tokenise = False
+    has_embed = False
 
-    def _take(values: list[Any], default: Any, i: int) -> Any:
+    def _take(values: list[Any], i: int) -> tuple[bool, Any]:
         if i < len(values):
-            return values[i]
-        return default
+            return True, values[i]
+        return False, None
 
     for spec in ops:
         if ":" not in spec:
-            raise _bad(f"malformed op spec {spec!r}: expected '<kind>:<colspec>'")
-        kind, _, body = spec.partition(":")
-        if kind not in _KINDS:
-            raise _bad(
-                f"unknown op kind {kind!r} in {spec!r}; expected one of {sorted(_KINDS)}"
-            )
+            raise _bad(f"malformed op spec {spec!r}: expected '<op>:<colspec>'")
+        name, _, body = spec.partition(":")
+        name = name.strip()
         if not body.strip():
             raise _bad(f"malformed op spec {spec!r}: empty column specification")
 
-        cols, options = _parse_op_tokens(kind, spec, body)
-        if kind == "clean" and len(cols) > 1:
-            raise _bad(
-                f"clean op takes exactly one column, got {len(cols)} in {spec!r}; "
-                "use one clean op per column"
-            )
+        cols, raw = _parse_op_tokens(spec, body)
+        config: dict[str, Any] = {}
+        if cols:
+            config["cols"] = cols
+        config.update(raw)
 
-        if kind == "clean":
+        try:
+            ref = registry.resolve(name)
+        except ValueError as exc:
+            raise _bad(str(exc)) from None
+
+        if ref.name == "clean":
             i = clean_count
             clean_count += 1
-            min_chars = _take(trim_min_chars, None, i)
-            max_sigma = _take(trim_max_sigma, None, i)
-            if min_chars is not None or max_sigma is not None:
-                trim = LengthTrim(min_chars=min_chars, max_sigma=max_sigma)
-            else:
-                trim = None
-            steps.append(
-                CleanStep(
-                    col=cols[0],
-                    lowercase=_take(lowercase, False, i),
-                    drop_quality=_take(drop_quality, True, i),
-                    lang_policy=_take(lang_policy, "mark", i),
-                    trim=trim,
-                    require_terminal_period=_take(
-                        require_terminal_period, False, i
-                    ),
-                )
-            )
-        elif kind == "tokenise":
-            steps.append(
-                TokeniseStep(
-                    cols=tuple(cols),
-                    tokeniser=_canonical_tokeniser_key(
-                        options.get("tokeniser", _DEFAULT_TOKENISER)
-                    ),
-                    suffix=options.get("suffix"),
-                    tokeniser_kwargs=dict(merged_tokeniser_kwargs),
-                )
-            )
-        elif kind == "embed":
-            steps.append(
-                EmbedStep(
-                    cols=tuple(cols),
-                    embedder_key=_canonical_embedder_key(
-                        options.get("embedder", _DEFAULT_EMBEDDER_KEY)
-                    ),
-                    embedder_kwargs=dict(merged_embedder_kwargs),
-                    suffix=options.get("suffix"),
-                )
-            )
-        elif kind == "byte-encoding":
-            steps.append(ByteEncodingStep(cols=tuple(cols), suffix=options.get("suffix")))
-        else:  # dropna
-            steps.append(DropNaStep(cols=tuple(cols)))
+            for key, values in (
+                ("lowercase", lowercase),
+                ("drop_quality", drop_quality),
+                ("lang_policy", lang_policy),
+                ("require_terminal_period", require_terminal_period),
+            ):
+                supplied, value = _take(values, i)
+                if supplied:
+                    config[key] = value
+            min_supplied, min_chars = _take(trim_min_chars, i)
+            sigma_supplied, max_sigma = _take(trim_max_sigma, i)
+            if min_supplied or sigma_supplied:
+                trim = dict(config.get("trim") or {})
+                if min_supplied:
+                    trim["min_chars"] = min_chars
+                if sigma_supplied:
+                    trim["max_sigma"] = max_sigma
+                config["trim"] = trim
+        elif ref.name == "tokenise":
+            has_tokenise = True
+            if merged_tokeniser_kwargs:
+                inline = config.get("tokeniser_kwargs")
+                config["tokeniser_kwargs"] = {
+                    **(inline if isinstance(inline, dict) else {}),
+                    **merged_tokeniser_kwargs,
+                }
+        elif ref.name == "embed":
+            has_embed = True
+            if merged_embedder_kwargs:
+                inline = config.get("embedder_kwargs")
+                config["embedder_kwargs"] = {
+                    **(inline if isinstance(inline, dict) else {}),
+                    **merged_embedder_kwargs,
+                }
+
+        steps.append(_resolve_config(registry, ref, spec, config))
 
     # Post-walk validations.
     extras = [
-        (name, len(values))
-        for name, values in (
+        (flag, len(values))
+        for flag, values in (
             ("--lowercase", lowercase),
             ("--trim-min-chars", trim_min_chars),
             ("--trim-max-sigma", trim_max_sigma),
@@ -350,13 +337,13 @@ def _parse_ops(
         if len(values) > clean_count
     ]
     if extras:
-        name, n = extras[0]
-        raise _bad(f"{name} given {n} times but only {clean_count} clean op(s)")
+        flag, n = extras[0]
+        raise _bad(f"{flag} given {n} times but only {clean_count} clean op(s)")
 
     if clean_count == 0:
         supplied_clean_params = [
-            (name, values)
-            for name, values in (
+            (flag, values)
+            for flag, values in (
                 ("--lowercase", lowercase),
                 ("--trim-min-chars", trim_min_chars),
                 ("--trim-max-sigma", trim_max_sigma),
@@ -367,12 +354,12 @@ def _parse_ops(
             if values
         ]
         if supplied_clean_params:
-            names = ", ".join(n for n, _ in supplied_clean_params)
+            names = ", ".join(flag for flag, _ in supplied_clean_params)
             raise _bad(f"{names} supplied before any clean op")
 
-    if tokeniser_kwargs and not any(isinstance(s, TokeniseStep) for s in steps):
+    if tokeniser_kwargs and not has_tokenise:
         raise _bad("--tokeniser-kwargs supplied but no tokenise op given")
-    if embedder_kwargs and not any(isinstance(s, EmbedStep) for s in steps):
+    if embedder_kwargs and not has_embed:
         raise _bad("--embedder-kwargs supplied but no embed op given")
 
     return tuple(steps)
