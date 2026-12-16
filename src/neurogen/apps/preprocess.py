@@ -17,6 +17,7 @@ from neurogen.apps.source_options import (
 )
 from neurogen.config.env import load_env_for_ctx
 from neurogen.apps.preprocess_ops import _parse_ops
+from neurogen.data.preprocess.discovery import build_op_registry
 from neurogen.utils.logging import setup_logger
 
 if TYPE_CHECKING:
@@ -132,13 +133,14 @@ def main(
         [],
         "--op",
         help=(
-            'Pipeline op as "<kind>:<token>[,<token>...]", where a token is a '
-            'bare column or key=value. Kinds: clean, dropna, tokenise, embed, '
-            "byte-encoding. Keys: col (all kinds, same as a bare column), "
-            "suffix (tokenise/embed/byte-encoding; output becomes "
-            "<col><suffix>), tokeniser (tokenise), embedder (embed). "
-            'Repeatable; steps run in the order given. E.g. '
-            '--op "tokenise:text,suffix=_tok,tokeniser=whitespace".'
+            'Pipeline op as "<op>:<token>[,<token>...]", where a token is a '
+            'bare column or key=value. Builtin ops: clean, dropna, tokenise, '
+            "embed, byte-encoding. Project ops are discovered under "
+            "<package>/preprocess from @preprocess_op(\"name\") decorators. "
+            "Keys: col (same as a bare column) plus any field of the op's "
+            "config, e.g. suffix (output becomes <col><suffix>), tokeniser "
+            '(tokenise), embedder (embed). Repeatable; steps run in the order '
+            'given. E.g. --op "tokenise:text,suffix=_tok,tokeniser=whitespace".'
         ),
     ),
     lowercase: list[bool] = typer.Option(
@@ -371,8 +373,16 @@ def main(
         source_volume=source_volume,
     )
 
+    root_obj = ctx.find_root().obj
+    project = root_obj.get("project") if isinstance(root_obj, dict) else None
+    try:
+        registry = build_op_registry(project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
     steps = _parse_ops(
         ops,
+        registry=registry,
         lowercase=lowercase,
         trim_min_chars=trim_min_chars,
         trim_max_sigma=trim_max_sigma,

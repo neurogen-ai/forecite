@@ -123,6 +123,11 @@ def discover_project_ops(project: Project) -> list[OpRef]:
     return refs
 
 
-def build_op_registry(project: Project) -> OpRegistry:
-    """Merge builtin ops with ops discovered from ``project``."""
+def build_op_registry(project: Project | None) -> OpRegistry:
+    """Merge builtin ops with ops discovered from ``project``.
+
+    ``project=None`` yields a builtin-only registry.
+    """
+    if project is None:
+        return OpRegistry(BUILTIN_OPS)
     return OpRegistry((*BUILTIN_OPS, *discover_project_ops(project)))
