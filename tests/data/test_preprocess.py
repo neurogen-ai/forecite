@@ -44,6 +44,7 @@ from neurogen.data.preprocess.steps import (
     OpStep,
     PipelineStep,
     TokeniseStep,
+    legacy_step_to_op_step,
     step_from_dict,
     step_to_dict,
 )
@@ -798,6 +799,40 @@ class TestJobSerialisation:
         )
         restored = PreprocessJob.from_dict(job.to_dict())
         assert restored.steps == job.steps
+
+    def test_from_dict_normalises_legacy_tagged_step(
+        self, sources: tuple[LocalDataSource, LocalDataSource]
+    ) -> None:
+        """A serialised legacy step dict becomes the equivalent OpStep."""
+        origin, destination = sources
+        job = PreprocessJob.from_dict(
+            {
+                "origin": origin,
+                "destination": destination,
+                "steps": [
+                    {"tag": "clean", "col": "text", "trim": {"min_chars": 5}}
+                ],
+            }
+        )
+        assert job.steps == (
+            OpStep(
+                op="clean",
+                module="neurogen.data.preprocess.clean",
+                cls="CleanOp",
+                config={
+                    "cols": ["text"],
+                    "lowercase": False,
+                    "drop_quality": True,
+                    "lang_policy": "mark",
+                    "require_terminal_period": False,
+                    "trim": {"min_chars": 5, "max_sigma": None},
+                },
+            ),
+        )
+
+    def test_legacy_step_to_op_step_rejects_unknown_type(self) -> None:
+        with pytest.raises(TypeError, match="cannot map int to an op step"):
+            legacy_step_to_op_step(1)  # type: ignore[arg-type]
 
 
 # ------------------------------------------------------------- op steps

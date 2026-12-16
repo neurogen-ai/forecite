@@ -17,6 +17,7 @@ import polars as pl
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from neurogen.apps.preprocess_ops import _parse_ops
 from neurogen.data.preprocess.discovery import (
     BUILTIN_OPS,
     build_op_registry,
@@ -28,7 +29,12 @@ from neurogen.data.preprocess.ops import (
     load_op,
     preprocess_op,
 )
+from neurogen.data.preprocess.pipeline import (
+    PreprocessJob,
+    run_preprocess_pipeline,
+)
 from neurogen.data.preprocess.steps import OpStep
+from neurogen.data.sources.local import LocalDataSource
 from neurogen.project import Project
 
 # ------------------------------------------------------------ decorator
@@ -531,3 +537,69 @@ def test_load_op_rejects_decorator_name_mismatch(
             )
     finally:
         sys.modules.pop(module_name, None)
+
+
+# --------------------------------------------------- project op end to end
+
+_PROJECT_E2E_SOURCE = '''
+import polars as pl
+from pydantic import BaseModel, ConfigDict
+
+from neurogen.data.preprocess.ops import preprocess_op
+
+
+class ShoutConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+
+
+@preprocess_op("shout")
+class ShoutOp:
+    config = ShoutConfig
+
+    def __init__(self, config: ShoutConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+        del ctx
+        return lf.with_columns(
+            [pl.col(col).str.to_uppercase() for col in self.config.cols]
+        )
+'''
+
+
+class _NoopRuntime:
+    supported_source_backends: set[str] = {"local"}
+
+
+def test_project_op_runs_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discover a project op, parse it, and execute it through a job."""
+    project = _make_project(tmp_path, "e2epkg", {"shout.py": _PROJECT_E2E_SOURCE})
+    (tmp_path / "e2epkg" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        registry = build_op_registry(project)
+        steps = _parse_ops(["shout:text"], registry=registry)
+        assert [step.op for step in steps] == ["shout"]
+
+        base_dir = tmp_path / "data"
+        origin_dir = base_dir / "src"
+        origin_dir.mkdir(parents=True)
+        pl.DataFrame({"text": ["hello", "world"]}).write_parquet(
+            origin_dir / "part_0.parquet"
+        )
+        job = PreprocessJob(
+            origin=LocalDataSource(base_dir=base_dir, name="src"),
+            destination=LocalDataSource(base_dir=base_dir, name="dst"),
+            steps=steps,
+        )
+        result = run_preprocess_pipeline(job, _NoopRuntime())  # type: ignore[arg-type]
+
+        files = sorted(result.resolve_output().glob("*.parquet"))
+        assert files, f"no parquet output in {result.resolve_output()}"
+        assert pl.read_parquet(files)["text"].to_list() == ["HELLO", "WORLD"]
+    finally:
+        sys.modules.pop("e2epkg.preprocess.shout", None)
