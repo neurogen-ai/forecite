@@ -614,7 +614,10 @@ def run_preprocess_remote(job: PreprocessJob) -> DataSource:
     assert_container_version(job.neurogen_version)
     logger.debug(
         "run_preprocess_remote: step tags=%r",
-        [getattr(s, "tag", type(s).__name__) for s in job.steps],
+        [
+            getattr(s, "op", getattr(s, "tag", type(s).__name__))
+            for s in job.steps
+        ],
     )
     from neurogen.data.preprocess.pipeline import run_preprocess_pipeline
 
