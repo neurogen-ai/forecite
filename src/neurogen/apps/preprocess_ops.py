@@ -151,6 +151,11 @@ def _parse_op_tokens(spec: str, body: str) -> tuple[list[str], dict[str, Any]]:
         if key == "col":
             cols.append(value)
             continue
+        if key == "cols":
+            raise _bad(
+                f"'cols' is not a valid key in op {spec!r}; give columns as "
+                "bare names or col=..."
+            )
         if key in fields:
             raise _bad(f"duplicate key {key!r} in op {spec!r}")
         fields[key] = _parse_kwarg_value(value, spec)
@@ -285,6 +290,12 @@ def _parse_ops(
             ref = registry.resolve(name)
         except ValueError as exc:
             raise _bad(str(exc)) from None
+
+        if ref.name == "clean" and len(cols) > 1:
+            raise _bad(
+                f"clean op takes exactly one column, got {len(cols)} in "
+                f"{spec!r}; use one clean op per column"
+            )
 
         if ref.name == "clean":
             i = clean_count

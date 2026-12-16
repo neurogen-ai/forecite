@@ -358,8 +358,14 @@ def test_parse_ops_configs_are_json_safe() -> None:
         pytest.param(
             ["clean:title,abstract"],
             {},
-            "clean requires exactly one column",
+            "clean op takes exactly one column, got 2.*use one clean op per column",
             id="clean-multi-column",
+        ),
+        pytest.param(
+            ["tokenise:text,cols=title"],
+            {},
+            "'cols' is not a valid key.*col=\\.\\.\\.",
+            id="cols-key",
         ),
         pytest.param(
             ["tokenise:text,sufix=_tok"],
@@ -749,6 +755,48 @@ def test_cli_unknown_config_key_is_bad_parameter(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert "did you mean 'suffix'" in _plain_output(result.output)
+    assert "Traceback" not in result.output
+
+
+def test_cli_clean_with_multiple_columns_is_bad_parameter(
+    tmp_path: Path,
+) -> None:
+    """A multi-column clean op points at one clean op per column."""
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "clean:text,language",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    output = _plain_output(result.output)
+    assert "use one clean op per column" in output
+    assert "Traceback" not in result.output
+
+
+def test_cli_cols_key_is_bad_parameter(tmp_path: Path) -> None:
+    """``cols=`` is rejected with a hint to use bare names or col=."""
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "tokenise:text,cols=title",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    output = _plain_output(result.output)
+    assert "bare names or col=..." in output
     assert "Traceback" not in result.output
 
 
