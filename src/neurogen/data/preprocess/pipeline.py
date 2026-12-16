@@ -20,31 +20,18 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from collections.abc import Callable
-
-from neurogen.data.preprocess.clean import run_clean
-from neurogen.data.preprocess.embed_dtype import polars_dtype_for_shape
-from neurogen.data.preprocess.embed_registry import embedder_config
-from neurogen.data.preprocess.model_ref import parse_model_ref
+from neurogen.data.preprocess.ops import load_op
 from neurogen.data.preprocess.steps import (
-    BYTES_SUFFIX,
-    EMBED_SUFFIX,
-    TOKEN_SUFFIX,
-    ByteEncodingStep,
-    CleanStep,
-    DropNaStep,
-    EmbedStep,
-    PipelineStep,
+    OpStep,
     StepContext,
-    TokeniseStep,
+    legacy_step_to_op_step,
     step_from_dict,
     step_to_dict,
 )
-from neurogen.data.preprocess.tokenise import main as tokenise_step
 from neurogen.data.sources.base import DataSource
 from neurogen.utils.logging import setup_logger
 if TYPE_CHECKING:
-    from neurogen.runtime.base import Runtime, TextEmbedder
+    from neurogen.runtime.base import Runtime
 
 logger = getLogger(__name__)
 _ = setup_logger(logger)
@@ -61,7 +48,7 @@ class PreprocessJob:
 
     origin: DataSource
     destination: DataSource
-    steps: tuple[PipelineStep, ...] = ()
+    steps: tuple[OpStep, ...] = ()
     n_partitions: int = 0
     rows_per_part: int = 0
     compression_level: int = 1
@@ -81,6 +68,18 @@ class PreprocessJob:
     # a mismatch (runtime.modal_env.assert_container_version).
     neurogen_version: str = ""
 
+    def __post_init__(self) -> None:
+        """Normalise legacy step dataclasses to op steps.
+
+        Keeps direct Python callers and old serialised jobs working; the
+        ``steps`` tuple is always ``OpStep`` after construction.
+        """
+        normalised = tuple(
+            step if isinstance(step, OpStep) else legacy_step_to_op_step(step)
+            for step in self.steps
+        )
+        object.__setattr__(self, "steps", normalised)
+
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible dict; DataSource fields stay as objects."""
         out: dict[str, Any] = {
@@ -95,104 +94,6 @@ class PreprocessJob:
         kwargs = {k: v for k, v in d.items() if k != "steps"}
         steps = tuple(step_from_dict(s) for s in d.get("steps", ()))
         return cls(steps=steps, **kwargs)
-
-
-def _run_drop_na(
-    lf: pl.LazyFrame,
-    step: DropNaStep,
-    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
-) -> pl.LazyFrame:
-    del ctx
-    return lf.drop_nulls(subset=list(step.cols))
-
-
-def _run_tokenise(
-    lf: pl.LazyFrame,
-    step: TokeniseStep,
-    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
-) -> pl.LazyFrame:
-    del ctx
-    return tokenise_step(
-        lf=lf,
-        tokeniser_path=step.tokeniser,
-        columns=list(step.cols),
-        suffix=step.suffix or TOKEN_SUFFIX,
-        tokeniser_kwargs=step.tokeniser_kwargs,
-    )
-
-
-def _run_embed(
-    lf: pl.LazyFrame,
-    step: EmbedStep,
-    ctx: StepContext,
-) -> pl.LazyFrame:
-    ref = parse_model_ref(step.embedder_key)
-    embedder = ctx.embedder
-    assert embedder is not None  # guaranteed by StepContext construction
-
-    # BOS/EOS wrapping is an HF preprocessing convention carried by the
-    # metadata registry; other schemes tokenise inside their own embedder.
-    if ref.scheme == "hf":
-        spec = embedder_config(step.embedder_key)
-        bos_token, eos_token = spec.bos_token, spec.eos_token
-    else:
-        bos_token, eos_token = "", ""
-
-    dtype = polars_dtype_for_shape(embedder.output_shape)
-
-    def embed_batch(series: pl.Series) -> pl.Series:
-        texts = [t if isinstance(t, str) else "" for t in series.to_list()]
-        vectors = embedder.encode(texts)
-        return pl.Series(vectors, dtype=dtype)
-
-    frame = lf.drop_nulls(step.cols)
-    if bos_token or eos_token:
-        frame = frame.with_columns(
-            [
-                (
-                    pl.lit(bos_token) + pl.col(col) + pl.lit(eos_token)
-                ).alias(col)
-                for col in step.cols
-            ]
-        )
-    return frame.with_columns([
-        pl.col(col)
-        .map_batches(embed_batch, return_dtype=dtype)
-        .alias(f"{col}{step.suffix or EMBED_SUFFIX}") for col in step.cols
-    ])
-
-
-def _run_byte_encoding(
-    lf: pl.LazyFrame,
-    step: ByteEncodingStep,
-    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
-) -> pl.LazyFrame:
-    del ctx
-    schema = lf.collect_schema()
-    exprs: list[pl.Expr] = []
-    for col in step.cols:
-        dtype = schema[col]
-        if dtype == pl.Binary:
-            expr = pl.col(col)
-        elif dtype == pl.String:
-            # Polars' ``str.encode`` only does hex/base64; a Binary cast is
-            # the native UTF-8 bytes reinterpretation.
-            expr = pl.col(col).cast(pl.Binary)
-        else:
-            # Canonical text bytes for every other scalar dtype. Nested
-            # types have no native String cast and surface a Polars error.
-            expr = pl.col(col).cast(pl.String).cast(pl.Binary)
-        exprs.append(expr.alias(f"{col}{step.suffix or BYTES_SUFFIX}"))
-    return lf.with_columns(exprs)
-
-
-HANDLERS: dict[type[PipelineStep], Callable[..., pl.LazyFrame]] = {
-    CleanStep: run_clean,
-    DropNaStep: _run_drop_na,
-    TokeniseStep: _run_tokenise,
-    EmbedStep: _run_embed,
-    ByteEncodingStep: _run_byte_encoding,
-}
 
 
 def _measure_lf(lf: pl.LazyFrame, run: bool = False) -> float:
@@ -311,12 +212,8 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     if job.dry_run:
         lf_whole = lf_whole.slice(0, 500)
 
-    embed_step = next((s for s in job.steps if isinstance(s, EmbedStep)), None)
-    embedder_instance: TextEmbedder | None = None
-    if embed_step is not None:
-        embedder_instance = runtime.get_embedder(
-            key=embed_step.embedder_key, **embed_step.embedder_kwargs
-        )
+    embed_steps = [s for s in job.steps if s.op == "embed"]
+    embedder_cache: dict[tuple[str, str], Any] = {}
 
     for i in range(n_partitions):
         logger.debug(f'Beggining part {i}')
@@ -333,12 +230,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
 
         ctx = StepContext(
             runtime=runtime,
-            embedder=embedder_instance,
             partition_index=i,
             logger=logger,
+            embedder_cache=embedder_cache,
         )
         for step in job.steps:
-            lf = HANDLERS[type(step)](lf, step, ctx)
+            lf = load_op(step).process(lf, ctx)
 
         if job.dry_run:
             print(lf.collect())
@@ -357,9 +254,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
 
     metadata: dict[str, Any] = {k: str(v) for k, v in job.params.items()}
     metadata["runtime"] = job.runtime_name
-    if embed_step is not None:
-        metadata["embedder"] = embed_step.embedder_key
-        metadata["embedder_kwargs"] = embed_step.embedder_kwargs
+    if embed_steps:
+        first_embed = embed_steps[0]
+        metadata["embedder"] = first_embed.config["embedder"]
+        metadata["embedder_kwargs"] = first_embed.config.get(
+            "embedder_kwargs", {}
+        )
     with open(destination_path / "metadata.json", "w") as f:
         json.dump(metadata, f)
 

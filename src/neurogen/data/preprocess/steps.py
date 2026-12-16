@@ -33,6 +33,7 @@ __all__ = [
     "PipelineStep",
     "StepContext",
     "TokeniseStep",
+    "legacy_step_to_op_step",
     "step_from_dict",
     "step_to_dict",
 ]
@@ -119,7 +120,6 @@ class StepContext:
     """
 
     runtime: Any  # Runtime protocol from src/runtime/base.py when typed
-    embedder: Any
     partition_index: int
     logger: logging.Logger
     embedder_cache: dict[tuple[str, str], Any] = field(
@@ -134,6 +134,80 @@ class StepContext:
                 key=key, **kwargs
             )
         return self.embedder_cache[cache_key]
+
+
+def _clean_config(step: CleanStep) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "cols": [step.col],
+        "lowercase": step.lowercase,
+        "drop_quality": step.drop_quality,
+        "lang_policy": step.lang_policy,
+        "require_terminal_period": step.require_terminal_period,
+    }
+    if step.trim is not None:
+        config["trim"] = {
+            "min_chars": step.trim.min_chars,
+            "max_sigma": step.trim.max_sigma,
+        }
+    return config
+
+
+def legacy_step_to_op_step(step: PipelineStep) -> OpStep:
+    """Map a legacy step dataclass to its builtin op reference and config.
+
+    Temporary compatibility bridge for direct Python callers and serialised
+    jobs written before the op protocol; new code should build
+    :class:`OpStep` directly.
+    """
+    if isinstance(step, CleanStep):
+        return OpStep(
+            op="clean",
+            module="neurogen.data.preprocess.clean",
+            cls="CleanOp",
+            config=_clean_config(step),
+        )
+    if isinstance(step, DropNaStep):
+        return OpStep(
+            op="dropna",
+            module="neurogen.data.preprocess.dropna",
+            cls="DropNaOp",
+            config={"cols": list(step.cols)},
+        )
+    if isinstance(step, TokeniseStep):
+        return OpStep(
+            op="tokenise",
+            module="neurogen.data.preprocess.tokenise",
+            cls="TokeniseOp",
+            config={
+                "cols": list(step.cols),
+                "tokeniser": step.tokeniser,
+                "suffix": step.suffix,
+                "tokeniser_kwargs": dict(step.tokeniser_kwargs),
+            },
+        )
+    if isinstance(step, EmbedStep):
+        return OpStep(
+            op="embed",
+            module="neurogen.data.preprocess.embed",
+            cls="EmbedOp",
+            config={
+                "cols": list(step.cols),
+                "embedder": step.embedder_key,
+                "embedder_kwargs": dict(step.embedder_kwargs),
+                "suffix": step.suffix,
+            },
+        )
+    if isinstance(step, ByteEncodingStep):
+        return OpStep(
+            op="byte-encoding",
+            module="neurogen.data.preprocess.byte_encoding",
+            cls="ByteEncodingOp",
+            config={"cols": list(step.cols), "suffix": step.suffix},
+        )
+    raise TypeError(
+        f"cannot map {type(step).__name__} to an op step; expected one of "
+        "CleanStep, DropNaStep, TokeniseStep, EmbedStep, ByteEncodingStep"
+    )
 
 
 def step_to_dict(step: PipelineStep | OpStep) -> dict[str, Any]:
