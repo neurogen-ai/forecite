@@ -7,6 +7,7 @@ operations, plus serialisation helpers. No consumer logic lives here.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Literal, Union, cast, get_origin, get_type_hints
@@ -28,6 +29,7 @@ __all__ = [
     "DropNaStep",
     "EmbedStep",
     "LengthTrim",
+    "OpStep",
     "PipelineStep",
     "StepContext",
     "TokeniseStep",
@@ -90,10 +92,23 @@ PipelineStep = Union[
     CleanStep, TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep
 ]
 
-_STEP_TYPES: dict[str, type[PipelineStep]] = {
+
+@dataclass(frozen=True, kw_only=True)
+class OpStep:
+    """Generic step referencing an op by module, class and config."""
+
+    tag: Literal["op"] = "op"
+    op: str
+    module: str
+    cls: str
+    config: dict[str, Any] = field(default_factory=dict)
+
+
+_STEP_TYPES: dict[str, type[Any]] = {
     s.tag: s  # type: ignore[attr-defined]
     for s in PipelineStep.__args__  # type: ignore[attr-defined]
 }
+_STEP_TYPES[OpStep.tag] = OpStep
 
 
 @dataclass
@@ -107,14 +122,26 @@ class StepContext:
     embedder: Any
     partition_index: int
     logger: logging.Logger
+    embedder_cache: dict[tuple[str, str], Any] = field(
+        default_factory=dict, repr=False
+    )
+
+    def get_embedder(self, key: str, **kwargs: Any) -> Any:
+        """Return a cached embedder for ``key`` and ``kwargs``."""
+        cache_key = (key, json.dumps(kwargs, sort_keys=True, default=str))
+        if cache_key not in self.embedder_cache:
+            self.embedder_cache[cache_key] = self.runtime.get_embedder(
+                key=key, **kwargs
+            )
+        return self.embedder_cache[cache_key]
 
 
-def step_to_dict(step: PipelineStep) -> dict[str, Any]:
+def step_to_dict(step: PipelineStep | OpStep) -> dict[str, Any]:
     """Serialise a step to a JSON-compatible dict (tag included)."""
     return asdict(step)
 
 
-def _coerce(name: str, cls: type[PipelineStep], value: Any) -> Any:
+def _coerce(name: str, cls: type[Any], value: Any) -> Any:
     """Reconstruct nested dataclass fields (e.g. CleanStep.trim) from dicts."""
     typ = get_type_hints(cls)[name]
     if get_origin(typ) is tuple and isinstance(value, list):
@@ -126,7 +153,7 @@ def _coerce(name: str, cls: type[PipelineStep], value: Any) -> Any:
     return value
 
 
-def step_from_dict(d: dict[str, Any]) -> PipelineStep:
+def step_from_dict(d: dict[str, Any]) -> PipelineStep | OpStep:
     """Reconstruct a step from its dict form, dispatching on ``tag``."""
     try:
         tag = d["tag"]

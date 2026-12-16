@@ -1,4 +1,9 @@
 from .clean import run_clean
+from .discovery import (
+    BUILTIN_OPS,
+    build_op_registry,
+    discover_project_ops,
+)
 from .embed import (
     SelectedOutputEmbedder,
     TextEmbedder,
@@ -16,11 +21,19 @@ from .model_ref import (
     validate_model_name,
 )
 from .models import MODEL_REGISTRY, ModelSpec, ModelStore, register_model
+from .ops import (
+    OpRef,
+    OpRegistry,
+    PreprocessOp,
+    load_op,
+    preprocess_op,
+)
 from .steps import (
     ByteEncodingStep,
     CleanStep,
     DropNaStep,
     EmbedStep,
+    OpStep,
     PipelineStep,
     StepContext,
     TokeniseStep,
@@ -30,6 +43,7 @@ from .steps import (
 
 __all__ = [
     "BANNED_NAME_CHARS",
+    "BUILTIN_OPS",
     "DEFAULT_SCHEME",
     "SCHEMES",
     "ByteEncodingStep",
@@ -41,15 +55,23 @@ __all__ = [
     "ModelRef",
     "ModelSpec",
     "ModelStore",
+    "OpRef",
+    "OpRegistry",
+    "OpStep",
     "PipelineStep",
+    "PreprocessOp",
     "SelectedOutputEmbedder",
     "StepContext",
     "TextEmbedder",
     "TokeniseStep",
     "available_embedders",
+    "build_op_registry",
+    "discover_project_ops",
     "embedder_config",
     "get_embedder",
+    "load_op",
     "parse_model_ref",
+    "preprocess_op",
     "register_embedder",
     "register_model",
     "run_clean",
