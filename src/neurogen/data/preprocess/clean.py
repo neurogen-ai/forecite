@@ -1,13 +1,18 @@
-"""Clean step handler (plan 2.1 T1b).
+"""Clean op (plan 2.1 T1b) and legacy ``run_clean`` compatibility wrapper.
 
-Operates from explicit flags via :class:`data.preprocess.steps.CleanStep`.
-LazyFrame-in / LazyFrame-out; the only collect is the per-column length
-statistics needed by ``LengthTrim.max_sigma``, matching previous behaviour.
+Operates from explicit flags via :class:`CleanConfig` (op protocol) or
+:class:`data.preprocess.steps.CleanStep` (legacy handler). LazyFrame-in /
+LazyFrame-out; the only collect is the per-column length statistics needed by
+``LengthTrim.max_sigma``, matching previous behaviour.
 """
 
-import polars as pl
+from typing import Literal
 
-from neurogen.data.preprocess.steps import CleanStep, LengthTrim, StepContext
+import polars as pl
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from neurogen.data.preprocess.ops import preprocess_op
+from neurogen.data.preprocess.steps import CleanStep, StepContext
 
 EXCLUDE_QUALITY = [
     "keywords:",
@@ -152,7 +157,45 @@ EXCLUDE_LANG = [
     "ß",
 ]
 
-__all__ = ["EXCLUDE_LANG", "EXCLUDE_QUALITY", "run_clean"]
+__all__ = [
+    "EXCLUDE_LANG",
+    "EXCLUDE_QUALITY",
+    "CleanConfig",
+    "CleanOp",
+    "LengthTrim",
+    "run_clean",
+]
+
+
+class LengthTrim(BaseModel):
+    """Length-based row trimming spec."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    min_chars: int | None = None  # hard minimum, replaces min_len
+    max_sigma: float | None = None  # mean + sigma * max_sigma upper cut
+
+
+class CleanConfig(BaseModel):
+    """Configuration for the clean op."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+    lowercase: bool = False
+    drop_quality: bool = True  # Filter.exclude_quality substrings -> null
+    lang_policy: Literal["mark", "drop", "off"] = "mark"
+    trim: LengthTrim | None = None
+    require_terminal_period: bool = False
+
+    @model_validator(mode="after")
+    def _exactly_one_col(self) -> "CleanConfig":
+        if len(self.cols) != 1:
+            raise ValueError(
+                f"clean requires exactly one column, got {len(self.cols)}: "
+                f"{self.cols!r}"
+            )
+        return self
 
 
 def _apply_trim(lf: pl.LazyFrame, col: str, trim: LengthTrim) -> pl.LazyFrame:
@@ -179,19 +222,14 @@ def _apply_trim(lf: pl.LazyFrame, col: str, trim: LengthTrim) -> pl.LazyFrame:
     return lf.drop(len_col)
 
 
-def run_clean(
-    lf: pl.LazyFrame,
-    step: CleanStep,
-    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
-) -> pl.LazyFrame:
-    """Apply a CleanStep to ``lf``. Lazy in, lazy out."""
-    del ctx
-    col = step.col
+def _apply_clean(lf: pl.LazyFrame, config: CleanConfig) -> pl.LazyFrame:
+    """Apply a clean config to ``lf``. Lazy in, lazy out."""
+    col = config.cols[0]
 
-    if step.lowercase:
+    if config.lowercase:
         lf = lf.with_columns(pl.col(col).str.to_lowercase().alias(col))
 
-    if step.drop_quality:
+    if config.drop_quality:
         lf = lf.with_columns(
             pl.when(pl.col(col).str.contains_any(EXCLUDE_QUALITY))
             .then(pl.lit(None, dtype=lf.schema[col]))
@@ -199,20 +237,61 @@ def run_clean(
             .alias(col)
         )
 
-    if step.lang_policy == "mark":
+    if config.lang_policy == "mark":
         lf = lf.with_columns(
             pl.when(pl.col(col).str.contains_any(EXCLUDE_LANG))
             .then(pl.lit("unknown", dtype=lf.schema["language"]))
             .otherwise(pl.col("language"))
             .alias("language")
         )
-    elif step.lang_policy == "drop":
+    elif config.lang_policy == "drop":
         lf = lf.filter(~pl.col(col).str.contains_any(EXCLUDE_LANG))
 
-    if step.trim is not None:
-        lf = _apply_trim(lf, col, step.trim)
+    if config.trim is not None:
+        lf = _apply_trim(lf, col, config.trim)
 
-    if step.require_terminal_period:
+    if config.require_terminal_period:
         lf = lf.filter(pl.col(col).str.ends_with("."))
 
     return lf
+
+
+@preprocess_op("clean")
+class CleanOp:
+    """Clean text: lowercase, quality/language filters, and length/period trims."""
+
+    config = CleanConfig
+
+    def __init__(self, config: CleanConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx: StepContext) -> pl.LazyFrame:
+        del ctx
+        return _apply_clean(lf, self.config)
+
+
+def run_clean(
+    lf: pl.LazyFrame,
+    step: CleanStep,
+    ctx: StepContext | None = None,  # noqa: ARG001 — uniform handler signature
+) -> pl.LazyFrame:
+    """Apply a legacy ``CleanStep`` to ``lf``. Lazy in, lazy out.
+
+    Temporary compatibility shim: later pipeline workers migrate callers to
+    :class:`CleanOp`; new code should use the op directly.
+    """
+    del ctx
+    trim = None
+    if step.trim is not None:
+        trim = LengthTrim(
+            min_chars=step.trim.min_chars, max_sigma=step.trim.max_sigma
+        )
+    config = CleanConfig(
+        cols=(step.col,),
+        lowercase=step.lowercase,
+        drop_quality=step.drop_quality,
+        lang_policy=step.lang_policy,
+        trim=trim,
+        require_terminal_period=step.require_terminal_period,
+    )
+    return _apply_clean(lf, config)
