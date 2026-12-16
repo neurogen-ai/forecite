@@ -256,10 +256,12 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     metadata["runtime"] = job.runtime_name
     if embed_steps:
         first_embed = embed_steps[0]
-        metadata["embedder"] = first_embed.config["embedder"]
-        metadata["embedder_kwargs"] = first_embed.config.get(
-            "embedder_kwargs", {}
-        )
+        embedder = first_embed.config.get("embedder")
+        if embedder is not None:
+            metadata["embedder"] = embedder
+            metadata["embedder_kwargs"] = first_embed.config.get(
+                "embedder_kwargs", {}
+            )
     with open(destination_path / "metadata.json", "w") as f:
         json.dump(metadata, f)
 
