@@ -3,6 +3,7 @@ from .classification_tracker import ClassificationTracker
 from .heteroscadastic_regression_tracker import HSRegregressionTracker
 from .log_lrs import log_lrs
 from .metric_tracker import MetricTracker
+from .multiclass_classification_tracker import MulticlassClassificationTracker
 from .ordinal_regression_tracker import OrdinalRegressionTracker
 from .param_keys import resolve_keys
 from .params import collect_scalars, log_params_guarded, log_resolved_batch_sizes
@@ -25,6 +26,7 @@ __all__ = [
     "OrdinalRegressionTracker",
     "BinaryClassificationTracker",
     "ClassificationTracker",
+    "MulticlassClassificationTracker",
     "TextAutoencoderTracker",
     "ComparisonRow",
     "GenMode",
