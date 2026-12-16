@@ -41,6 +41,7 @@ from neurogen.data.preprocess.steps import (
     DropNaStep,
     EmbedStep,
     LengthTrim,
+    OpStep,
     PipelineStep,
     TokeniseStep,
     step_from_dict,
@@ -690,7 +691,12 @@ class TestAssignId:
 
 
 def _full_job(origin: LocalDataSource, destination: LocalDataSource) -> PreprocessJob:
-    """Fully-populated job covering all four serialisable step types."""
+    """Fully-populated job, written with legacy steps on purpose.
+
+    Constructed from the legacy step dataclasses so the compatibility bridge
+    (``PreprocessJob.__post_init__`` -> ``legacy_step_to_op_step``) is covered;
+    the job normalises them to four :class:`OpStep`s on construction.
+    """
     return PreprocessJob(
         origin=origin,
         destination=destination,
@@ -747,19 +753,38 @@ class TestJobSerialisation:
     def test_to_dict_from_dict_roundtrip_full_job(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:
-        """Secondary serialisation path; all four step types present."""
+        """Secondary serialisation path; legacy steps are normalised to ops."""
         origin, destination = sources
         job = _full_job(origin, destination)
         d = job.to_dict()
         # DataSource fields intentionally stay as objects (not JSON primitives).
         assert isinstance(d["origin"], LocalDataSource)
         tags = [s["tag"] for s in d["steps"]]
-        assert tags == ["clean", "drop_na", "tokenise", "embed"]
+        assert tags == ["op", "op", "op", "op"]
+        assert [s["op"] for s in d["steps"]] == [
+            "clean",
+            "dropna",
+            "tokenise",
+            "embed",
+        ]
+        # Every op dict carries the module/cls/config the registry resolves.
+        for step in d["steps"]:
+            assert set(step) == {"tag", "op", "module", "cls", "config"}
+            assert step["module"].startswith("neurogen.data.preprocess.")
+            assert isinstance(step["config"], dict)
+        clean, dropna, tokenise, embed = (s["config"] for s in d["steps"])
+        assert clean["cols"] == ["text"]
+        assert clean["lowercase"] is True
+        # The nested trim spec survives as plain config data, not a dataclass.
+        assert clean["trim"]["min_chars"] == 5
+        assert dropna["cols"] == ["text"]
+        assert tokenise["tokeniser"] == "tok.json"
+        assert tokenise["cols"] == ["text"]
+        assert embed["embedder"] == "stub"
+        assert embed["embedder_kwargs"] == {"batch_size": 7}
         restored = PreprocessJob.from_dict(d)
         assert restored == job
-        # Nested dataclass (LengthTrim) must be rebuilt, not stay a dict.
-        clean = next(s for s in restored.steps if isinstance(s, CleanStep))
-        assert isinstance(clean.trim, LengthTrim)
+        assert all(isinstance(s, OpStep) for s in restored.steps)
 
     def test_to_dict_from_dict_roundtrip_two_steps(
         self, sources: tuple[LocalDataSource, LocalDataSource]
@@ -773,6 +798,80 @@ class TestJobSerialisation:
         )
         restored = PreprocessJob.from_dict(job.to_dict())
         assert restored.steps == job.steps
+
+
+# ------------------------------------------------------------- op steps
+
+
+def _clean_op_step() -> OpStep:
+    return OpStep(
+        op="clean",
+        module="neurogen.data.preprocess.clean",
+        cls="CleanOp",
+        config={"cols": ["text"], "lowercase": True},
+    )
+
+
+class TestOpStep:
+    """A job built directly from ``OpStep``s executes through the registry."""
+
+    def test_clean_op_step_matches_legacy_step_end_to_end(
+        self, tmp_path: Path
+    ) -> None:
+        """OpStep config drives the op and streams exactly like the legacy step."""
+        origin = _dataset(
+            tmp_path,
+            "src",
+            _e2e_frame().with_columns(pl.col("text").str.to_uppercase()),
+        )
+
+        def run(
+            name: str, step: PipelineStep | OpStep
+        ) -> tuple[LocalDataSource, pl.DataFrame]:
+            destination = LocalDataSource(base_dir=tmp_path, name=name)
+            result = run_preprocess_pipeline(
+                PreprocessJob(
+                    origin=origin,
+                    destination=destination,
+                    steps=(step,),
+                    rows_per_part=10,
+                ),
+                _StubRuntime(),  # type: ignore[arg-type]
+            )
+            # Rows are still sunk to parquet lazily; the pipeline hands back the
+            # destination, never a collected frame.
+            assert result is destination
+            return destination, _read_output(result)
+
+        _, op_out = run("dst_op", _clean_op_step())
+        _, legacy_out = run("dst_legacy", CleanStep(col="text", lowercase=True))
+
+        assert op_out["text"].to_list() == [
+            "hello world",
+            "hi",
+            None,
+            "valid text here",
+        ]
+        assert op_out.equals(legacy_out)
+
+    def test_op_step_pickle_and_dict_roundtrip(
+        self, sources: tuple[LocalDataSource, LocalDataSource]
+    ) -> None:
+        """An OpStep survives pickle and the job dict boundary unchanged."""
+        origin, destination = sources
+        step = _clean_op_step()
+
+        assert pickle.loads(pickle.dumps(step)) == step
+        d = step_to_dict(step)
+        # The config must be plain JSON data, not a nested spec object.
+        assert json.loads(json.dumps(d)) == d
+        assert step_from_dict(d) == step
+
+        job = PreprocessJob(origin=origin, destination=destination, steps=(step,))
+        assert pickle.loads(pickle.dumps(job)) == job
+        restored = PreprocessJob.from_dict(job.to_dict())
+        assert restored == job
+        assert restored.steps == (step,)
 
 
 # ------------------------------------------------------------ step specs
