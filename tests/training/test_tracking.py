@@ -38,8 +38,8 @@ from neurogen.training.engine import Engine
 from neurogen.training.pipeline.train import compose_train_params
 from neurogen.training.tracking import (
     BinaryClassificationTracker,
-    ClassificationTracker,
     MetricTracker,
+    MulticlassClassificationTracker,
     RegregressionTracker,
     TextAutoencoderTracker,
     collect_scalars,
@@ -101,7 +101,7 @@ def logged_figures(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.mark.parametrize(
     "tracker_cls",
-    [BinaryClassificationTracker, ClassificationTracker],
+    [BinaryClassificationTracker, MulticlassClassificationTracker],
     ids=["binary", "multiclass"],
 )
 def test_store_names_exclude_probabilities(tracker_cls: type[MetricTracker]) -> None:
@@ -247,153 +247,521 @@ class TestBinaryClassificationTracker:
 
 
 # --------------------------------------------------------------------------
-# Multiclass / binary classification tracker (n_out owns the transform)
+# Multiclass classification tracker (softmax, one-vs-rest metrics)
 # --------------------------------------------------------------------------
 
 
-class TestClassificationTracker:
-    @pytest.mark.parametrize(
-        "n_out", [1, 3], ids=["binary-sigmoid", "multiclass-softmax"]
-    )
-    def test_logits_are_transformed_to_probabilities(
-        self, n_out: int, logged_figures: list[str]
-    ) -> None:
-        """``n_out`` owns the transform: sigmoid for 1, softmax over the class axis."""
-        tracker = ClassificationTracker(device=CPU, dtype=FP32, n_out=n_out)
-        torch.manual_seed(11)
-        batch = 8
-        logits = torch.randn(batch, n_out)
-        y = torch.randint(0, n_out, (batch, 1)).long()
-        _feed(tracker, "val", ids=_ids(batch), logits=logits, y=y)
+def _multiclass_fixture(
+    *, batch: int = 30, n_classes: int = 3, seed: int = 0
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Random logits with balanced class-index targets covering every class."""
+    torch.manual_seed(seed)
+    logits = torch.randn(batch, n_classes)
+    y = (torch.arange(batch) % n_classes).long().unsqueeze(-1)
+    return logits, y
 
-        tracker.calc_metrics(prefix="val", step=0)
 
-        y_flat = y.reshape(-1).numpy()
-        if n_out == 1:
-            probs = torch.sigmoid(logits)
-            expected_mae = float(
-                np.mean(np.abs(y_flat - probs.reshape(-1).numpy()))
-            )
-        else:
-            probs = torch.softmax(logits, dim=-1)
-            assert torch.allclose(probs.sum(dim=-1), torch.ones(batch))
-            expected_mae = float(
-                np.mean(
-                    np.abs(
-                        torch.nn.functional.one_hot(
-                            y.reshape(-1), num_classes=n_out
-                        ).numpy()
-                        - probs.numpy()
-                    )
-                )
-            )
-        assert _scores(tracker)["val_MAE"] == pytest.approx(expected_mae)
+def _softmax_preds(logits: torch.Tensor) -> tuple[np.ndarray, np.ndarray]:
+    probs = torch.softmax(logits.float(), dim=-1).numpy()
+    return probs, probs.argmax(axis=-1)
 
-    def test_binary_predictions_use_a_half_threshold(
-        self, logged_figures: list[str]
-    ) -> None:
-        """Binary argmax would collapse to class 0; the rule is prob > 0.5."""
-        from sklearn.metrics import balanced_accuracy_score
 
-        tracker = ClassificationTracker(device=CPU, dtype=FP32, n_out=1)
-        torch.manual_seed(3)
-        batch = 32
-        logits = torch.randn(batch, 1)
-        y = torch.randint(0, 2, (batch, 1)).long()
-        _feed(tracker, "val", ids=_ids(batch), logits=logits, y=y)
-
-        tracker.calc_metrics(prefix="val", step=0)
-
-        probs = torch.sigmoid(logits).reshape(-1).numpy()
-        preds = (probs > 0.5).astype(np.int64)
-        assert _scores(tracker)["val_balanced_accuracy"] == pytest.approx(
-            balanced_accuracy_score(y.reshape(-1).numpy(), preds)
+class TestMulticlassClassificationTracker:
+    def test_k3_metrics_match_sklearn(self, logged_figures: list[str]) -> None:
+        from sklearn.metrics import (
+            balanced_accuracy_score,
+            log_loss,
+            precision_recall_fscore_support,
         )
 
-    def test_multiclass_calc_metrics_logs_confusion_and_per_class(
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        logits, y = _multiclass_fixture()
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        probs, preds = _softmax_preds(logits)
+        y_np = y.reshape(-1).numpy()
+        labels = np.arange(3)
+        scores = _scores(tracker)
+
+        assert scores["val_accuracy"] == pytest.approx(
+            float((preds == y_np).mean())
+        )
+        assert scores["val_balanced_accuracy"] == pytest.approx(
+            balanced_accuracy_score(y_np, preds)
+        )
+
+        precision, recall, f1, support = precision_recall_fscore_support(
+            y_np, preds, labels=labels, average=None, zero_division=0
+        )
+        for class_index in range(3):
+            assert scores[f"val_precision:class-{class_index}"] == pytest.approx(
+                precision[class_index]
+            )
+            assert scores[f"val_recall:class-{class_index}"] == pytest.approx(
+                recall[class_index]
+            )
+            assert scores[f"val_F1:class-{class_index}"] == pytest.approx(
+                f1[class_index]
+            )
+            assert scores[f"val_support:class-{class_index}"] == pytest.approx(
+                float(support[class_index])
+            )
+
+        for average in ("macro", "micro", "weighted"):
+            avg_precision, avg_recall, avg_f1, _ = (
+                precision_recall_fscore_support(
+                    y_np,
+                    preds,
+                    labels=labels,
+                    average=average,
+                    zero_division=0,
+                )
+            )
+            assert scores[f"val_precision:{average}"] == pytest.approx(
+                avg_precision
+            )
+            assert scores[f"val_recall:{average}"] == pytest.approx(avg_recall)
+            assert scores[f"val_F1:{average}"] == pytest.approx(avg_f1)
+
+        assert scores["val_log_loss"] == pytest.approx(
+            log_loss(y_np, probs, labels=labels)
+        )
+        expected_class_names = {
+            f"val_{metric}:class-{class_index}"
+            for class_index in range(3)
+            for metric in ("precision", "recall", "F1", "support")
+        }
+        assert expected_class_names <= set(scores)
+
+    def test_k2_softmax_path_is_not_binary(
         self, logged_figures: list[str]
     ) -> None:
-        from sklearn.metrics import f1_score, precision_score, recall_score
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=2
+        )
+        logits, y = _multiclass_fixture(batch=20, n_classes=2, seed=4)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
 
-        tracker = ClassificationTracker(device=CPU, dtype=FP32, n_out=3)
-        torch.manual_seed(7)
-        batch, n_out = 32, 3
-        logits = torch.randn(batch, n_out)
-        y = torch.randint(0, n_out, (batch, 1)).long()
-        _feed(tracker, "val", ids=_ids(batch), logits=logits, y=y)
+        tracker.calc_metrics(prefix="val", step=0)
 
-        tracker.calc_metrics(prefix="val", step=1)
-
-        assert any("confusion-matrix" in path for path in logged_figures)
-        preds = torch.argmax(torch.softmax(logits, dim=-1), dim=-1).numpy()
-        y_flat = y.reshape(-1).numpy()
-        actual = _scores(tracker)
-        for class_index in range(n_out):
-            for metric, scorer in (
-                ("precision", precision_score),
-                ("recall", recall_score),
-                ("F1", f1_score),
-            ):
-                name = f"val_{metric}:class-{class_index}"
-                assert name in actual
-                assert actual[name] == pytest.approx(
-                    scorer(
-                        y_flat,
-                        preds,
-                        labels=[class_index],
-                        average="macro",
-                        zero_division=0,
-                    )
-                )
+        _, preds = _softmax_preds(logits)
+        scores = _scores(tracker)
+        assert scores["val_accuracy"] == pytest.approx(
+            float((preds == y.reshape(-1).numpy()).mean())
+        )
+        # Softmax/argmax naming, not the binary sigmoid/threshold family.
+        assert "val_F1:macro" in scores
+        assert "val_precision:class-1" in scores
+        assert "val_roc_auc:macro" in scores
+        assert "val_MAE" not in scores
         assert "val_probs" not in tracker.stores
 
-    @pytest.mark.parametrize(
-        ("n_out", "width"),
-        [
-            pytest.param(3, 2, id="multiclass-too-narrow"),
-            pytest.param(1, 3, id="binary-too-wide"),
-        ],
-    )
-    def test_n_out_mismatch_raises(
-        self, n_out: int, width: int, logged_figures: list[str]
-    ) -> None:
-        tracker = ClassificationTracker(device=CPU, dtype=FP32, n_out=n_out)
-        batch = 8
-        _feed(
-            tracker,
-            "train",
-            ids=_ids(batch),
-            logits=torch.randn(batch, width),
-            y=torch.randint(0, width, (batch, 1)).long(),
-        )
-
-        with pytest.raises(ValueError, match=f"n_out={n_out}"):
-            tracker.calc_metrics(prefix="train", step=0)
-
-    def test_targets_must_carry_one_class_index(
+    def test_top_k_accuracy_matches_sklearn(
         self, logged_figures: list[str]
     ) -> None:
-        tracker = ClassificationTracker(device=CPU, dtype=FP32, n_out=3)
-        batch = 8
+        from sklearn.metrics import top_k_accuracy_score
+
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3, top_k=(2,)
+        )
+        logits, y = _multiclass_fixture(batch=30, n_classes=3, seed=5)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        probs, _ = _softmax_preds(logits)
+        expected = top_k_accuracy_score(
+            y.reshape(-1).numpy(), probs, k=2, labels=np.arange(3)
+        )
+        assert _scores(tracker)["val_top2_accuracy"] == pytest.approx(expected)
+
+    def test_roc_auc_uses_one_vs_rest(self, logged_figures: list[str]) -> None:
+        from sklearn.metrics import roc_auc_score
+
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        logits, y = _multiclass_fixture(batch=30, n_classes=3, seed=6)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        probs, _ = _softmax_preds(logits)
+        y_np = y.reshape(-1).numpy()
+        labels = np.arange(3)
+        scores = _scores(tracker)
+        for class_index in range(3):
+            expected = roc_auc_score(
+                (y_np == class_index).astype(np.int64), probs[:, class_index]
+            )
+            assert scores[f"val_roc_auc:class-{class_index}"] == pytest.approx(
+                expected
+            )
+        assert scores["val_roc_auc:macro"] == pytest.approx(
+            roc_auc_score(
+                y_np, probs, multi_class="ovr", average="macro", labels=labels
+            )
+        )
+        assert scores["val_roc_auc:weighted"] == pytest.approx(
+            roc_auc_score(
+                y_np,
+                probs,
+                multi_class="ovr",
+                average="weighted",
+                labels=labels,
+            )
+        )
+
+    def test_pr_auc_matches_sklearn_average_precision(
+        self, logged_figures: list[str]
+    ) -> None:
+        from sklearn.metrics import average_precision_score
+
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        logits, y = _multiclass_fixture(batch=30, n_classes=3, seed=7)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        probs, _ = _softmax_preds(logits)
+        y_np = y.reshape(-1).numpy()
+        scores = _scores(tracker)
+        per_class = []
+        support = []
+        for class_index in range(3):
+            y_bin = (y_np == class_index).astype(np.int64)
+            expected = average_precision_score(y_bin, probs[:, class_index])
+            per_class.append(expected)
+            support.append(float(y_bin.sum()))
+            assert scores[f"val_PR_AUC:class-{class_index}"] == pytest.approx(
+                expected
+            )
+        support_arr = np.array(support)
+        assert scores["val_PR_AUC:macro"] == pytest.approx(
+            float(np.mean(per_class))
+        )
+        assert scores["val_PR_AUC:weighted"] == pytest.approx(
+            float(np.dot(np.array(per_class), support_arr) / support_arr.sum())
+        )
+
+    def test_absent_class_skips_curves_but_keeps_zero_class_metrics(
+        self, logged_figures: list[str]
+    ) -> None:
+        from sklearn.metrics import (
+            average_precision_score,
+            precision_recall_fscore_support,
+            roc_auc_score,
+        )
+
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        torch.manual_seed(8)
+        batch = 20
+        logits = torch.randn(batch, 3)
+        y = (torch.arange(batch) % 2).long().unsqueeze(-1)  # class 2 absent
+        _feed(tracker, "val", ids=_ids(batch), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        probs, _ = _softmax_preds(logits)
+        y_np = y.reshape(-1).numpy()
+        labels = np.arange(3)
+        scores = _scores(tracker)
+
+        precision, recall, f1, support = precision_recall_fscore_support(
+            y_np,
+            probs.argmax(axis=-1),
+            labels=labels,
+            average=None,
+            zero_division=0,
+        )
+        assert scores["val_precision:class-2"] == pytest.approx(precision[2])
+        assert scores["val_recall:class-2"] == pytest.approx(recall[2])
+        assert scores["val_F1:class-2"] == pytest.approx(f1[2])
+        assert scores["val_support:class-2"] == pytest.approx(0.0)
+        assert precision[2] == 0.0 and recall[2] == 0.0 and f1[2] == 0.0
+
+        assert "val_roc_auc:class-2" not in scores
+        assert "val_PR_AUC:class-2" not in scores
+
+        present = [0, 1]
+        present_support = support[present].astype(float)
+        roc = np.array(
+            [
+                roc_auc_score(
+                    (y_np == class_index).astype(np.int64),
+                    probs[:, class_index],
+                )
+                for class_index in present
+            ]
+        )
+        pr = np.array(
+            [
+                average_precision_score(
+                    (y_np == class_index).astype(np.int64),
+                    probs[:, class_index],
+                )
+                for class_index in present
+            ]
+        )
+        assert scores["val_roc_auc:macro"] == pytest.approx(float(roc.mean()))
+        assert scores["val_roc_auc:weighted"] == pytest.approx(
+            float(np.dot(roc, present_support) / present_support.sum())
+        )
+        assert scores["val_PR_AUC:macro"] == pytest.approx(float(pr.mean()))
+        assert scores["val_PR_AUC:weighted"] == pytest.approx(
+            float(np.dot(pr, present_support) / present_support.sum())
+        )
+
+    def test_ignore_index_removes_rows_from_every_metric(
+        self, logged_figures: list[str]
+    ) -> None:
+        """The ignored row predicts class 2, which no retained row does."""
+        from sklearn.metrics import (
+            balanced_accuracy_score,
+            log_loss,
+            precision_recall_fscore_support,
+        )
+
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3, ignore_index=-1
+        )
+        logits = torch.tensor(
+            [
+                [3.0, 0.0, 0.0],
+                [0.0, 3.0, 0.0],
+                [3.0, 0.0, 0.0],
+                [0.0, 3.0, 0.0],
+                [0.0, 0.0, 9.0],  # ignored row; would add class 2 predictions
+            ]
+        )
+        y = torch.tensor([[0], [1], [0], [1], [-1]])
+        _feed(tracker, "val", ids=_ids(5), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        kept_logits, kept_y = logits[:4], y[:4]
+        probs, all_preds = _softmax_preds(kept_logits)
+        kept_preds = probs.argmax(axis=-1)
+        y_np = kept_y.reshape(-1).numpy()
+        scores = _scores(tracker)
+
+        # The fixture would widen the prediction set if the row leaked through.
+        _, unfiltered_preds = _softmax_preds(logits)
+        assert set(unfiltered_preds.tolist()) == {0, 1, 2}
+        assert set(kept_preds.tolist()) == {0, 1}
+        assert all_preds.tolist() == kept_preds.tolist()
+
+        assert scores["val_accuracy"] == pytest.approx(
+            float((kept_preds == y_np).mean())
+        )
+        assert scores["val_balanced_accuracy"] == pytest.approx(
+            balanced_accuracy_score(y_np, kept_preds)
+        )
+        precision, recall, f1, support = precision_recall_fscore_support(
+            y_np, kept_preds, labels=np.arange(3), average=None, zero_division=0
+        )
+        for class_index in range(3):
+            assert scores[f"val_precision:class-{class_index}"] == pytest.approx(
+                precision[class_index]
+            )
+            assert scores[f"val_recall:class-{class_index}"] == pytest.approx(
+                recall[class_index]
+            )
+            assert scores[f"val_F1:class-{class_index}"] == pytest.approx(
+                f1[class_index]
+            )
+            assert scores[f"val_support:class-{class_index}"] == pytest.approx(
+                float(support[class_index])
+            )
+        assert scores["val_support:class-2"] == pytest.approx(0.0)
+        assert "val_roc_auc:class-2" not in scores
+        assert scores["val_log_loss"] == pytest.approx(
+            log_loss(y_np, probs, labels=np.arange(3))
+        )
+
+    def test_empty_store_returns_without_metrics(self) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+
+        assert tracker.calc_metrics(prefix="train", step=0) is None
+        assert tracker.metric_store == {}
+
+    def test_invalid_logit_width_raises(
+        self, logged_figures: list[str]
+    ) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
         _feed(
             tracker,
             "train",
-            ids=_ids(batch),
-            logits=torch.randn(batch, 3),
-            y=torch.zeros(batch, 3, dtype=torch.long),
+            ids=_ids(8),
+            logits=torch.randn(8, 2),
+            y=torch.zeros(8, 1, dtype=torch.long),
         )
 
-        with pytest.raises(ValueError, match="one class index per example"):
+        with pytest.raises(ValueError, match="n_classes=3"):
             tracker.calc_metrics(prefix="train", step=0)
 
-    def test_per_class_metric_names_resolve(self) -> None:
+    def test_one_hot_targets_raise(self, logged_figures: list[str]) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        _feed(
+            tracker,
+            "train",
+            ids=_ids(8),
+            logits=torch.randn(8, 3),
+            y=torch.zeros(8, 3, dtype=torch.long),
+        )
+
+        with pytest.raises(ValueError, match="one-hot"):
+            tracker.calc_metrics(prefix="train", step=0)
+
+    def test_floating_targets_raise(self, logged_figures: list[str]) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        _feed(
+            tracker,
+            "train",
+            ids=_ids(8),
+            logits=torch.randn(8, 3),
+            y=torch.zeros(8, 1),
+        )
+
+        with pytest.raises(ValueError, match="floating"):
+            tracker.calc_metrics(prefix="train", step=0)
+
+    def test_out_of_range_class_index_raises(
+        self, logged_figures: list[str]
+    ) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        _feed(
+            tracker,
+            "train",
+            ids=_ids(8),
+            logits=torch.randn(8, 3),
+            y=torch.full((8, 1), 3, dtype=torch.long),
+        )
+
+        with pytest.raises(ValueError, match="must lie in"):
+            tracker.calc_metrics(prefix="train", step=0)
+
+    def test_fewer_than_two_classes_raises(self) -> None:
+        for n_classes in (0, 1):
+            with pytest.raises(ValueError, match="n_classes >= 2"):
+                MulticlassClassificationTracker(
+                    device=CPU, dtype=FP32, n_classes=n_classes
+                )
+
+    def test_plots_cover_distributions_and_confusion(
+        self, logged_figures: list[str]
+    ) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=3
+        )
+        logits, y = _multiclass_fixture(seed=9)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=2)
+
+        assert any(
+            "val-plots/targets/targets-step-2.png" == path
+            for path in logged_figures
+        )
+        assert any(
+            "val-plots/preds/preds-step-2.png" == path
+            for path in logged_figures
+        )
+        assert any(
+            "confusion-matrix-step-2.png" in path for path in logged_figures
+        )
+        assert any(
+            "confusion-matrix-normalised-step-2.png" in path
+            for path in logged_figures
+        )
+
+    def test_per_class_curves_are_capped(
+        self, logged_figures: list[str]
+    ) -> None:
+        tracker = MulticlassClassificationTracker(
+            device=CPU, dtype=FP32, n_classes=15, curve_class_cap=4
+        )
+        logits, y = _multiclass_fixture(batch=60, n_classes=15, seed=10)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=0)
+
+        roc_classes = {
+            int(path.split("roc_curve-class-")[1].split("-")[0])
+            for path in logged_figures
+            if "roc_curve-class-" in path
+        }
+        pr_classes = {
+            int(path.split("pr_curve-class-")[1].split("-")[0])
+            for path in logged_figures
+            if "pr_curve-class-" in path
+        }
+        assert roc_classes == set(range(4))
+        assert pr_classes == set(range(4))
+
+    def test_wide_confusion_matrix_writes_csv_artifact(
+        self,
+        logged_figures: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        text_paths: list[str] = []
+        monkeypatch.setattr(
+            mlflow,
+            "log_text",
+            lambda text, path: text_paths.append(path),
+        )
+        tracker = MulticlassClassificationTracker(
+            device=CPU,
+            dtype=FP32,
+            n_classes=6,
+            confusion_class_cap=3,
+            curve_class_cap=1,
+        )
+        logits, y = _multiclass_fixture(batch=24, n_classes=6, seed=12)
+        _feed(tracker, "val", ids=_ids(y.shape[0]), logits=logits, y=y)
+
+        tracker.calc_metrics(prefix="val", step=3)
+
+        assert text_paths == [
+            "val-plots/confusion/confusion-matrix-step-3.csv"
+        ]
+        assert not any("confusion" in path for path in logged_figures)
+
+    def test_aggregate_names_resolve_and_support_is_excluded(self) -> None:
         for prefix in ("train", "val"):
-            for class_index in range(3):
+            for average in ("macro", "micro", "weighted"):
                 for metric in ("precision", "recall", "F1"):
                     assert (
-                        resolve_direction(f"{prefix}_{metric}:class-{class_index}")
+                        resolve_direction(f"{prefix}_{metric}:{average}")
                         == "max"
                     )
+            for class_index in range(3):
+                assert (
+                    resolve_direction(f"{prefix}_support:class-{class_index}")
+                    is None
+                )
+            assert resolve_direction(f"{prefix}_balanced_accuracy") == "max"
+            assert resolve_direction(f"{prefix}_roc_auc:macro") == "max"
+            assert resolve_direction(f"{prefix}_PR_AUC:weighted") == "max"
+            assert resolve_direction(f"{prefix}_log_loss") == "min"
 
 
 # --------------------------------------------------------------------------
@@ -1544,15 +1912,30 @@ TRACKER_EMITTED_NAMES: dict[str, list[tuple[str, str | None]]] = {
         ("train_entropy", "min"),
         ("val_entropy", "min"),
     ],
-    "ClassificationTracker": [
-        ("val_MAE", "min"),
-        ("val_roc_auc", "max"),
+    "MulticlassClassificationTracker": [
+        ("val_accuracy", "max"),
         ("val_balanced_accuracy", "max"),
-        ("val_recall", "max"),
-        ("val_precision", "max"),
+        ("val_top2_accuracy", "max"),
+        ("val_precision:macro", "max"),
+        ("val_precision:micro", "max"),
+        ("val_precision:weighted", "max"),
+        ("val_recall:macro", "max"),
+        ("val_recall:micro", "max"),
+        ("val_recall:weighted", "max"),
+        ("val_F1:macro", "max"),
+        ("val_F1:micro", "max"),
+        ("val_F1:weighted", "max"),
         ("val_precision:class-0", "max"),
         ("val_recall:class-0", "max"),
         ("val_F1:class-0", "max"),
+        ("val_support:class-0", None),  # count, not a score
+        ("val_roc_auc:macro", "max"),
+        ("val_roc_auc:weighted", "max"),
+        ("val_roc_auc:class-0", "max"),
+        ("val_PR_AUC:macro", "max"),
+        ("val_PR_AUC:weighted", "max"),
+        ("val_PR_AUC:class-0", "max"),
+        ("val_log_loss", "min"),
     ],
     "RegressionTracker": [
         ("train_MAE", "min"),
