@@ -37,12 +37,11 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import typer
-from pydantic import BaseModel, ValidationError
-
-from neurogen.data.preprocess.discovery import build_op_registry
-from neurogen.data.preprocess.ops import OpRef, OpRegistry
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel, ValidationError
+
+    from neurogen.data.preprocess.ops import OpRef, OpRegistry
     from neurogen.data.preprocess.steps import OpStep
 
 __all__ = ["_parse_ops"]
@@ -190,6 +189,8 @@ def _resolve_config(
     registry: OpRegistry, ref: OpRef, spec: str, raw: dict[str, Any]
 ) -> OpStep:
     """Load the op class, validate ``raw`` against its config, build the step."""
+    from pydantic import BaseModel, ValidationError
+
     from neurogen.data.preprocess.steps import OpStep
 
     try:
@@ -233,6 +234,8 @@ def _parse_ops(
     :class:`typer.BadParameter` on any validation error.
     """
     if registry is None:
+        from neurogen.data.preprocess.discovery import build_op_registry
+
         registry = build_op_registry(None)
 
     lowercase = lowercase or []

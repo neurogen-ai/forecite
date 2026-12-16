@@ -17,7 +17,6 @@ from neurogen.apps.source_options import (
 )
 from neurogen.config.env import load_env_for_ctx
 from neurogen.apps.preprocess_ops import _parse_ops
-from neurogen.data.preprocess.discovery import build_op_registry
 from neurogen.utils.logging import setup_logger
 
 if TYPE_CHECKING:
@@ -372,6 +371,8 @@ def main(
         source_base_dir=source_base_dir,
         source_volume=source_volume,
     )
+
+    from neurogen.data.preprocess.discovery import build_op_registry
 
     root_obj = ctx.find_root().obj
     project = root_obj.get("project") if isinstance(root_obj, dict) else None
