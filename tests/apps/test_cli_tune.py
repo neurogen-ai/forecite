@@ -10,6 +10,7 @@ combination with per-sample seed offsets under a sub-parent.
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -435,25 +436,77 @@ class TestTuneLaunches:
         assert fake.calls == []
         assert all("existing-1" in launch["cmd"] for launch in launches)
 
-    def test_the_temp_file_is_deleted_when_the_train_launch_fails(
+    def test_the_temp_file_is_deleted_and_the_sweep_continues_when_a_launch_fails(
+        self,
+        sweep_env: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import neurogen.cli as main
+
+        launches: list[dict[str, str]] = []
+
+        def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
+            config_path = cmd[cmd.index("--config") + 1]
+            launches.append(
+                {
+                    "name": cmd[cmd.index("--name") + 1],
+                    "config_path": config_path,
+                }
+            )
+            return subprocess.CompletedProcess(
+                cmd, 1 if len(launches) == 1 else 0
+            )
+
+        fake = _FakeCreateRun()
+        tune_logger = logging.getLogger("neurogen.apps.tune")
+        tune_logger.addHandler(caplog.handler)
+        try:
+            monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake)
+            monkeypatch.setattr("subprocess.run", fake_run)
+            result = runner.invoke(main.app, ["-e", "rhae", "tune"])
+        finally:
+            tune_logger.removeHandler(caplog.handler)
+
+        assert result.exit_code == 1
+        assert [launch["name"] for launch in launches] == list(_COMBINATIONS)
+        assert all(not Path(launch["config_path"]).exists() for launch in launches)
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "train launch '_N_QUERIES=32-_TOP_K=1' failed with exit code 1"
+            in message
+            and "continuing" in message
+            for message in messages
+        )
+        assert any(
+            "1 of 4 train launches failed; sweep completed" in message
+            for message in messages
+        )
+
+    def test_all_failed_launches_are_attempted_before_the_sweep_exits(
         self, sweep_env: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import neurogen.cli as main
 
-        failed: list[str] = []
+        launches: list[str] = []
 
         def fake_run(cmd: list[str], cwd: str, env: object = None) -> object:
-            failed.append(cmd[cmd.index("--config") + 1])
-            return subprocess.CompletedProcess(cmd, 1)
+            launches.append(cmd[cmd.index("--name") + 1])
+            return subprocess.CompletedProcess(cmd, 2)
 
         fake = _FakeCreateRun()
         monkeypatch.setattr("neurogen.runtime.run_lifecycle.create_run", fake)
         monkeypatch.setattr("subprocess.run", fake_run)
-        result = runner.invoke(main.app, ["-e", "rhae", "tune"])
-        assert result.exit_code != 0
-        assert "sweep aborted" in str(result.exception)
-        assert len(failed) == 1  # sequential: the sweep stops at the first failure
-        assert not Path(failed[0]).exists()
+        result = runner.invoke(main.app, ["-e", "rhae", "tune", "--samples", "2"])
+
+        assert result.exit_code == 1
+        expected = [
+            f"{combination}-sample-{sample}"
+            for combination in _COMBINATIONS
+            for sample in (1, 2)
+        ]
+        assert launches == expected
 
 
 class TestPassthroughWhitelist:
