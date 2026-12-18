@@ -177,7 +177,7 @@ def main(
             "Per-op config override as '<op>:<json>' or "
             "'<op>:<key>=<json>,...'. Use for lists/objects or extra keys; "
             "op must appear once in the pipeline. Repeatable; duplicate keys "
-            "(including col/cols aliases) are rejected."
+            "are rejected."
         ),
     ),
     n_partitions: int = typer.Option(
@@ -271,7 +271,7 @@ def main(
             --op "embed:cols=text,abstract,embedder=modernbert-base" \
             --kwargs 'embed:embedder_kwargs={"device": "cpu"}'
 
-    Op specs are "<kind>:<token>[,<token>...]", where each token is a
+    Op specs are "<op>:<token>[,<token>...]", where each token is a
     key=value pair and columns use the op config key, normally cols=<name>[,<name>]. A bare token is only valid
     after a sequence-valued key, where it adds another list value, e.g.
     --op "filter-in:cols=lang,vals=en,de". Inline lists and objects are
