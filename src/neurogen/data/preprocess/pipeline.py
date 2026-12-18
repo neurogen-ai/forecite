@@ -7,7 +7,6 @@ import uuid
 import math
 import os
 from dataclasses import dataclass, field, fields
-from datetime import datetime
 from logging import getLogger
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -51,13 +50,6 @@ class PreprocessJob:
     n_partitions: int = 0
     rows_per_part: int = 0
     compression_level: int = 1
-    start_date: datetime | None = None
-    end_date: datetime | None = None
-    field_id: list[int] = field(default_factory=list)
-    languages: list[str] = field(default_factory=list)
-    types: list[str] = field(default_factory=list)
-    filt_license: bool = False
-    replace_non_permissive_cols: list[str] = field(default_factory=list)
     assign_id: bool = False
     dry_run: bool = False
     cache: bool = True
@@ -168,38 +160,6 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     else:
         n_finished = 0
 
-    # Legacy job-level filters run on the whole dataset before any staged op,
-    # preserving the behaviour of jobs written before the op protocol.
-    if job.filt_license:
-        lf_whole = lf_whole.filter(pl.col("is_license_safe"))
-    else:
-        logger.warning("Including non-permissive licenses")
-
-    if job.start_date is not None:
-        lf_whole = lf_whole.filter(pl.col("publication_date") >= job.start_date)
-    else:
-        logger.warning("No start date set")
-
-    if job.end_date is not None:
-        lf_whole = lf_whole.filter(pl.col("publication_date") < job.end_date)
-    else:
-        logger.warning("No end date set")
-
-    if job.field_id:
-        lf_whole = lf_whole.filter(pl.col("field_id").is_in(job.field_id))
-    else:
-        logger.warning("No field id filter set")
-
-    if job.languages:
-        lf_whole = lf_whole.filter(pl.col("language").is_in(job.languages))
-    else:
-        logger.warning("No Language filters set")
-
-    if job.types:
-        lf_whole = lf_whole.filter(pl.col("type").is_in(job.types))
-    else:
-        logger.warning("No document type filters set")
-
     embed_steps = [s for s in job.steps if s.op == "embed"]
     embedder_cache: dict[tuple[str, str], Any] = {}
     dataset_ctx = StepContext(
@@ -270,15 +230,6 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
                 lf = lf_base.filter(pl.col("part") == i).drop("part")
             else:
                 lf = lf_base.filter(pl.col("part") == i).drop(["idx", "part"])
-
-            for col in job.replace_non_permissive_cols:
-                logger.info(f"Replacing non-permissive {col} with None")
-                lf = lf.with_columns(
-                    pl.when(pl.col("is_license_safe") == False)
-                    .then(pl.lit(None, dtype=lf.schema[col]))
-                    .otherwise(pl.col(col))
-                    .alias(col)
-                )
 
             ctx = StepContext(
                 runtime=runtime,
