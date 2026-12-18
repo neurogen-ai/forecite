@@ -303,4 +303,4 @@ which links each guide and design note. See
 [CHANGELOG.md](https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md)
 for an overview of the project's history, release by release. The open record
 for the next release cycle is
-[plans/releases/0.14.0.md](https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.14.0.md).
+[plans/releases/0.15.0.md](https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.15.0.md).
