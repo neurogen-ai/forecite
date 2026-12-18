@@ -185,32 +185,6 @@ def main(
             "including col/cols aliases and keys already given in --op."
         ),
     ),
-    tokeniser_kwargs: list[str] = typer.Option(
-        [],
-        "--tokeniser-kwargs",
-        help=(
-            "Constructor kwargs for every tokenise op, as comma-separated "
-            "key=value pairs. Repeated keys within this flag use later-wins, "
-            "but keys already present in an op's tokeniser_kwargs via --op or "
-            "--kwargs are rejected rather than overridden. Values are "
-            "JSON-decoded when possible, so batch_size=16 is an int and "
-            "device=cpu stays a string; quote a value to force a string, e.g. "
-            "--tokeniser-kwargs 'revision=\"20240101\",use_fast=false'."
-        ),
-    ),
-    embedder_kwargs: list[str] = typer.Option(
-        [],
-        "--embedder-kwargs",
-        help=(
-            "Constructor kwargs for every embed op, as comma-separated "
-            "key=value pairs. Repeated keys within this flag use later-wins, "
-            "but keys already present in an op's embedder_kwargs via --op or "
-            "--kwargs are rejected rather than overridden. Values are "
-            "JSON-decoded when possible, so batch_size=16 is an int and "
-            "device=cpu stays a string; quote a value to force a string, e.g. "
-            "--embedder-kwargs 'device=cpu,batch_size=16'."
-        ),
-    ),
     n_partitions: int = typer.Option(
         0,
         "--partitions",
@@ -397,8 +371,6 @@ def main(
         ops,
         registry=registry,
         op_kwargs=op_kwargs,
-        tokeniser_kwargs=tokeniser_kwargs,
-        embedder_kwargs=embedder_kwargs,
     )
 
     if start_date is not None or end_date is not None:

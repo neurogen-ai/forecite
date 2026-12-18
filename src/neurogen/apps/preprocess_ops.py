@@ -39,12 +39,7 @@ duplicate key - inside one call, across two calls, or between ``--op`` and
 ``--kwargs`` - is rejected. Config keys are used verbatim; there is no separate
 column alias.
 
-``--tokeniser-kwargs`` and ``--embedder-kwargs`` are comma-separated
-``key=value`` lists. Repeated occurrences of a flag merge into one dict
-(later keys win) that applies to *every* tokenise/embed op respectively.
-Values are JSON-decoded when possible, so ``batch_size=16`` is an int,
-``cache=true`` a bool and ``device=cpu`` stays a string; a value that looks
-like JSON but fails to parse is rejected.
+
 
 Ops are staged: all dataset-scope ops must precede the first
 partition-scope op, so that whole-dataset work runs before per-partition
@@ -131,24 +126,6 @@ def _parse_kwarg_value(raw: str, flag: str) -> Any:
         return raw
 
 
-def _merge_kwargs(values: list[str], flag: str) -> dict[str, Any]:
-    """Merge repeated ``key=value`` flag occurrences into one dict."""
-    merged: dict[str, Any] = {}
-    for raw in values:
-        for pair in _split_top_level(raw):
-            token = pair.strip()
-            if not token:
-                continue
-            if "=" not in token:
-                raise _bad(
-                    f"{flag} expects comma-separated key=value pairs, got {token!r}"
-                )
-            key, _, value = token.partition("=")
-            key = key.strip()
-            if not key:
-                raise _bad(f"{flag} has an empty key in {token!r}")
-            merged[key] = _parse_kwarg_value(value.strip(), flag)
-    return merged
 
 
 def _sequence_keys(config_cls: type[BaseModel]) -> set[str]:
@@ -446,23 +423,6 @@ def _apply_op_kwargs(
             target.kwargs_keys.add(key)
 
 
-def _merge_op_dict_kwargs(
-    inline: Any,
-    flag_kwargs: dict[str, Any],
-    *,
-    op_name: str,
-    field: str,
-    flag: str,
-) -> dict[str, Any]:
-    """Merge global dict kwargs, rejecting silent per-op overrides."""
-    inline_dict = inline if isinstance(inline, dict) else {}
-    overlap = sorted(set(inline_dict) & set(flag_kwargs))
-    if overlap:
-        raise _bad(
-            f"duplicate {field} key(s) {overlap} for op {op_name!r}: supplied "
-            f"by both --op/--kwargs and {flag}"
-        )
-    return {**inline_dict, **flag_kwargs}
 
 
 def _parse_ops(
@@ -470,8 +430,6 @@ def _parse_ops(
     *,
     registry: OpRegistry | None = None,
     op_kwargs: list[str] | None = None,
-    tokeniser_kwargs: list[str] | None = None,
-    embedder_kwargs: list[str] | None = None,
 ) -> tuple[OpStep, ...]:
     """Parse ordered op specs and param accumulators into op steps.
 
@@ -484,11 +442,6 @@ def _parse_ops(
         registry = build_op_registry(None)
 
     op_kwargs = op_kwargs or []
-    tokeniser_kwargs = tokeniser_kwargs or []
-    embedder_kwargs = embedder_kwargs or []
-
-    merged_tokeniser_kwargs = _merge_kwargs(tokeniser_kwargs, "--tokeniser-kwargs")
-    merged_embedder_kwargs = _merge_kwargs(embedder_kwargs, "--embedder-kwargs")
 
     parsed: list[_ParsedOp] = []
     for spec in ops:
@@ -525,33 +478,10 @@ def _parse_ops(
     _apply_op_kwargs(parsed, [_parse_op_kwargs(raw) for raw in op_kwargs])
 
     steps: list[OpStep] = []
-    has_tokenise = False
-    has_embed = False
     partition_op: str | None = None
 
     for item in parsed:
         config = dict(item.config)
-        if item.ref.name == "tokenise":
-            has_tokenise = True
-            if merged_tokeniser_kwargs:
-                config["tokeniser_kwargs"] = _merge_op_dict_kwargs(
-                    config.get("tokeniser_kwargs"),
-                    merged_tokeniser_kwargs,
-                    op_name=item.ref.name,
-                    field="tokeniser_kwargs",
-                    flag="--tokeniser-kwargs",
-                )
-        elif item.ref.name == "embed":
-            has_embed = True
-            if merged_embedder_kwargs:
-                config["embedder_kwargs"] = _merge_op_dict_kwargs(
-                    config.get("embedder_kwargs"),
-                    merged_embedder_kwargs,
-                    op_name=item.ref.name,
-                    field="embedder_kwargs",
-                    flag="--embedder-kwargs",
-                )
-
         step, stage = _resolve_config(
             registry, item.ref, item.config_cls, item.spec, config
         )
@@ -566,11 +496,5 @@ def _parse_ops(
             partition_op = step.op
 
         steps.append(step)
-
-    # Post-walk validations.
-    if tokeniser_kwargs and not has_tokenise:
-        raise _bad("--tokeniser-kwargs supplied but no tokenise op given")
-    if embedder_kwargs and not has_embed:
-        raise _bad("--embedder-kwargs supplied but no embed op given")
 
     return tuple(steps)

@@ -294,35 +294,12 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         (_step("embed", ["text"], embedder="tf:some-model"),),
     ),
     (
-        ["tokenise:cols=a", "tokenise:cols=b", "embed:cols=x", "embed:cols=y"],
-        {
-            "tokeniser_kwargs": ["cache_dir=/tmp/tok"],
-            "embedder_kwargs": ["batch_size=16"],
-        },
-        (
-            _step("tokenise", ["a"], tokeniser_kwargs={"cache_dir": "/tmp/tok"}),
-            _step("tokenise", ["b"], tokeniser_kwargs={"cache_dir": "/tmp/tok"}),
-            _step("embed", ["x"], embedder_kwargs={"batch_size": 16}),
-            _step("embed", ["y"], embedder_kwargs={"batch_size": 16}),
-        ),
-    ),
-    (
-        ["embed:cols=text"],
-        {"embedder_kwargs": ["device=cpu,batch_size=16", "batch_size=32"]},
-        (
-            _step(
-                "embed",
-                ["text"],
-                embedder_kwargs={"device": "cpu", "batch_size": 32},
-            ),
-        ),
-    ),
-    (
         ["embed:cols=text"],
         {
-            "embedder_kwargs": [
-                'device=cpu,batch_size=16,cache=true,date="20240101",'
-                'shape={"rows": 2, "cols": [1, 2]}'
+            "op_kwargs": [
+                'embed:{"embedder_kwargs": {"device": "cpu", '
+                '"batch_size": 16, "cache": true, "date": "20240101", '
+                '"shape": {"rows": 2, "cols": [1, 2]}}}'
             ]
         },
         (
@@ -362,8 +339,6 @@ _PARSE_IDS = [
     "embedder-bare-name",
     "embedder-local-scheme",
     "embedder-tf-scheme",
-    "kwargs-apply-to-every-matching-op",
-    "kwargs-merged-later-wins",
     "kwargs-value-types",
 ]
 
@@ -612,8 +587,10 @@ def test_parse_ops_configs_are_json_safe() -> None:
             "tokenise:cols=t,suffix=_tok",
             "embed:cols=e",
         ],
-        tokeniser_kwargs=["batch_size=16"],
-        embedder_kwargs=["device=cpu,cache=true"],
+        op_kwargs=[
+            'tokenise:{"tokeniser_kwargs": {"batch_size": 16}}',
+            'embed:{"embedder_kwargs": {"device": "cpu", "cache": true}}',
+        ],
     )
     for step in steps:
         assert json.loads(json.dumps(step.config)) == step.config
@@ -728,36 +705,6 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             id="unknown-key-on-lowercase",
         ),
         pytest.param(
-            ["lowercase:cols=text"],
-            {"tokeniser_kwargs": ["cache_dir=/tmp/tok"]},
-            "no tokenise op",
-            id="tokeniser-kwargs-without-tokenise-op",
-        ),
-        pytest.param(
-            ["lowercase:cols=text"],
-            {"embedder_kwargs": ["device=cpu"]},
-            "no embed op",
-            id="embedder-kwargs-without-embed-op",
-        ),
-        pytest.param(
-            ["embed:cols=text"],
-            {"embedder_kwargs": ["device"]},
-            "key=value pairs",
-            id="kwargs-not-key-value",
-        ),
-        pytest.param(
-            ["embed:cols=text"],
-            {"embedder_kwargs": ['cfg={"a": 1']},
-            "invalid JSON value",
-            id="kwargs-object-invalid-json",
-        ),
-        pytest.param(
-            ["embed:cols=text"],
-            {"embedder_kwargs": ["cfg=[1,2"]},
-            "invalid JSON value",
-            id="kwargs-array-invalid-json",
-        ),
-        pytest.param(
             ["filter-ge:cols=publication_date,val=2020-01-01,value_type=timestamp"],
             {},
             "value_type: Input should be",
@@ -792,17 +739,6 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             {},
             "bare token 'b' is not a key",
             id="bare-token-after-scalar-key",
-        ),
-        pytest.param(
-            ["tokenise:cols=text"],
-            {
-                "tokeniser_kwargs": ["device=cpu"],
-                "op_kwargs": [
-                    'tokenise:{"tokeniser_kwargs":{"device":"cuda"}}'
-                ],
-            },
-            "duplicate tokeniser_kwargs key",
-            id="global-kwargs-overlap-rejected",
         ),
         pytest.param(
             ["lowercase:title"],
@@ -887,15 +823,6 @@ def test_malformed_embedder_reference_rejected(bad: str) -> None:
 def test_malformed_tokeniser_reference_rejected(bad: str) -> None:
     with pytest.raises(typer.BadParameter, match="tokeniser"):
         _parse_ops([f"tokenise:cols=text,tokeniser={bad}"])
-
-
-def test_kwargs_are_per_step_copies() -> None:
-    steps = _parse_ops(
-        ["tokenise:cols=a", "tokenise:cols=b"], tokeniser_kwargs=["cache_dir=/tmp/tok"]
-    )
-    first, second = (step.config["tokeniser_kwargs"] for step in steps)
-    assert first == second
-    assert first is not second
 
 
 _PROJECT_OP_SOURCE = '''
@@ -1205,26 +1132,6 @@ def test_cli_kwargs_duplicate_key_is_bad_parameter(tmp_path: Path) -> None:
     assert "Traceback" not in result.output
 
 
-def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path: Path) -> None:
-    origin, base_dir = _make_fixture(tmp_path)
-    result = runner.invoke(
-        app,
-        [
-            "preprocess",
-            origin,
-            "--op",
-            "lowercase:cols=text",
-            "--embedder-kwargs",
-            "device=cpu",
-            "--source-base-dir",
-            base_dir,
-        ],
-    )
-    assert result.exit_code != 0
-    assert "no embed" in result.output
-    assert "Traceback" not in result.output
-
-
 # ------------------------------------------------- date/cache job wiring
 
 
@@ -1441,6 +1348,8 @@ def test_cli_dataset_op_after_partition_op_is_bad_parameter(
         "--type",
         "--filt-license",
         "--replace-non-permissive-col",
+        "--tokeniser-kwargs",
+        "--embedder-kwargs",
     ],
 )
 def test_cli_removed_legacy_filter_flags_are_rejected(
