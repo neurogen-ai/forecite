@@ -175,36 +175,99 @@ stage downloads it again, and the dataset IPC cache misses on the changed
 
 ## Preprocess pipeline
 
-The pipeline is described by an ordered tuple of step specs:
-
-- `CleanStep` - one text column, with flags for lowercasing, quality-marker
-  nulling, language policy, length trim, and terminal-period requirement
-- `DropNaStep` - drop rows null in any of the given columns
-- `TokeniseStep` - tokeniser key + columns
-- `EmbedStep` - embedder reference + constructor kwargs + columns
-
-Each spec is a frozen kw-only dataclass with a `tag` literal for
-serialisation (`step_to_dict` / `step_from_dict` dispatch on the tag). The
-CLI parses ordered `--op` flags into this tuple. See [apps.md](apps.md) for the
-flag surface.
-
-`PreprocessJob` is a frozen, serialisable description of a job: global filter
-and partition parameters plus the `steps` tuple. It carries no runtime state.
+`PreprocessJob` is a frozen, serialisable description of a run: the origin and
+destination sources, an ordered tuple of `OpStep` specs, partition and
+compression settings, the row-numbering and dry-run flags, the staging-cache
+switches, and the CLI params dict. It carries no runtime state.
 `Runtime.run_preprocess` decides whether to run it locally or dispatch it to a
 remote container. The Modal runtime pickles whole jobs through `fn.remote(job)`,
-so step specs need only be picklable. Dict serialisation is kept for metadata
-and tests.
+so a job only has to be picklable; `neurogen_version` records the dispatching
+client and the container refuses a mismatch. Dict serialisation (`to_dict` /
+`from_dict`) is kept for metadata and tests.
 
 `run_preprocess_pipeline` scans every parquet file under the origin source and
 sinks the result to partitioned zstd parquet.
 
-Global filters run up front, before any partition is processed:
+### Op steps
 
-- license filter: `--filt-license` drops rows where `is_license_safe` is false.
-  The column is read only when the filter is on.
-- publication date window: `start_date` is inclusive and `end_date` is
-  exclusive.
-- field id, language, and document type whitelists.
+An `OpStep` is a frozen kw-only dataclass: a `tag` literal of `"op"`, the `op`
+name as registered, the `module` and `cls` that implement it, and `config`, the
+validated op config as a JSON-compatible dict. `step_to_dict` and
+`step_from_dict` serialise it. `step_from_dict` also upgrades job dicts written
+before the op protocol: the legacy `drop_na`, `tokenise`, `embed`, and
+`byte_encoding` tags map to the equivalent builtin op name, module, class, and
+config fields. Any other tag, and any unknown field, is rejected.
+
+`StepContext` is the context handed to every op: the runtime, the partition
+index, a logger, and the per-run embedder cache behind `get_embedder`. It is
+non-frozen on purpose, because it holds mutable runtime objects.
+
+### Op protocol, registry, and lazy loading
+
+An op is a class satisfying the `PreprocessOp` protocol: a pydantic `config`
+model, an `__init__(config)`, a `process(lf, ctx)` returning a new `LazyFrame`,
+and a `stage` of `"dataset"` or `"partition"`. `@preprocess_op(name)`
+registers a class under that name and checks all of it up front: the name must
+match `^[a-z][a-z0-9_-]*$`, `config` must be a `BaseModel` subclass, the
+constructor must take one config argument, `process` must take `(lf, ctx)`, and
+`stage` must be one of the two values (default `"partition"`).
+
+An `OpRef` is the import-free record of an op: its `name`, `module`, `cls`,
+`origin` (`builtin` or `project`), and, for project ops, the `source` path.
+`OpRegistry` indexes refs by name, lists them sorted, resolves a name, and
+imports a class on demand through `load_class`. A duplicate name fails at
+registry construction, naming both refs; an unknown name fails at resolution,
+naming the available ops and any close matches.
+
+`load_op(step)` is what instantiates an op at run time: it imports the step's
+module, checks that the class carries the decorator name the step claims,
+validates `step.config` against the class's config model, and constructs the op.
+Discovery never imports an op module. The CLI imports each op class once while
+parsing its `--op` spec, to read the config model for validation. An
+unimportable module, a missing class, a name mismatch, or an invalid config
+raises `ValueError` naming the op and its module.
+
+`--list-ops` renders the same registry as tables grouped by origin and stage,
+importing the op classes only for that listing.
+
+### Project discovery
+
+`discover_project_ops` resolves `<project root>/<package>/preprocess/*.py`,
+skips modules whose name starts with `_`, and parses each file with `ast` only.
+No project module is imported during discovery, so a project op module that is
+heavyweight or broken at import time cannot break the scan. Every top-level
+class carrying a `@preprocess_op("<name>")` decorator becomes a `project` ref
+whose module is `<package>.preprocess.<stem>`. The decorator is matched as a
+bare name or an attribute (such as `ops.preprocess_op`), and its name must be a
+single positional string literal; anything else, and any read, decode, or parse
+error, fails with the offending file path.
+
+`build_op_registry(project)` merges `BUILTIN_OPS` with the discovered refs, and
+`project=None` yields a builtin-only registry. A project op reusing a builtin
+name is a duplicate and fails at registry construction.
+
+### Dataset and partition stages
+
+Ops run at one of two stages, in a strict order: every dataset-stage op must
+come before the first partition-stage op. The CLI rejects a dataset-stage op
+after a partition-stage op while parsing `--op`, and the pipeline rejects the
+same ordering again while loading a serialised job, so a job dict cannot smuggle
+one in.
+
+Dataset-stage ops run once over the whole scanned dataset, before any
+partitioning: the comparison filters, the word and language filters,
+`require-terminal-period`, `lowercase`, and `trim`. Partition-stage ops run once
+per partition: `dropna`, `tokenise`, `embed`, and `byte-encoding`. The row index
+and partition columns are added only after the dataset-stage ops, so those ops
+see the complete dataset, and both columns get collision-safe names
+(`__preprocess_idx`, `__preprocess_part`) so a source column called `idx` or
+`part` survives.
+
+The job carries no global filter parameters, and the license column is never
+read. `--start-date` and `--end-date` remain as conveniences: they build
+`filter-ge` and `filter-lt` ops on `--time-col` with `value_type=datetime` and
+prepend them, in that order, ahead of the user's ops. The start bound is
+inclusive and the end bound exclusive.
 
 Row numbering is off by default. `--assign-id` writes the row number into `id`,
 offset by the row count the destination already holds. One id space therefore
@@ -215,90 +278,195 @@ already in the destination is skipped, because assigned ids no longer identify
 the rows they came from. The run appends without de-duplicating them, so
 re-applying the same source duplicates those rows. An `id` column the source
 carried is overwritten and its values are dropped. Both cases log a warning.
+Numbering runs per partition after every op, so filtering never leaves gaps.
 
-Partitions come from `--partitions` or `--rows-per-part`. With neither set, each
-input file becomes one partition. Each partition is then processed in sequence:
+Partitions come from `--partitions` or `--rows-per-part`, which the CLI refuses
+to accept together. `--partitions` fixes the partition count and
+`--rows-per-part` fixes the rows per partition, in both cases by ceiling division;
+with neither set, each input file becomes one partition. The count is finally
+clamped to `ceil(n_rows / rows_per_part)`, so no partition is created beyond the
+last row.
 
-1. License scrubbing. When `replace_non_permissive_cols` is non-empty, those
-   columns are nulled where `is_license_safe` is false. The column is read even
-   with the filter off.
-2. Each pipeline step, in order, through its registered handler.
-3. A sink to `part_<i>.parquet` with zstd compression.
+Each partition is then processed in sequence:
 
-Each step handler owns one transformation of the partition:
+1. Every partition-stage op, in order, through the op class the registry loaded.
+2. `--assign-id`, when set.
+3. A sink to `<uuid>.parquet` with zstd compression at the job's compression
+   level.
 
-- **CleanStep** - see below.
-- **DropNaStep** - `lf.drop_nulls(subset=cols)`.
-- **EmbedStep** - embed columns are wrapped in BOS/EOS tokens, concatenated,
-  and encoded via `map_batches`. The output column is `<cols>_embedding`, a
-  fixed-width Float32 array.
-- **TokeniseStep** - one `<col>_tokens` column of `pl.List(pl.UInt16)`, with
-  nulls as empty lists.
+Output file names are fresh UUIDs, not positional indexes, so repeated or
+concurrent runs into one destination do not collide. Each part's row count is
+read back from the written file and logged with the run total and the
+destination total.
 
-A `metadata.json` of all job params (including the serialised steps) is written
-alongside the parts. `--dry-run` slices 500 rows and prints the result. It still
-writes `metadata.json`.
+### Optional staging cache
 
-See [apps.md#preprocess](apps.md#preprocess) for the `--op` flag syntax.
+`--cache/--no-cache` (default on) controls a temporary staging cache between the
+two stages. With it on, the frame left after the dataset-stage ops and the
+partition columns is sorted by partition and written to one parquet file at
+`<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>/cache.parquet`, with
+statistics, zstd at the job's compression level, and a row group size of
+`rows_per_part` clamped to 1,000,000. Each partition pass then scans that single
+file and filters on the partition column, instead of re-evaluating the whole
+dataset plan once per partition. `--no-cache` filters the lazy plan per
+partition and writes nothing.
+
+The cache is per-run state, not a dataset cache: it is never reused across runs.
+`--clear-temp` (default on) removes the run directory in a `finally` block, so
+it is deleted after a failed run too, and the log line reports the path and the
+bytes freed. With `--no-cache` there is nothing to clean up.
+
+`--dry-run` slices 500 rows after the dataset-stage ops, skips the staging
+cache, prints the first partition's collected frame, and stops. It still writes
+`metadata.json`.
+
+`metadata.json` records the job's `params` (the CLI parameters, stringified)
+plus the runtime name, `local` or `modal`. When the job contains an embed step
+it also records that step's `embedder` and `embedder_kwargs`.
+
+### Builtin ops
+
+`BUILTIN_OPS` holds the shipped ops. Config field names are used verbatim on the
+CLI; there is no `col` alias.
+
+| op | stage | config fields |
+| --- | --- | --- |
+| `filter-eq` | dataset | `cols` (exactly one), `val` |
+| `filter-in` | dataset | `cols` (exactly one), `vals` |
+| `filter-ge` | dataset | `cols` (exactly one), `val`, `value_type` |
+| `filter-lt` | dataset | `cols` (exactly one), `val`, `value_type` |
+| `filter-language` | dataset | `cols` (exactly one) |
+| `filter-html-error` | dataset | `cols` (exactly one) |
+| `filter-content` | dataset | `cols` (exactly one) |
+| `mark-language` | dataset | `cols` (exactly one), `language_col` |
+| `lowercase` | dataset | `cols` |
+| `trim` | dataset | `cols`, `min_chars`, `max_sigma` |
+| `require-terminal-period` | dataset | `cols` |
+| `dropna` | partition | `cols` |
+| `tokenise` | partition | `cols`, `tokeniser`, `suffix`, `tokeniser_kwargs` |
+| `embed` | partition | `cols`, `embedder`, `embedder_kwargs`, `suffix` |
+| `byte-encoding` | partition | `cols`, `suffix` |
+
+On the CLI an op is `--op "<op>:<key>=<value>[,...]"`, one token per config
+field, and `--kwargs '<op>:<body>'` carries list and object values. Inline lists
+and objects are rejected in `--op`; a bare token is accepted only immediately
+after a sequence-valued key, where it adds another element
+(`--op "filter-in:cols=lang,vals=en,de"`). A `--kwargs` body is either one JSON
+object or comma-separated `key=value` tokens with JSON values. Repeated keys are
+rejected, and `--kwargs` must name an op that appears exactly once in the
+pipeline.
+
+See [apps.md#preprocess](apps.md#preprocess) for the flag surface.
 
 Code: src/neurogen/data/preprocess/steps.py,
+src/neurogen/data/preprocess/ops.py,
+src/neurogen/data/preprocess/discovery.py,
 src/neurogen/data/preprocess/pipeline.py,
-src/neurogen/apps/preprocess_ops.py
+src/neurogen/data/preprocess/cache.py,
+src/neurogen/apps/preprocess_ops.py,
+src/neurogen/apps/preprocess_listing.py
 
-### CleanStep semantics
+### Filter ops
 
-CleanStep transforms a single text column. The stages run in order: lowercase
-(optional), quality markers, language handling, length trim, then terminal
-period. Rows whose text contains any `EXCLUDE_QUALITY` substring are nulled
-unless `drop_quality=False`. The list covers boilerplate such as "log in",
-"uses cookies", and "an abstract is not available".
+The four `filter-*` comparison ops are dataset-stage row filters over exactly
+one column; their config models reject zero or several columns at validation
+time.
+`filter-eq` keeps rows where `col == val`, `filter-in` keeps `col is_in vals`
+with at least one value (a scalar `vals` is wrapped into a one-element list),
+and `filter-ge` / `filter-lt` keep `col >= val` and `col < val`.
 
-Rows containing a non-English marker from `EXCLUDE_LANG` follow `lang_policy`.
-The markers are CJK function words and accented characters. `mark` sets
-`language` to `"unknown"` without dropping, and it is the default. `drop`
-removes the rows. `off` ignores the markers.
+`filter-ge` and `filter-lt` take a `value_type` of `auto` (default), `string`,
+`int`, `float`, `bool`, `date`, or `datetime`. `auto` compares against
+`pl.lit(val)` in whatever dtype the column already has; a named type builds a
+literal of that dtype, and `date` and `datetime` parse ISO strings with
+`fromisoformat`. Filter expressions are built only from the declared operator
+and literal; column text is never interpreted as an expression.
 
-Length trim (`LengthTrim`) has three rules:
+Every filter drops rows that are null in the filtered column, because a null
+comparison does not satisfy the keep predicate.
 
-- `min_chars` is a hard minimum. Rows with `len_chars < min_chars` are dropped.
-- With `max_sigma` set, the mean and standard deviation of character length are
-  computed once per column per partition. Rows with `len > mean + max_sigma *
-  std` are dropped.
-- There is no lower statistical bound. Short rows are governed only by
-  `min_chars`.
+### Word and language filters
 
-The `tokeniser=` and `embedder=` references are validated when the CLI parses
-the ops. A malformed scheme or an unknown `builtin:` tokeniser name fails
-before the pipeline starts, with no progress bar.
+Three pattern-driven ops replace the old single quality-marker list. Each drops
+rows whose configured column contains any pattern as a substring:
 
-Code: src/neurogen/data/preprocess/clean.py,
-src/neurogen/data/preprocess/tokenise.py, src/neurogen/data/preprocess/embed.py
+- `filter-html-error` - scraped chrome, cookie banners, login walls, error pages
+- `filter-content` - boilerplate content blocks: keyword lists, abstract
+  placeholders, licence text
+- `filter-language` - non-English markers from `LANGUAGE_PATTERNS`: foreign
+  connectives, Chinese function words, accented characters
 
-### Tokenise, embed, and byte-encoding steps
+`mark-language` is the non-destructive sibling of `filter-language`: it keeps
+every row and writes `"unknown"` into `language_col` (default `language`) where
+the text matches a language marker. A missing language column is created as
+`pl.String`; an existing one keeps its dtype, and unmatched rows keep their
+value. There is no `mark`/`drop`/`off` policy switch left - the policy is which
+op the pipeline contains.
 
-Each step writes one derived column per source column, named `<col><suffix>`.
-The defaults are `_tokens` for tokenise, `_embedding` for embed, and `_bytes`
-for byte-encoding.
+`require-terminal-period` is a separate dataset-stage filter that keeps rows
+where every configured column ends with `"."`.
 
-TokeniseStep produces `pl.List(pl.UInt16)` columns. Nulls become empty lists.
-Constructor kwargs apply to every tokenise op in the run. Tokeniser kwargs
-bypass the tokeniser disk cache, so they always take effect. The Hugging Face
-hub cache still avoids a re-download.
+The pattern lists live in the module and are not configurable from the CLI.
 
-EmbedStep produces one column per source column, using a fixed-width array
-dtype built from the embedder's `output_shape`. Constructor kwargs apply to
-every embed op in the run.
+### Lowercase and trim
 
-Byte-encoding produces one `pl.Binary` column per source column. String columns
-are cast straight to their raw UTF-8 bytes, because Polars' `str.encode` only
-does hex or base64 and `cast(pl.Binary)` is the native path. Every other scalar
-dtype is cast through `pl.String` to its canonical text bytes. Binary input is
-passed through unchanged. Nulls are preserved, not filled. An existing
+`lowercase` lowercases every configured column in place with `str.to_lowercase`.
+
+`trim` is a dataset-stage length filter over one or more columns:
+
+- `min_chars` (non-negative) is a hard minimum: rows with
+  `len_chars < min_chars` drop.
+- `max_sigma` drops rows above `mean + max_sigma * std`. Because `trim` is
+  dataset-stage, the statistics are computed per column over the whole dataset,
+  once per run. There is no lower statistical bound.
+
+Both bounds apply together, and every configured column is checked, so a row
+survives only when all of them pass. Lengths are computed with `str.len_chars`
+into collision-safe temporary columns prefixed `__trim_len_`, all length
+statistics are gathered with a single collect, and the temporary columns are
+always dropped before the frame is returned. Rows null in a trimmed column drop,
+because the length predicate is null for them.
+
+### Tokenise, embed, and byte-encoding ops
+
+These three derived-column ops write one output column per source column, named
+`<col><suffix>`. The optional `suffix` config field overrides the op's default:
+`_tokens` for `tokenise`, `_embedding` for `embed`, and `_bytes` for
+`byte-encoding`. All three are partition-stage.
+
+`tokenise` produces `pl.List(pl.UInt16)` columns, and nulls become empty lists.
+`tokeniser` is a scheme-prefixed reference, validated when the op config is
+built, and `tokeniser_kwargs` is per op. Tokenisers are cached in the process by
+`(reference, kwargs)`, so two tokenise ops that differ only in kwargs each get
+their own instance. Constructor kwargs bypass the tokeniser disk cache, so they
+always take effect; the Hugging Face hub cache still avoids a re-download.
+Special tokens are added, with no truncation and no padding.
+
+`embed` produces one fixed-width `Array` column per source column, using a dtype
+built from the embedder's `output_shape`. `embedder` is a scheme-prefixed
+reference and `embedder_kwargs` is per op; the instance comes from
+`StepContext.get_embedder`, whose cache is keyed by `(reference, kwargs)` and is
+shared across partitions and across ops that agree on both. Rows null in any
+embedded column are dropped before encoding. `hf` embedders wrap their inputs in
+the registry's BOS/EOS tokens first; other schemes do not wrap, because they
+tokenise inside the embedder.
+
+`byte-encoding` produces one `pl.Binary` column per source column. String
+columns are cast straight to their raw UTF-8 bytes, because Polars' `str.encode`
+only does hex or base64 and `cast(pl.Binary)` is the native path. Every other
+scalar dtype is cast through `pl.String` to its canonical text bytes. Binary
+input is passed through unchanged. Nulls are preserved, not filled. An existing
 `<col>_bytes` target is replaced. Nested dtypes have no native string cast and
 raise a Polars error.
 
-Code: src/neurogen/data/preprocess/clean.py,
-src/neurogen/data/preprocess/tokenise.py, src/neurogen/data/preprocess/embed.py
+Code: src/neurogen/data/preprocess/filters.py,
+src/neurogen/data/preprocess/word_filters.py,
+src/neurogen/data/preprocess/lowercase.py,
+src/neurogen/data/preprocess/trim.py,
+src/neurogen/data/preprocess/dropna.py,
+src/neurogen/data/preprocess/tokenise.py,
+src/neurogen/data/preprocess/embed.py,
+src/neurogen/data/preprocess/byte_encoding.py
 
 ### Embedders
 
@@ -306,7 +474,7 @@ Embedders implement the `TextEmbedder` protocol: `output_shape` plus
 `encode(texts) -> list[Any]`, registered under a string key with
 `@register_embedder`. `output_shape` is the shape of one row's value,
 excluding the batch dimension: `(H,)` for a plain vector, `(k, H)` for a
-stack of vectors. `_run_embed` builds a matching (possibly nested) fixed-size
+stack of vectors. `EmbedOp` builds a matching (possibly nested) fixed-size
 polars `Array` dtype from it.
 
 An embedder is selected with a reference of the form `<scheme>:<name>`. A bare
@@ -318,6 +486,10 @@ are:
 - `local:name` - a model registered in the local model registry; the
   constructed object must satisfy `TextEmbedder`.
 - `tf:name` - accepted by the parser; the loader is not implemented yet.
+
+`embedder_kwargs` on an embed op is per op, and reaches the constructor through
+`StepContext.get_embedder`, so one instance serves every partition and every op
+that names the same reference and kwargs.
 
 The local registry is populated from the `[models]` table in the project
 `config.toml`. Each entry names a model and its four paths:
@@ -337,36 +509,60 @@ resolves with no CLI flag. Entries can also be added from Python with
 or a name containing `: / \\ " '`) fails loudly at registration with the
 offending entry named.
 
-Malformed references fail at CLI parse time with a message naming the input,
-the expected `<scheme>:<name>` format and the valid schemes. Registered local
-model names may not contain `:`, `/`, `\\`, `"` or `'`.
+Malformed references fail when the op config is validated, which the CLI does
+while parsing `--op`, with a message naming the input, the expected
+`<scheme>:<name>` format and the valid schemes. Registered local model names may
+not contain `:`, `/`, `\\`, `"` or `'`.
 
-Currently registered HF keys (defined in `EMBEDDERS`):
+The HF metadata registry `EMBEDDERS` carries two keys:
 
 - `modernbert-base` - answerdotai/ModernBERT-base, 768-dim
 - `modernbert-embed-base` - nomic-ai/modernbert-embed-base, 768-dim
 
-Both use `HuggingFaceEmbedder`: lazy loading, mean pooling, configurable dtype
-(bfloat16 default), device, batch size, optional torch.compile. Empty texts are
-replaced with the unk token before encoding. The registry also carries each
-key's BOS/EOS tokens so the pipeline can wrap inputs consistently.
+`HuggingFaceEmbedder` is the class registered for `modernbert-base`: lazy
+loading, mean pooling, configurable dtype (bfloat16 default), device, batch
+size, optional torch.compile. Empty texts are replaced with the unk token before
+encoding. The metadata registry also carries each key's BOS/EOS tokens so the
+pipeline can wrap inputs consistently.
 
 On the modal runtime, `runtime.get_embedder` may return the Modal GPU-backed
 implementation instead; the pipeline code is identical either way.
 
 Code: src/neurogen/data/preprocess/embed.py,
+src/neurogen/data/preprocess/embed_dtype.py,
+src/neurogen/data/preprocess/embed_registry.py,
 src/neurogen/data/preprocess/embed_huggingface.py,
 src/neurogen/data/preprocess/embed_modal.py,
 src/neurogen/data/preprocess/model_ref.py,
 src/neurogen/data/preprocess/models.py, config/config.example.toml
 
-### Tokeniser
+### Tokenisers
 
-Wraps a HuggingFace `AutoTokenizer` (`use_fast=False`). On first use it
-downloads and saves the tokeniser locally; subsequent partitions reuse the
-loaded instance. Adds BOS/EOS special tokens, no truncation or padding.
+`TokeniseOp` resolves its reference through `neurogen.data.tokenisers`, using
+the same `<scheme>:<name>` form as embedders. A bare name defaults to `hf`,
+except a bare name that matches a builtin builder, which canonicalises to
+`builtin:<name>`. The schemes are:
 
-Code: src/neurogen/data/preprocess/tokenise.py
+- `hf:name` - a Hugging Face id or filesystem path, loaded with
+  `AutoTokenizer`.
+- `local:name` - the tokeniser artefact of a model registered in the local
+  model registry.
+- `builtin:name` - a tokeniser assembled from code with no download, for
+  example `builtin:single-byte`.
+
+`TokeniseConfig` canonicalises the reference when the op config is built, so an
+unknown `builtin:` name fails while the CLI parses `--op`, with no model
+download.
+
+Hub tokenisers are downloaded and saved under
+`<FORECITE_CACHE_DIR or ./.temp>/tokenisers/<safe reference>` on first use and
+reused afterwards; builtin and `local:` tokenisers are never written there.
+Constructor kwargs bypass that disk cache so they always take effect, while the
+Hugging Face hub cache still avoids a re-download. `load_tokenizer` is the one
+entry point, shared with the training strategy.
+
+Code: src/neurogen/data/preprocess/tokenise.py,
+src/neurogen/data/tokenisers/cache.py, src/neurogen/data/tokenisers/ref.py
 
 ## Engineer pipeline
 
