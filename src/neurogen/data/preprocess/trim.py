@@ -70,7 +70,7 @@ def _length_column_names(
 class TrimOp:
     """Drop rows that fail the configured length bounds."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = TrimConfig
 
     def __init__(self, config: TrimConfig) -> None:

@@ -89,12 +89,12 @@ def _unique_column_name(base: str, existing: set[str]) -> str:
     return name
 
 
-def _load_staged_ops(
+def _load_scoped_ops(
     steps: tuple[OpStep, ...],
 ) -> tuple[list[PreprocessOp], list[PreprocessOp]]:
-    """Load every step once and split it by stage.
+    """Load every step once and split it by scope.
 
-    Dataset-stage ops must precede partition-stage ops: a dataset op after a
+    Dataset-scope ops must precede partition-scope ops: a dataset op after a
     partition op cannot see the whole dataset without undoing the partition
     split, so reject that ordering rather than silently reordering steps.
     """
@@ -103,12 +103,12 @@ def _load_staged_ops(
     seen_partition = False
     for index, step in enumerate(steps):
         op = load_op(step)
-        if op.stage == "dataset":
+        if op.scope == "dataset":
             if seen_partition:
                 raise ValueError(
-                    f"dataset-stage op {step.op!r} (step {index}) appears "
-                    "after a partition-stage op; dataset-stage ops must all "
-                    "come before partition-stage ops"
+                    f"dataset-scope op {step.op!r} (step {index}) appears "
+                    "after a partition-scope op; dataset-scope ops must all "
+                    "come before partition-scope ops"
                 )
             dataset_ops.append(op)
         else:
@@ -126,7 +126,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     os.makedirs(destination_path, exist_ok=True)
     logger.info(f"Preprocessing {source_path} -> {destination_path}")
 
-    dataset_ops, partition_ops = _load_staged_ops(job.steps)
+    dataset_ops, partition_ops = _load_scoped_ops(job.steps)
 
     # Sorted for a stable scan order across runs (glob order is not guaranteed).
     files = sorted(source_path.glob("*.par*"))
@@ -177,7 +177,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
     n_partitions = max(1, min(n_partitions, math.ceil(n_rows / rows_per_part)))
 
-    # Partition and row identity are assigned only after dataset-stage ops so
+    # Partition and row identity are assigned only after dataset-scope ops so
     # those ops see the complete, unpartitioned dataset. Use collision-safe
     # names so a source column called idx or part is preserved.
     schema_names = set(lf_whole.collect_schema().names())

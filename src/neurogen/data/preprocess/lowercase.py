@@ -1,7 +1,7 @@
 """Lowercase op: canonicalise case across one or more text columns.
 
 Split out of the legacy ``clean`` op (plan 2.1 T1b) so that case folding can
-be staged independently. LazyFrame in / LazyFrame out; no collect.
+be scoped independently. LazyFrame in / LazyFrame out; no collect.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class LowercaseConfig(BaseModel):
 class LowercaseOp:
     """Lowercase every configured column in place."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = LowercaseConfig
 
     def __init__(self, config: LowercaseConfig) -> None:

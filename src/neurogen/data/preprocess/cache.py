@@ -1,7 +1,7 @@
 """Temporary on-disk cache for staged preprocessing runs.
 
 The pipeline may materialise a single, partitioned parquet between the
-dataset-stage and partition-stage ops so each partition pass scans one compact
+dataset-scope and partition-scope ops so each partition pass scans one compact
 file instead of re-evaluating the whole dataset pipeline. Cache directories live
 under ``<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>`` and are normal
 temporary run state, not a durable dataset cache.

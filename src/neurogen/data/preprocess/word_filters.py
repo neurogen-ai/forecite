@@ -249,7 +249,7 @@ def _drop_matching(
 class RequireTerminalPeriodOp:
     """Keep rows where every configured column ends with a period."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = RequireTerminalPeriodConfig
 
     def __init__(self, config: RequireTerminalPeriodConfig) -> None:
@@ -266,7 +266,7 @@ class RequireTerminalPeriodOp:
 class FilterLanguageOp:
     """Drop rows whose text matches a non-English marker."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterLanguageConfig
 
     def __init__(self, config: FilterLanguageConfig) -> None:
@@ -281,7 +281,7 @@ class FilterLanguageOp:
 class FilterHtmlErrorOp:
     """Drop rows that hold scraped chrome, login walls or error pages."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterHtmlErrorConfig
 
     def __init__(self, config: FilterHtmlErrorConfig) -> None:
@@ -296,7 +296,7 @@ class FilterHtmlErrorOp:
 class FilterContentOp:
     """Drop rows that hold boilerplate content blocks."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterContentConfig
 
     def __init__(self, config: FilterContentConfig) -> None:
@@ -311,7 +311,7 @@ class FilterContentOp:
 class MarkLanguageOp:
     """Mark rows whose text matches a non-English marker as ``"unknown"``."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = MarkLanguageConfig
 
     def __init__(self, config: MarkLanguageConfig) -> None:

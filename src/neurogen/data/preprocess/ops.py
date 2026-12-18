@@ -42,11 +42,11 @@ _OP_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 class PreprocessOp(Protocol):
     """A preprocess operation with a Pydantic config and a frame transform."""
 
-    #: Staging granularity the op runs at. ``"dataset"`` ops consume a whole
+    #: Scope granularity the op runs at. ``"dataset"`` ops consume a whole
     #: dataset at once; ``"partition"`` ops run once per partition. Ops that
     #: do not declare it are treated as ``"partition"`` by
     #: :func:`preprocess_op`, which also normalises the attribute.
-    stage: Literal["dataset", "partition"]
+    scope: Literal["dataset", "partition"]
 
     config: type[BaseModel]
 
@@ -76,12 +76,12 @@ def preprocess_op(name: str) -> Any:
                 f"preprocess op {name!r} ({cls.__module__}.{cls.__qualname__}) "
                 "must implement a callable 'process' method"
             )
-        stage = getattr(cls, "stage", "partition")
-        if stage not in ("dataset", "partition"):
+        scope = getattr(cls, "scope", "partition")
+        if scope not in ("dataset", "partition"):
             raise TypeError(
                 f"preprocess op {name!r} ({cls.__module__}.{cls.__qualname__}) "
-                f"must declare 'stage' as 'dataset' or 'partition', got "
-                f"{stage!r}"
+                f"must declare 'scope' as 'dataset' or 'partition', got "
+                f"{scope!r}"
             )
         try:
             inspect.signature(cls).bind(object())
@@ -99,7 +99,7 @@ def preprocess_op(name: str) -> Any:
                 f"must define process(self, lf, ctx): {exc}"
             ) from exc
         cls.__preprocess_op_name__ = name  # type: ignore[attr-defined]
-        cls.stage = stage  # type: ignore[attr-defined]
+        cls.scope = scope  # type: ignore[attr-defined]
         return cls
 
     return decorator

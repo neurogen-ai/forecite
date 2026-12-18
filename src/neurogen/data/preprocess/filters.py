@@ -1,4 +1,4 @@
-"""Dataset-stage row filters over a single column.
+"""Dataset-scope row filters over a single column.
 
 Each op validates its configuration eagerly (exactly one column, required
 comparison value) and applies a single row predicate. Filter expressions are
@@ -113,7 +113,7 @@ def _comparison_literal(val: Any, value_type: _ValueType) -> pl.Expr:
 class FilterEqOp:
     """Keep rows where the column equals ``val``."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterEqConfig
 
     def __init__(self, config: FilterEqConfig) -> None:
@@ -128,7 +128,7 @@ class FilterEqOp:
 class FilterInOp:
     """Keep rows where the column is in ``vals``."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterInConfig
 
     def __init__(self, config: FilterInConfig) -> None:
@@ -143,7 +143,7 @@ class FilterInOp:
 class FilterGeOp:
     """Keep rows where the column is greater than or equal to ``val``."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterGeConfig
 
     def __init__(self, config: FilterGeConfig) -> None:
@@ -159,7 +159,7 @@ class FilterGeOp:
 class FilterLtOp:
     """Keep rows where the column is less than ``val``."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = FilterLtConfig
 
     def __init__(self, config: FilterLtConfig) -> None:
