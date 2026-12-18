@@ -21,7 +21,10 @@ serverless GPUs.
    [docs/experiments.md](experiments.md).
 2. The CLI (`src/neurogen/cli.py`) resolves the experiment and dispatches to a
    Typer subcommand:
-   - `preprocess` - clean, tokenise, embed, byte-encode the raw data
+   - `preprocess` - run ordered `--op` steps over the raw data: filter rows,
+     transform columns, then tokenise, embed, or byte-encode. Builtin and
+     project ops resolve through one registry, `--list-ops` prints them with
+     their config arguments, and staged intermediates are cached by default
    - `describe` - dataset statistics and a random row sample
    - `engineer` - feature engineering pipeline
    - `eval` - config-driven evaluation over sliding windows, JSON export
@@ -92,7 +95,9 @@ experiment module at that dataset name. See
   - `datasets/` - custom PyTorch datasets and the Arrow IPC cache
   - `sources/` - pluggable data sources (local filesystem, Modal volume, S3 staging)
   - `samplers/` - binned and portion-based samplers
-  - `preprocess/` - cleaning, tokenisation, embedding steps
+  - `preprocess/` - the op protocol and registry, AST-only project op
+    discovery, filter and text ops, tokenise/embed/byte-encoding ops, the
+    staging run cache, and the pipeline driver
   - `pipeline/`, `formaters/` - describe/engineer jobs and value formatting
 - `src/neurogen/experiments/` - the builtin experiments reachable as `neurogen:<name>`
 - `src/neurogen/models/` - model implementations
