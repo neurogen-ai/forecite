@@ -174,7 +174,7 @@ Project preprocess ops live in `__PACKAGE__/preprocess/`. The generated
 `MyLowercaseConfig` Pydantic model plus a `MyLowercase` class decorated with
 `@preprocess_op("my_lowercase")` that lowercases the configured columns. Run
 it over a source with
-`neurogen preprocess <origin> --op "my_lowercase:text"`, or add your own
+`neurogen preprocess <origin> --op "my_lowercase:col=text"`, or add your own
 decorated classes to that directory; `neurogen` finds them by parsing the
 sources, so no registration is needed.
 

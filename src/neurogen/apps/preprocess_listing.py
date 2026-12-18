@@ -68,9 +68,15 @@ def _format_default(value: Any) -> str:
 
 def _format_field(name: str, field: FieldInfo) -> str:
     """One ``name: type`` entry, marking required fields or defaults."""
-    if name == "cols":
-        return f"cols: {_format_type(field.annotation)} (required; repeat col=<name>)"
     type_name = _format_type(field.annotation)
+    if name == "cols":
+        if field.is_required():
+            return f"cols: {type_name} (required; repeat col=<name>)"
+        default = field.get_default(call_default_factory=True)
+        return (
+            f"cols: {type_name} = {_format_default(default)} "
+            "(repeat col=<name>)"
+        )
     if field.is_required():
         return f"{name}: {type_name} (required)"
     default = field.get_default(call_default_factory=True)

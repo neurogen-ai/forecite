@@ -10,7 +10,7 @@ An op declares a Pydantic ``config`` and implements
 ``process(self, lf, ctx)`` returning a new ``LazyFrame``. Use it from the
 project's pipeline steps, e.g.::
 
-    neurogen preprocess data/example --op "my_lowercase:text"
+    neurogen preprocess data/example --op "my_lowercase:col=text"
 """
 
 from __future__ import annotations

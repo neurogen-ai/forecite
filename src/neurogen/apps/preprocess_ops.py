@@ -35,9 +35,9 @@ The body after the first colon is either one JSON object or top-level
 in the parsed pipeline; zero or multiple matches are rejected. Repeated
 ``--kwargs`` calls for different keys on that same unique op merge, while any
 duplicate key - inside one call, across two calls, or between ``--op`` and
-``--kwargs`` - is rejected. ``col`` and ``cols`` are both accepted by
-``--kwargs`` and canonicalise to the ``cols`` config field; ``--op`` still only
-accepts ``col=``.
+``--kwargs`` - is rejected. ``col`` and ``cols`` in ``--kwargs`` canonicalise
+to ``cols`` so a column supplied through both sources is reported as a clear
+duplicate; ``--op`` still only accepts ``col=``.
 
 ``--tokeniser-kwargs`` and ``--embedder-kwargs`` are comma-separated
 ``key=value`` lists. Repeated occurrences of a flag merge into one dict
@@ -187,7 +187,12 @@ def _parse_inline_value(raw: str, spec: str, name: str) -> Any:
 
 
 def _parse_op_tokens(
-    name: str, spec: str, body: str, sequence_keys: set[str]
+    name: str,
+    spec: str,
+    body: str,
+    sequence_keys: set[str],
+    *,
+    has_cols_field: bool,
 ) -> tuple[list[str], dict[str, Any]]:
     """Split one op body into its columns and its config fields."""
     cols: list[str] = []
@@ -220,6 +225,19 @@ def _parse_op_tokens(
 
         if key == "col":
             active_sequence = None
+            if value.startswith('"'):
+                try:
+                    decoded_col = json.loads(value)
+                except json.JSONDecodeError:
+                    raise _bad(
+                        f"invalid quoted column name {value!r} in op {spec!r}"
+                    ) from None
+                if not isinstance(decoded_col, str):
+                    raise _bad(
+                        f"column name in op {spec!r} must be a string, got "
+                        f"{decoded_col!r}"
+                    )
+                value = decoded_col
             cols.append(value)
             continue
         if key == "cols":
@@ -238,8 +256,13 @@ def _parse_op_tokens(
             fields[key] = decoded
             active_sequence = None
 
-    if not cols:
+    if has_cols_field and not cols:
         raise _bad(f"malformed op spec {spec!r}: no columns given")
+    if not has_cols_field and cols:
+        raise _bad(
+            f"op {name!r} config has no 'cols' field; remove col=... from "
+            f"{spec!r}"
+        )
     dupes = {c for c in cols if cols.count(c) > 1}
     if dupes:
         raise _bad(f"duplicate column(s) {sorted(dupes)} in op {spec!r}")
@@ -417,8 +440,9 @@ def _apply_op_kwargs(
         matches = [item for item in parsed if item.ref.name == name]
         if not matches:
             raise _bad(
-                f"--kwargs target {name!r} does not match any op in the "
-                "pipeline; --kwargs must name exactly one op that is present"
+                f"--kwargs target {name!r} does not match any --op in the "
+                "pipeline; date-generated steps are not --kwargs targets. "
+                "--kwargs must name exactly one op that is present"
             )
         if len(matches) > 1:
             raise _bad(
@@ -439,6 +463,25 @@ def _apply_op_kwargs(
                 )
             target.config[key] = value
             target.kwargs_keys.add(key)
+
+
+def _merge_op_dict_kwargs(
+    inline: Any,
+    flag_kwargs: dict[str, Any],
+    *,
+    op_name: str,
+    field: str,
+    flag: str,
+) -> dict[str, Any]:
+    """Merge global dict kwargs, rejecting silent per-op overrides."""
+    inline_dict = inline if isinstance(inline, dict) else {}
+    overlap = sorted(set(inline_dict) & set(flag_kwargs))
+    if overlap:
+        raise _bad(
+            f"duplicate {field} key(s) {overlap} for op {op_name!r}: supplied "
+            f"by both --op/--kwargs and {flag}"
+        )
+    return {**inline_dict, **flag_kwargs}
 
 
 def _parse_ops(
@@ -481,13 +524,23 @@ def _parse_ops(
             raise _bad(str(exc)) from None
         config_cls = _load_config_model(registry, ref, spec)
         sequence_keys = _sequence_keys(config_cls)
-        cols, raw = _parse_op_tokens(name, spec, body, sequence_keys)
+        has_cols_field = "cols" in config_cls.model_fields
+        cols, raw = _parse_op_tokens(
+            name,
+            spec,
+            body,
+            sequence_keys,
+            has_cols_field=has_cols_field,
+        )
+        config = dict(raw)
+        if has_cols_field:
+            config["cols"] = cols
         parsed.append(
             _ParsedOp(
                 spec=spec,
                 ref=ref,
                 config_cls=config_cls,
-                config={"cols": cols, **raw},
+                config=config,
             )
         )
 
@@ -503,19 +556,23 @@ def _parse_ops(
         if item.ref.name == "tokenise":
             has_tokenise = True
             if merged_tokeniser_kwargs:
-                inline = config.get("tokeniser_kwargs")
-                config["tokeniser_kwargs"] = {
-                    **(inline if isinstance(inline, dict) else {}),
-                    **merged_tokeniser_kwargs,
-                }
+                config["tokeniser_kwargs"] = _merge_op_dict_kwargs(
+                    config.get("tokeniser_kwargs"),
+                    merged_tokeniser_kwargs,
+                    op_name=item.ref.name,
+                    field="tokeniser_kwargs",
+                    flag="--tokeniser-kwargs",
+                )
         elif item.ref.name == "embed":
             has_embed = True
             if merged_embedder_kwargs:
-                inline = config.get("embedder_kwargs")
-                config["embedder_kwargs"] = {
-                    **(inline if isinstance(inline, dict) else {}),
-                    **merged_embedder_kwargs,
-                }
+                config["embedder_kwargs"] = _merge_op_dict_kwargs(
+                    config.get("embedder_kwargs"),
+                    merged_embedder_kwargs,
+                    op_name=item.ref.name,
+                    field="embedder_kwargs",
+                    flag="--embedder-kwargs",
+                )
 
         step, stage = _resolve_config(
             registry, item.ref, item.config_cls, item.spec, config

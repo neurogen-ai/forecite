@@ -47,10 +47,10 @@ def _list_ops_callback(
     project = root_obj.get("project") if isinstance(root_obj, dict) else None
     try:
         registry = build_op_registry(project)
+        render_op_listing(registry)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
-    render_op_listing(registry)
     raise typer.Exit()
 
 
@@ -204,7 +204,9 @@ def main(
         "--tokeniser-kwargs",
         help=(
             "Constructor kwargs for every tokenise op, as comma-separated "
-            "key=value pairs. Repeatable; later keys win. Values are "
+            "key=value pairs. Repeated keys within this flag use later-wins, "
+            "but keys already present in an op's tokeniser_kwargs via --op or "
+            "--kwargs are rejected rather than overridden. Values are "
             "JSON-decoded when possible, so batch_size=16 is an int and "
             "device=cpu stays a string; quote a value to force a string, e.g. "
             "--tokeniser-kwargs 'revision=\"20240101\",use_fast=false'."
@@ -215,7 +217,9 @@ def main(
         "--embedder-kwargs",
         help=(
             "Constructor kwargs for every embed op, as comma-separated "
-            "key=value pairs. Repeatable; later keys win. Values are "
+            "key=value pairs. Repeated keys within this flag use later-wins, "
+            "but keys already present in an op's embedder_kwargs via --op or "
+            "--kwargs are rejected rather than overridden. Values are "
             "JSON-decoded when possible, so batch_size=16 is an int and "
             "device=cpu stays a string; quote a value to force a string, e.g. "
             "--embedder-kwargs 'device=cpu,batch_size=16'."
@@ -322,7 +326,7 @@ def main(
     Dataset-scope ops (filters, lowercase, trim, word filters) must come
     before partition-scope ops (dropna, tokenise, embed). Derived column
     names default to <col>_tokens / <col>_embedding / <col>_bytes and can be
-    changed with suffix=, e.g. --op "tokenise:text,suffix=_tok".
+    changed with suffix=, e.g. --op "tokenise:col=text,suffix=_tok".
     --start-date/--end-date build filter-ge/filter-lt ops on --time-col and
     run before the user ops.
     """

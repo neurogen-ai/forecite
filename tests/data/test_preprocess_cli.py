@@ -19,13 +19,35 @@ from typing import Any
 import polars as pl
 import pytest
 import typer
+from pydantic import BaseModel, ConfigDict
 from typer.testing import CliRunner
 
 from neurogen.apps.preprocess import main as preprocess_main
 from neurogen.apps.preprocess_ops import _parse_ops, _split_top_level
 from neurogen.data.preprocess.discovery import BUILTIN_OPS
-from neurogen.data.preprocess.ops import OpRef, OpRegistry
+from neurogen.data.preprocess.ops import OpRef, OpRegistry, preprocess_op
 from neurogen.data.preprocess.steps import OpStep
+
+class _NoColsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    value: int
+
+
+@preprocess_op("test-no-cols")
+class _NoColsOp:
+    """A project op with no cols field."""
+
+    config = _NoColsConfig
+
+    def __init__(self, config: _NoColsConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx: Any) -> pl.LazyFrame:
+        del ctx
+        return lf
+
 
 # ------------------------------------------------------------- parse table
 
@@ -242,11 +264,6 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
     (
-        ["tokenise:col=title,col=abstract,suffix=_tok"],
-        {},
-        (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
-    ),
-    (
         ["tokenise:col=text,tokeniser=local:demo"],
         {},
         (_step("tokenise", ["text"], tokeniser="local:demo"),),
@@ -338,7 +355,6 @@ _PARSE_IDS = [
     "tokenise-embed-defaults",
     "inline-tokeniser-and-embedder",
     "inline-suffix-per-op",
-    "repeated-col-key",
     "col-key-columns",
     "tokeniser-local-scheme",
     "tokeniser-builtin-scheme",
@@ -350,6 +366,9 @@ _PARSE_IDS = [
     "kwargs-merged-later-wins",
     "kwargs-value-types",
 ]
+
+
+assert len(_PARSE_CASES) == len(_PARSE_IDS)
 
 
 @pytest.mark.parametrize(
@@ -412,7 +431,7 @@ def test_parse_ops_kwargs_merge_different_keys_on_unique_op() -> None:
         pytest.param(
             ["lowercase:col=text"],
             ['filter-in:{"vals": ["a"]}'],
-            "does not match any op",
+            "does not match any --op",
             id="kwargs-zero-target",
         ),
         pytest.param(
@@ -543,6 +562,45 @@ def test_parse_ops_uses_model_defaults() -> None:
         },
         {"cols": ["text"], "suffix": None},
     ]
+
+
+def test_parse_ops_col_value_supports_quoted_comma_column() -> None:
+    steps = _parse_ops(['lowercase:col="a,b"'])
+    assert steps[0].config["cols"] == ["a,b"]
+
+
+def test_parse_ops_config_without_cols_field_is_invocable() -> None:
+    registry = OpRegistry(
+        (
+            OpRef(
+                name="test-no-cols",
+                module=__name__,
+                cls="_NoColsOp",
+                origin="project",
+            ),
+        )
+    )
+    step = _parse_ops(
+        ["test-no-cols:name=x,value=1"], registry=registry
+    )[0]
+    assert step.config == {"name": "x", "value": 1}
+
+
+def test_parse_ops_config_without_cols_field_rejects_col() -> None:
+    registry = OpRegistry(
+        (
+            OpRef(
+                name="test-no-cols",
+                module=__name__,
+                cls="_NoColsOp",
+                origin="project",
+            ),
+        )
+    )
+    with pytest.raises(typer.BadParameter, match="has no 'cols' field"):
+        _parse_ops(
+            ["test-no-cols:col=x,name=x,value=1"], registry=registry
+        )
 
 
 def test_parse_ops_configs_are_json_safe() -> None:
@@ -728,6 +786,23 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             {},
             "duplicate key 'val'",
             id="duplicate-filter-val",
+        ),
+        pytest.param(
+            ["trim:col=a,min_chars=5,b"],
+            {},
+            "bare token 'b' is not a column alias",
+            id="bare-token-after-scalar-key",
+        ),
+        pytest.param(
+            ["tokenise:col=text"],
+            {
+                "tokeniser_kwargs": ["device=cpu"],
+                "op_kwargs": [
+                    'tokenise:{"tokeniser_kwargs":{"device":"cuda"}}'
+                ],
+            },
+            "duplicate tokeniser_kwargs key",
+            id="global-kwargs-overlap-rejected",
         ),
         pytest.param(
             ["lowercase:title"],

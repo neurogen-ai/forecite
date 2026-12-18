@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
@@ -170,3 +171,63 @@ def test_normal_invocation_without_origin_requires_argument() -> None:
 
     assert result.exit_code != 0
     assert "Missing argument" in result.output
+
+
+def test_broken_project_op_is_a_clean_bad_parameter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "broken_pkg"
+    preprocess = package / "preprocess"
+    preprocess.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (preprocess / "__init__.py").write_text("", encoding="utf-8")
+    (preprocess / "broken.py").write_text(
+        """
+import does_not_exist
+
+from neurogen.data.preprocess.ops import preprocess_op
+
+
+@preprocess_op("broken")
+class Broken:
+    def process(self, lf, ctx):
+        return lf
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    project = Project(
+        root=tmp_path,
+        package="broken_pkg",
+        experiments="broken_pkg.experiments",
+        marker=tmp_path / "pyproject.toml",
+    )
+    try:
+        result = runner.invoke(
+            _cli_app(project), ["preprocess", "--list-ops"]
+        )
+    finally:
+        for name in list(sys.modules):
+            if name == "broken_pkg" or name.startswith("broken_pkg."):
+                sys.modules.pop(name, None)
+
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "cannot import preprocess op" in result.output
+    assert "does_not_exist" in result.output
+
+
+def test_normal_app_import_does_not_load_listing_or_op_modules() -> None:
+    code = (
+        "import sys; import neurogen.apps.preprocess; "
+        "forbidden = {'neurogen.apps.preprocess_listing', "
+        "'neurogen.data.preprocess.tokenise'} & set(sys.modules); "
+        "assert not forbidden, forbidden"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
