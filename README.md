@@ -44,10 +44,12 @@ neurogen train -e builtin_example --name demo --no-gpu
 `init` writes a project named `demo` with a sample dataset and two
 classification examples: `builtin_example` imports only builtin components plus
 its config, and `local_example` uses the copied `My*` model, dataset, and
-strategy modules. It refuses to overwrite files unless you pass `--force`. It
-runs no `git init` and no `pip install`. Pass `--no-examples` for a bare
-package, or `--no-gitignore` to leave `.gitignore` alone. The scaffold does not
-create a `tokenisers/` directory; add one when you write a custom tokeniser.
+strategy modules. It also writes a working project preprocess op,
+`<package>/preprocess/my_lowercase.py`. It refuses to overwrite files unless
+you pass `--force`. It runs no `git init` and no `pip install`. Pass
+`--no-examples` for a bare package, or `--no-gitignore` to leave `.gitignore`
+alone. The scaffold does not create a `tokenisers/` directory; add one when you
+write a custom tokeniser.
 
 ## Projects
 
@@ -106,7 +108,8 @@ neurogen -e neurogen:rhlm train -s smoke --no-gpu
 ## Writing components
 
 Models, datasets, strategies, and tokenisers are ordinary modules under the
-package. An experiment imports them directly:
+package, and an experiment imports them directly. Preprocess ops are
+discovered from source:
 
 | Kind | Project location | Builtin location |
 |---|---|---|
@@ -114,12 +117,19 @@ package. An experiment imports them directly:
 | Datasets | `<package>/datasets/` | `neurogen.data.datasets` |
 | Strategies | `<package>/strategies/` | `neurogen.training.strategies` |
 | Tokenisers | `<package>/tokenisers/` | `neurogen.data.tokenisers` |
+| Preprocess ops | `<package>/preprocess/` | `neurogen.data.preprocess` |
 
 There is no plugin registry and no editable install. The generated
 `my_text_scalar_dataset.py`, `my_transformer_class.py`, and
 `my_classification_strategy.py` files in the local example carry docstrings
 that give the input and output shapes and dtypes. Read them before writing your
 own.
+
+Preprocess ops are the one registered kind: a class decorated with
+`@preprocess_op("<name>")` under `<package>/preprocess/` is found by parsing
+that directory, so nothing needs importing to register it. The generated
+`my_lowercase.py` is a working example, and `neurogen preprocess --list-ops`
+prints every available op with its arguments.
 
 Builtin components include `TextSequenceDataset`, `TextScalarDataset`,
 `TextSequenceStrategy`, `ClassificationStrategy`, and
@@ -176,7 +186,7 @@ neurogen -e builtin_example train --name run-1 --no-gpu
 | App | Purpose |
 |---|---|
 | `init` | Scaffold a project |
-| `preprocess` | Clean, tokenise, embed, and byte-encode raw data |
+| `preprocess` | Run ordered `--op` steps: filters, text ops, tokenise, embed, byte-encode |
 | `describe` | Profile a dataset: dtypes, per-column statistics, and a row sample |
 | `engineer` | Compute derived features, such as column lengths and years to first citation |
 | `train` | Train an experiment, with `torch.compile`, resume, and early stopping |
