@@ -59,6 +59,7 @@ ALWAYS_FILES = {
     "demo/models/__init__.py",
     "demo/datasets/__init__.py",
     "demo/strategies/__init__.py",
+    "demo/preprocess/__init__.py",
 }
 
 #: Added on top of ``ALWAYS_FILES`` unless ``--no-examples`` is passed.
@@ -70,6 +71,7 @@ EXAMPLE_FILES = {
     "demo/datasets/my_text_scalar_dataset.py",
     "demo/models/my_transformer_class.py",
     "demo/strategies/my_classification_strategy.py",
+    "demo/preprocess/my_lowercase.py",
     "data/example/data.parquet",
 }
 
@@ -87,6 +89,7 @@ EXAMPLE_TEMPLATES = (
         "my_classification_strategy.py.tmpl",
         "demo/strategies/my_classification_strategy.py",
     ),
+    ("my_lowercase.py.tmpl", "demo/preprocess/my_lowercase.py"),
 )
 
 PROJECT_NAME = "demo"
@@ -428,9 +431,11 @@ class TestGeneratedExamples:
             builtin_config = importlib.import_module("demo.config.builtin_example")
             local_config = importlib.import_module("demo.config.local_example")
             tune = importlib.import_module("demo.config.tune")
+            preprocess = importlib.import_module("demo.preprocess.my_lowercase")
             assert isinstance(local_config.MODEL_CONFIG, model.MyModelConfig)
             assert hasattr(dataset, "MyTextScalarDataset")
             assert hasattr(strategy, "MyClassificationStrategy")
+            assert hasattr(preprocess, "MyLowercase")
             assert builtin_config.EPOCHS == 1
             assert local_config.EPOCHS == 1
             assert builtin_config.MODEL_CONFIG.n_out == 1
@@ -441,6 +446,40 @@ class TestGeneratedExamples:
                     "LR": [1e-3, 1e-4],
                 }
             }
+        finally:
+            _clean_project_modules()
+
+    def test_the_preprocess_op_is_discovered_loaded_and_applied(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The generated ``my_lowercase`` op is a real project preprocess op."""
+        import polars as pl
+
+        from neurogen.data.preprocess import build_op_registry, load_op
+        from neurogen.data.preprocess.steps import OpStep
+
+        _clean_project_modules()
+        try:
+            resolved = find_project(project)
+            assert resolved is not None
+            registry = build_op_registry(resolved)
+            ref = registry.resolve("my_lowercase")
+            assert ref.origin == "project"
+            assert ref.module == "demo.preprocess.my_lowercase"
+            assert ref.cls == "MyLowercase"
+
+            # Discovery is import-free; loading the class is what imports it.
+            monkeypatch.syspath_prepend(str(project))
+            op = load_op(
+                OpStep(
+                    op=ref.name,
+                    module=ref.module,
+                    cls=ref.cls,
+                    config={"cols": ["title"]},
+                )
+            )
+            frame = op.process(pl.LazyFrame({"title": ["Hello", "WORLD"]}), None)
+            assert frame.collect()["title"].to_list() == ["hello", "world"]
         finally:
             _clean_project_modules()
 
