@@ -203,12 +203,12 @@ def test_registry_rejects_duplicate_names_naming_both_refs() -> None:
 
 
 def test_registry_resolves_ref_and_suggests_on_unknown() -> None:
-    ref = _ref("clean")
+    ref = _ref("lowercase")
     registry = OpRegistry((ref,))
-    assert registry.resolve("clean") is ref
+    assert registry.resolve("lowercase") is ref
 
-    with pytest.raises(ValueError, match=r"did you mean \['clean'\]"):
-        registry.resolve("cleen")
+    with pytest.raises(ValueError, match=r"did you mean \['lowercase'\]"):
+        registry.resolve("lowercas")
 
 
 def test_registry_load_class_verifies_decorator_name(
@@ -392,11 +392,22 @@ def test_build_op_registry_builtin_only_is_sorted() -> None:
     registry = build_op_registry(None)
     assert registry.names() == [
         "byte-encoding",
-        "clean",
         "dropna",
         "embed",
+        "filter-content",
+        "filter-eq",
+        "filter-ge",
+        "filter-html-error",
+        "filter-in",
+        "filter-language",
+        "filter-lt",
+        "lowercase",
+        "mark-language",
+        "require-terminal-period",
         "tokenise",
+        "trim",
     ]
+    assert len(registry.names()) == len(BUILTIN_OPS) == 15
     for name in registry.names():
         assert registry.resolve(name).origin == "builtin"
 
@@ -411,7 +422,7 @@ def test_build_op_registry_merges_project_ops(tmp_path: Path) -> None:
     assert len(registry.names()) == len(BUILTIN_OPS) + 2
     assert registry.resolve("first-op").origin == "project"
     assert registry.resolve("second-op").origin == "project"
-    assert registry.resolve("clean").origin == "builtin"
+    assert registry.resolve("lowercase").origin == "builtin"
 
 
 def test_build_op_registry_rejects_builtin_collision(tmp_path: Path) -> None:
@@ -429,8 +440,8 @@ class Cfg(BaseModel):
     cols: tuple[str, ...]
 
 
-@preprocess_op("clean")
-class CleanImpostor:
+@preprocess_op("lowercase")
+class LowercaseImpostor:
     config = Cfg
 
     def process(self, lf):
@@ -438,7 +449,9 @@ class CleanImpostor:
 ''',
         },
     )
-    with pytest.raises(ValueError, match="duplicate preprocess op name 'clean'"):
+    with pytest.raises(
+        ValueError, match="duplicate preprocess op name 'lowercase'"
+    ):
         build_op_registry(project)
 
 

@@ -1,10 +1,10 @@
 """Preprocess CLI: op-spec parser tables plus app-level parse behaviour.
 
 ``neurogen.apps.preprocess_ops._parse_ops`` is the pure-op parser named in
-docs/design/tests.md as a table-tier target: ordered ``--op`` values and the
-clean-param accumulators in, ``OpStep`` specs or a ``typer.BadParameter`` out.
-The app section drives the real Typer command for the failures that must
-surface as a clean parameter error rather than a traceback.
+docs/design/tests.md as a table-tier target: ordered ``--op`` values in,
+``OpStep`` specs or a ``typer.BadParameter`` out. The app section drives the
+real Typer command for the failures that must surface as a clean parameter
+error rather than a traceback.
 """
 
 from __future__ import annotations
@@ -30,7 +30,32 @@ from neurogen.data.preprocess.steps import OpStep
 
 #: Module and class each builtin op name resolves to, as recorded on OpStep.
 _OP_CLASSES: dict[str, tuple[str, str]] = {
-    "clean": ("neurogen.data.preprocess.clean", "CleanOp"),
+    "filter-eq": ("neurogen.data.preprocess.filters", "FilterEqOp"),
+    "filter-in": ("neurogen.data.preprocess.filters", "FilterInOp"),
+    "filter-ge": ("neurogen.data.preprocess.filters", "FilterGeOp"),
+    "filter-lt": ("neurogen.data.preprocess.filters", "FilterLtOp"),
+    "lowercase": ("neurogen.data.preprocess.lowercase", "LowercaseOp"),
+    "trim": ("neurogen.data.preprocess.trim", "TrimOp"),
+    "require-terminal-period": (
+        "neurogen.data.preprocess.word_filters",
+        "RequireTerminalPeriodOp",
+    ),
+    "filter-language": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterLanguageOp",
+    ),
+    "filter-html-error": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterHtmlErrorOp",
+    ),
+    "filter-content": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterContentOp",
+    ),
+    "mark-language": (
+        "neurogen.data.preprocess.word_filters",
+        "MarkLanguageOp",
+    ),
     "dropna": ("neurogen.data.preprocess.dropna", "DropNaOp"),
     "tokenise": ("neurogen.data.preprocess.tokenise", "TokeniseOp"),
     "embed": ("neurogen.data.preprocess.embed", "EmbedOp"),
@@ -39,13 +64,17 @@ _OP_CLASSES: dict[str, tuple[str, str]] = {
 
 #: Config-model defaults for each builtin op, keyed by op name.
 _DEFAULT_CONFIGS: dict[str, dict[str, Any]] = {
-    "clean": {
-        "lowercase": False,
-        "drop_quality": True,
-        "lang_policy": "mark",
-        "trim": None,
-        "require_terminal_period": False,
-    },
+    "filter-eq": {},
+    "filter-in": {},
+    "filter-ge": {"value_type": "auto"},
+    "filter-lt": {"value_type": "auto"},
+    "lowercase": {},
+    "trim": {"min_chars": None, "max_sigma": None},
+    "require-terminal-period": {},
+    "filter-language": {},
+    "filter-html-error": {},
+    "filter-content": {},
+    "mark-language": {"language_col": "language"},
     "dropna": {},
     "tokenise": {
         "tokeniser": "hf:whitespace",
@@ -72,59 +101,115 @@ def _step(op: str, cols: list[str], **overrides: Any) -> OpStep:
     )
 
 
+def test_builtin_op_tables_cover_every_builtin() -> None:
+    """Every discovered builtin has a module/class and config-default entry."""
+    assert {
+        (name, module, cls) for name, (module, cls) in _OP_CLASSES.items()
+    } == {(ref.name, ref.module, ref.cls) for ref in BUILTIN_OPS}
+    assert set(_DEFAULT_CONFIGS) == {ref.name for ref in BUILTIN_OPS}
+
+
 _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
     (
-        ["clean:text", "tokenise:title,abstract", "dropna:title,abstract", "embed:text"],
+        [
+            "lowercase:text",
+            "filter-eq:type,val=article",
+            "dropna:title,abstract",
+            "tokenise:title,abstract",
+            "embed:text",
+        ],
         {},
         (
-            _step("clean", ["text"]),
-            _step("tokenise", ["title", "abstract"]),
+            _step("lowercase", ["text"]),
+            _step("filter-eq", ["type"], val="article"),
             _step("dropna", ["title", "abstract"]),
+            _step("tokenise", ["title", "abstract"]),
             _step("embed", ["text"]),
         ),
     ),
     (
-        ["clean:text", "byte-encoding:title,abstract", "dropna:title"],
+        ["lowercase:text", "byte-encoding:title,abstract", "dropna:title"],
         {},
         (
-            _step("clean", ["text"]),
+            _step("lowercase", ["text"]),
             _step("byte-encoding", ["title", "abstract"]),
             _step("dropna", ["title"]),
         ),
     ),
     (
-        ["clean:a", "clean:b"],
-        {
-            "lowercase": [True, False],
-            "trim_min_chars": [20, None],
-            "trim_max_sigma": [None, 3.0],
-            "lang_policy": ["off", "drop"],
-            "drop_quality": [False, True],
-            "require_terminal_period": [True, False],
-        },
+        ["trim:a,min_chars=20", "trim:b,max_sigma=3.0"],
+        {},
+        (
+            _step("trim", ["a"], min_chars=20),
+            _step("trim", ["b"], max_sigma=3.0),
+        ),
+    ),
+    (
+        ["lowercase:a,b"],
+        {},
+        (_step("lowercase", ["a", "b"]),),
+    ),
+    (
+        ["filter-eq:type,val=article"],
+        {},
+        (_step("filter-eq", ["type"], val="article"),),
+    ),
+    (
+        ['filter-in:type,vals=["article", "book chapter"]'],
+        {},
         (
             _step(
-                "clean",
-                ["a"],
-                lowercase=True,
-                drop_quality=False,
-                lang_policy="off",
-                trim={"min_chars": 20, "max_sigma": None},
-                require_terminal_period=True,
-            ),
-            _step(
-                "clean",
-                ["b"],
-                lang_policy="drop",
-                trim={"min_chars": None, "max_sigma": 3.0},
-                require_terminal_period=False,
+                "filter-in",
+                ["type"],
+                vals=["article", "book chapter"],
             ),
         ),
     ),
     (
-        ["clean:a", "clean:b"],
-        {"lowercase": [True]},
-        (_step("clean", ["a"], lowercase=True), _step("clean", ["b"])),
+        [
+            "filter-ge:publication_date,val=2020-01-01,value_type=date",
+            "filter-lt:publication_date,val=2021-01-01,value_type=date",
+        ],
+        {},
+        (
+            _step(
+                "filter-ge",
+                ["publication_date"],
+                val="2020-01-01",
+                value_type="date",
+            ),
+            _step(
+                "filter-lt",
+                ["publication_date"],
+                val="2021-01-01",
+                value_type="date",
+            ),
+        ),
+    ),
+    (
+        ["filter-ge:year,val=2020"],
+        {},
+        (_step("filter-ge", ["year"], val=2020),),
+    ),
+    (
+        [
+            "filter-language:text",
+            "filter-html-error:title",
+            "filter-content:abstract",
+            "mark-language:text,language_col=lang",
+        ],
+        {},
+        (
+            _step("filter-language", ["text"]),
+            _step("filter-html-error", ["title"]),
+            _step("filter-content", ["abstract"]),
+            _step("mark-language", ["text"], language_col="lang"),
+        ),
+    ),
+    (
+        ["require-terminal-period:title,abstract"],
+        {},
+        (_step("require-terminal-period", ["title", "abstract"]),),
     ),
     (
         ["tokenise:t", "embed:e"],
@@ -241,8 +326,14 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
 _PARSE_IDS = [
     "ordering-across-ops",
     "byte-encoding-in-order",
-    "clean-params-attach-in-order",
-    "clean-params-exhausted-use-defaults",
+    "trim-fields-attach-in-order",
+    "lowercase-multiple-columns",
+    "filter-eq-value",
+    "filter-in-json-list",
+    "filter-ordered-dates",
+    "filter-ge-auto-default",
+    "word-filters-and-language-marker",
+    "require-terminal-period",
     "tokenise-embed-defaults",
     "inline-tokeniser-and-embedder",
     "inline-suffix-per-op",
@@ -277,22 +368,52 @@ def test_parse_ops_uses_model_defaults() -> None:
     """Configs are the JSON dump of each op's model, defaults included."""
     steps = _parse_ops(
         [
-            "clean:text",
+            "filter-eq:type,val=article",
+            'filter-in:type,vals=["article"]',
+            "filter-ge:year,val=2020",
+            "filter-lt:year,val=2021",
+            "lowercase:text",
+            "trim:text",
+            "require-terminal-period:text",
+            "filter-language:text",
+            "filter-html-error:text",
+            "filter-content:text",
+            "mark-language:text",
             "dropna:text",
             "tokenise:text",
             "embed:text",
             "byte-encoding:text",
         ]
     )
+    assert [step.op for step in steps] == [
+        "filter-eq",
+        "filter-in",
+        "filter-ge",
+        "filter-lt",
+        "lowercase",
+        "trim",
+        "require-terminal-period",
+        "filter-language",
+        "filter-html-error",
+        "filter-content",
+        "mark-language",
+        "dropna",
+        "tokenise",
+        "embed",
+        "byte-encoding",
+    ]
     assert [step.config for step in steps] == [
-        {
-            "cols": ["text"],
-            "lowercase": False,
-            "drop_quality": True,
-            "lang_policy": "mark",
-            "trim": None,
-            "require_terminal_period": False,
-        },
+        {"cols": ["type"], "val": "article"},
+        {"cols": ["type"], "vals": ["article"]},
+        {"cols": ["year"], "val": 2020, "value_type": "auto"},
+        {"cols": ["year"], "val": 2021, "value_type": "auto"},
+        {"cols": ["text"]},
+        {"cols": ["text"], "min_chars": None, "max_sigma": None},
+        {"cols": ["text"]},
+        {"cols": ["text"]},
+        {"cols": ["text"]},
+        {"cols": ["text"]},
+        {"cols": ["text"], "language_col": "language"},
         {"cols": ["text"]},
         {
             "cols": ["text"],
@@ -312,13 +433,42 @@ def test_parse_ops_uses_model_defaults() -> None:
 
 def test_parse_ops_configs_are_json_safe() -> None:
     steps = _parse_ops(
-        ["clean:a", "tokenise:t,suffix=_tok", "embed:e"],
-        trim_min_chars=[5],
+        [
+            "lowercase:a",
+            'filter-in:b,vals=["x", "y"]',
+            "trim:c,min_chars=5,max_sigma=2.5",
+            "tokenise:t,suffix=_tok",
+            "embed:e",
+        ],
         tokeniser_kwargs=["batch_size=16"],
         embedder_kwargs=["device=cpu,cache=true"],
     )
     for step in steps:
         assert json.loads(json.dumps(step.config)) == step.config
+
+
+def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
+    with pytest.raises(
+        typer.BadParameter,
+        match=(
+            "dataset-scope op 'lowercase' follows partition-scope op "
+            "'dropna'"
+        ),
+    ):
+        _parse_ops(["dropna:text", "lowercase:text"])
+    with pytest.raises(
+        typer.BadParameter,
+        match=(
+            "dataset-scope op 'filter-ge' follows partition-scope op "
+            "'tokenise'"
+        ),
+    ):
+        _parse_ops(
+            [
+                "tokenise:text",
+                "filter-ge:publication_date,val=2020-01-01",
+            ]
+        )
 
 
 @pytest.mark.parametrize(
@@ -333,9 +483,11 @@ def test_parse_ops_configs_are_json_safe() -> None:
             "expected '<op>:<colspec>'",
             id="no-colon",
         ),
-        pytest.param(["clean:"], {}, "empty column specification", id="empty-body"),
         pytest.param(
-            ["clean:   "], {}, "empty column specification", id="blank-body"
+            ["lowercase:"], {}, "empty column specification", id="empty-body"
+        ),
+        pytest.param(
+            ["lowercase:   "], {}, "empty column specification", id="blank-body"
         ),
         pytest.param(
             ["dropna:title,title"], {}, "duplicate column", id="duplicate-within-op"
@@ -356,10 +508,16 @@ def test_parse_ops_configs_are_json_safe() -> None:
             ["byte-encoding:title,"], {}, "empty column", id="empty-column-name"
         ),
         pytest.param(
-            ["clean:title,abstract"],
+            ["filter-eq:type,lang,val=article"],
             {},
-            "clean op takes exactly one column, got 2.*use one clean op per column",
-            id="clean-multi-column",
+            "filter op requires exactly one column, got 2",
+            id="filter-multi-column",
+        ),
+        pytest.param(
+            ["mark-language:text,title"],
+            {},
+            "text filter op requires exactly one column, got 2",
+            id="word-filter-multi-column",
         ),
         pytest.param(
             ["tokenise:text,cols=title"],
@@ -392,19 +550,19 @@ def test_parse_ops_configs_are_json_safe() -> None:
             id="empty-suffix",
         ),
         pytest.param(
-            ["clean:text,suffix=_tok"],
+            ["lowercase:text,suffix=_tok"],
             {},
-            "unknown key 'suffix'",
-            id="suffix-on-clean",
+            "unknown key 'suffix'.*valid keys: cols",
+            id="unknown-key-on-lowercase",
         ),
         pytest.param(
-            ["clean:text"],
+            ["lowercase:text"],
             {"tokeniser_kwargs": ["cache_dir=/tmp/tok"]},
             "no tokenise op",
             id="tokeniser-kwargs-without-tokenise-op",
         ),
         pytest.param(
-            ["clean:text"],
+            ["lowercase:text"],
             {"embedder_kwargs": ["device=cpu"]},
             "no embed op",
             id="embedder-kwargs-without-embed-op",
@@ -428,10 +586,34 @@ def test_parse_ops_configs_are_json_safe() -> None:
             id="kwargs-array-invalid-json",
         ),
         pytest.param(
-            ["clean:text"],
-            {"lang_policy": ["yolo"]},
-            "invalid --lang-policy",
-            id="invalid-lang-policy",
+            ["filter-ge:publication_date,val=2020-01-01,value_type=timestamp"],
+            {},
+            "value_type: Input should be",
+            id="invalid-filter-value-type",
+        ),
+        pytest.param(
+            ["trim:text,min_chars=-1"],
+            {},
+            "must be non-negative",
+            id="negative-trim-min-chars",
+        ),
+        pytest.param(
+            ["filter-in:type,vals=[]"],
+            {},
+            "at least one value",
+            id="empty-filter-in-vals",
+        ),
+        pytest.param(
+            ["filter-eq:type"],
+            {},
+            "val: Field required",
+            id="filter-missing-val",
+        ),
+        pytest.param(
+            ["filter-eq:type,val=a,val=b"],
+            {},
+            "duplicate key 'val'",
+            id="duplicate-filter-val",
         ),
         pytest.param(
             ["tokenise:text,tokeniser=builtin:single_byte_tokn"],
@@ -448,31 +630,21 @@ def test_parse_ops_rejects(
         _parse_ops(ops, **params)
 
 
-_CLEAN_FLAG_VALUES: dict[str, list[Any]] = {
-    "lowercase": [True],
-    "trim_min_chars": [10],
-    "trim_max_sigma": [3.0],
-    "require_terminal_period": [True],
-    "lang_policy": ["drop"],
-    "drop_quality": [False],
-}
-
-
 @pytest.mark.parametrize(
-    ("flag", "values"),
+    "flag",
     [
-        pytest.param(flag, values, id=flag)
-        for flag, values in _CLEAN_FLAG_VALUES.items()
+        "lowercase",
+        "trim_min_chars",
+        "trim_max_sigma",
+        "require_terminal_period",
+        "lang_policy",
+        "drop_quality",
     ],
 )
-def test_clean_flags_without_a_clean_op_rejected(
-    flag: str, values: list[Any]
-) -> None:
-    """Clean params are positional across clean ops; none means an error."""
-    with pytest.raises(typer.BadParameter):
-        _parse_ops(["dropna:text"], **{flag: values})
-    with pytest.raises(typer.BadParameter, match="times but only"):
-        _parse_ops([], **{flag: values})
+def test_parse_ops_rejects_legacy_clean_params(flag: str) -> None:
+    """Clean flags were removed; filters and text ops are now --op specs."""
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        _parse_ops(["lowercase:text"], **{flag: [True]})
 
 
 @pytest.mark.parametrize(
@@ -568,10 +740,10 @@ def test_project_op_parses_through_same_path(
 ) -> None:
     registry, ref = project_registry
     steps = _parse_ops(
-        ["clean:text", "demo-shout:title,mark=?"], registry=registry
+        ["lowercase:text", "demo-shout:title,mark=?"], registry=registry
     )
     assert steps == (
-        _step("clean", ["text"]),
+        _step("lowercase", ["text"]),
         OpStep(
             op="demo-shout",
             module=ref.module,
@@ -640,10 +812,10 @@ def test_typer_preserves_repeated_option_order() -> None:
         print("\n".join(ops))
 
     result = runner.invoke(
-        probe, ["--op", "clean:a", "--op", "dropna:b", "--op", "embed:c"]
+        probe, ["--op", "lowercase:a", "--op", "dropna:b", "--op", "embed:c"]
     )
     assert result.exit_code == 0
-    assert result.output.splitlines() == ["clean:a", "dropna:b", "embed:c"]
+    assert result.output.splitlines() == ["lowercase:a", "dropna:b", "embed:c"]
 
 
 def _make_fixture(tmp_path: Path) -> tuple[str, str]:
@@ -662,7 +834,7 @@ def _make_fixture(tmp_path: Path) -> tuple[str, str]:
     return str(src), str(tmp_path)
 
 
-def test_cli_dry_run_clean_dropna(tmp_path: Path) -> None:
+def test_cli_dry_run_lowercase_trim_dropna(tmp_path: Path) -> None:
     origin, base_dir = _make_fixture(tmp_path)
     result = runner.invoke(
         app,
@@ -670,9 +842,9 @@ def test_cli_dry_run_clean_dropna(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "clean:text",
-            "--trim-min-chars",
-            "5",
+            "lowercase:text",
+            "--op",
+            "trim:text,min_chars=5",
             "--op",
             "dropna:text,language",
             "--dry-run",
@@ -685,6 +857,7 @@ def test_cli_dry_run_clean_dropna(tmp_path: Path) -> None:
     # dry-run prints the collected frame
     assert "shape:" in result.output
     assert "hello world" in result.output
+    assert "hi" not in result.output
 
 
 def test_cli_assign_id_off_by_default(tmp_path: Path) -> None:
@@ -700,7 +873,7 @@ def test_cli_assign_id_off_by_default(tmp_path: Path) -> None:
                 "--name",
                 name,
                 "--op",
-                "clean:text",
+                "lowercase:text",
                 "--source-base-dir",
                 base_dir,
                 *extra,
@@ -758,10 +931,10 @@ def test_cli_unknown_config_key_is_bad_parameter(tmp_path: Path) -> None:
     assert "Traceback" not in result.output
 
 
-def test_cli_clean_with_multiple_columns_is_bad_parameter(
+def test_cli_multi_column_filter_is_bad_parameter(
     tmp_path: Path,
 ) -> None:
-    """A multi-column clean op points at one clean op per column."""
+    """Filter ops take exactly one column; use one filter op per column."""
     origin, base_dir = _make_fixture(tmp_path)
     result = runner.invoke(
         app,
@@ -769,14 +942,14 @@ def test_cli_clean_with_multiple_columns_is_bad_parameter(
             "preprocess",
             origin,
             "--op",
-            "clean:text,language",
+            "filter-eq:text,language,val=en",
             "--source-base-dir",
             base_dir,
         ],
     )
     assert result.exit_code != 0
     output = _plain_output(result.output)
-    assert "use one clean op per column" in output
+    assert "filter op requires exactly one column" in output
     assert "Traceback" not in result.output
 
 
@@ -808,7 +981,7 @@ def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "clean:text",
+            "lowercase:text",
             "--embedder-kwargs",
             "device=cpu",
             "--source-base-dir",
@@ -818,3 +991,240 @@ def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path: Path) -> None:
     assert result.exit_code != 0
     assert "no embed" in result.output
     assert "Traceback" not in result.output
+
+
+# ------------------------------------------------- date/cache job wiring
+
+
+class _CapturedResult:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def resolve(self) -> Path:
+        return self._path
+
+
+class _CapturingRuntime:
+    supported_source_backends: set[str] = {"local"}
+
+    def __init__(self) -> None:
+        self.jobs: list[Any] = []
+
+    def run_preprocess(self, job: Any) -> _CapturedResult:
+        self.jobs.append(job)
+        return _CapturedResult(Path(job.destination.resolve_output()))
+
+
+@pytest.fixture
+def captured_runtime(monkeypatch: pytest.MonkeyPatch) -> _CapturingRuntime:
+    """Replace the real runtime so tests can inspect the built PreprocessJob."""
+    runtime = _CapturingRuntime()
+    monkeypatch.setattr(
+        "neurogen.runtime.factory.build_runtime",
+        lambda *_args, **_kwargs: runtime,
+    )
+    return runtime
+
+
+def _make_time_fixture(tmp_path: Path) -> tuple[str, str]:
+    src = tmp_path / "time-src"
+    src.mkdir()
+    pl.DataFrame(
+        {
+            "text": [
+                "kept-start",
+                "kept-middle",
+                "dropped-end",
+                "dropped-after",
+            ],
+            "published_on": [
+                datetime(2020, 1, 1),
+                datetime(2020, 6, 1),
+                datetime(2021, 1, 1),
+                datetime(2021, 6, 1),
+            ],
+        }
+    ).write_parquet(src / "part_0.parquet")
+    return str(src), str(tmp_path)
+
+
+def test_cli_start_end_dates_generate_prepended_filter_steps(
+    tmp_path: Path, captured_runtime: _CapturingRuntime
+) -> None:
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--name",
+            "dated",
+            "--op",
+            "lowercase:text",
+            "--start-date",
+            "2020-01-01",
+            "--end-date",
+            "2021-01-01",
+            "--time-col",
+            "published_on",
+            "--source-base-dir",
+            base_dir,
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+
+    job = captured_runtime.jobs[-1]
+    assert [step.op for step in job.steps] == [
+        "filter-ge",
+        "filter-lt",
+        "lowercase",
+    ]
+    ge_step, lt_step, _ = job.steps
+    assert (ge_step.module, ge_step.cls) == (
+        "neurogen.data.preprocess.filters",
+        "FilterGeOp",
+    )
+    assert (lt_step.module, lt_step.cls) == (
+        "neurogen.data.preprocess.filters",
+        "FilterLtOp",
+    )
+    assert ge_step.config == {
+        "cols": ["published_on"],
+        "val": "2020-01-01T00:00:00",
+        "value_type": "datetime",
+    }
+    assert lt_step.config == {
+        "cols": ["published_on"],
+        "val": "2021-01-01T00:00:00",
+        "value_type": "datetime",
+    }
+
+
+def test_cli_date_filters_are_start_inclusive_end_exclusive(
+    tmp_path: Path,
+) -> None:
+    origin, base_dir = _make_time_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--start-date",
+            "2020-01-01",
+            "--end-date",
+            "2021-01-01",
+            "--time-col",
+            "published_on",
+            "--dry-run",
+            "--source-base-dir",
+            base_dir,
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert "kept-start" in result.output
+    assert "kept-middle" in result.output
+    assert "dropped-end" not in result.output
+    assert "dropped-after" not in result.output
+
+
+def test_cli_cache_flags_are_present_and_default_on(
+    tmp_path: Path, captured_runtime: _CapturingRuntime
+) -> None:
+    help_result = runner.invoke(app, ["preprocess", "--help"])
+    assert help_result.exit_code == 0
+    assert "--cache" in help_result.output
+    assert "--no-cache" in help_result.output
+
+    origin, base_dir = _make_fixture(tmp_path)
+
+    def run(name: str, extra: list[str]) -> Any:
+        result = runner.invoke(
+            app,
+            [
+                "preprocess",
+                origin,
+                "--name",
+                name,
+                "--op",
+                "lowercase:text",
+                "--source-base-dir",
+                base_dir,
+                *extra,
+            ],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+        return captured_runtime.jobs[-1]
+
+    default_job = run("cache-default", [])
+    assert default_job.cache is True
+    assert default_job.clear_temp is True
+
+    no_cache_job = run("cache-off", ["--no-cache"])
+    assert no_cache_job.cache is False
+
+    cache_job = run("cache-on", ["--cache"])
+    assert cache_job.cache is True
+
+
+def test_cli_dataset_op_after_partition_op_is_bad_parameter(
+    tmp_path: Path,
+) -> None:
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "dropna:text",
+            "--op",
+            "lowercase:text",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    output = _plain_output(result.output)
+    assert (
+        "dataset-scope op 'lowercase' follows partition-scope op 'dropna'"
+        in output
+    )
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--lowercase",
+        "--trim-min-chars",
+        "--trim-max-sigma",
+        "--require-terminal-period",
+        "--lang-policy",
+        "--no-drop-quality",
+        "--field-id",
+        "--lang",
+        "--type",
+        "--filt-license",
+        "--replace-non-permissive-col",
+    ],
+)
+def test_cli_removed_legacy_filter_flags_are_rejected(
+    tmp_path: Path, flag: str
+) -> None:
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            flag,
+            "1",
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    assert "No such option" in _plain_output(result.output)
