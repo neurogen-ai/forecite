@@ -563,12 +563,12 @@ class TestGetTypeHintsGuard:
         (neurogen/data/preprocess/steps.py _coerce) must keep resolving the
         steps' stringified annotations — the guard the config-lazy branch's
         tripwire comments point at."""
-        from neurogen.data.preprocess.steps import LengthTrim, step_from_dict
+        from neurogen.data.preprocess.steps import step_from_dict
 
         step = step_from_dict(
-            {"tag": "clean", "col": "x", "trim": {"min_chars": 3}}
+            {"tag": "tokenise", "tokeniser": "hf:whitespace", "cols": ["a", "b"]}
         )
-        assert step.trim == LengthTrim(min_chars=3)
+        assert step.cols == ("a", "b")
 
     def test_no_runtime_get_type_hints_outside_steps(self) -> None:
         """Static tripwire: Experiment and RunContext carry stringified
