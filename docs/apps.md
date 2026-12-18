@@ -74,7 +74,14 @@ includes `[runtime.modal]` defaults: `app_name` set to the package name,
 (copied `My*` dataset, model, and strategy modules). `--force` overwrites
 existing files, `--examples/--no-examples` (default on) gates the example code
 and data, and `--gitignore/--no-gitignore` skips the ignore file. The scaffold
-does not create a `tokenisers/` directory. The generated
+does not create a `tokenisers/` directory. It does create
+`<package>/preprocess/`, and with `--examples` (the default) it fills that
+directory with the project-op example `<package>/preprocess/my_lowercase.py`:
+a `MyLowercaseConfig` Pydantic model plus a `MyLowercase` class decorated with
+`@preprocess_op("my_lowercase")`.
+`neurogen preprocess --list-ops` lists it under custom ops, and
+`--op "my_lowercase:cols=text"` runs it; discovery parses that directory with
+`ast`, so no registration is needed. The generated
 `<package>/config/tune.py` carries an example `builtin_example` sweep over
 `BATCH_SIZE` and `LR`. See [README.md#quick-start](../README.md#quick-start)
 for the generated layout.
@@ -87,91 +94,142 @@ Runs the cleaning/tokenising/embedding pipeline. Takes an origin dataset as an
 argument (dataset name or path under the source base dir) and writes
 `<origin>-preprocessed` unless `--name`/`-n` is given.
 
-The pipeline is a list of ordered ops, each given as
-`"<kind>:<token>[,<token>...]"`. A token is either a bare column name or a
-`key=value` pair. Kinds: `clean`, `dropna`, `tokenise`, `embed`,
-`byte-encoding`. Steps run in the order the flags appear on the command line.
+Every transform is an op. Builtin and project ops share one registry, so a
+project can add its own decorated classes under `<package>/preprocess/` and
+name them from `--op` with no registration step. Op names resolve through that
+registry, and an unknown name fails with close-match suggestions.
+`--list-ops` prints one coloured table per origin/stage group (custom and
+builtin, dataset and partition) with each op's config fields, types, defaults
+and description, then exits before the origin argument is validated.
 
-Keys per kind: `col` (all kinds, repeatable, identical to a bare column),
-`suffix` (`tokenise`/`embed`/`byte-encoding`), `tokeniser` (`tokenise`) and
-`embedder` (`embed`). Unknown keys are rejected with a close-match
-suggestion. Token splitting is quote/bracket aware, so a JSON value with
-commas survives as one token. A `tokeniser=` or `embedder=` reference is
-validated at parse time for scheme syntax, and its builtin name is checked
-against the builder table. A typo such as `builtin:single_byte_tokn` therefore
-fails before the run starts, not mid-pipeline.
+A pipeline step is `--op "<op>:cols=<name>[,<name>],<field>=<value>..."`.
+Repeat `--op` in execution order. Columns use the op config field name `cols`;
+multiple columns are comma separated, e.g. `--op "embed:cols=text,abstract"`.
+There is no `col` alias and no bare column token. Fields after the op name are
+`key=value` pairs with JSON-scalar inline values, so quote a column name that
+contains a comma: `--op 'lowercase:cols="a,b"'`. The one exception is a bare
+token directly after a sequence-valued field, where it appends one more
+element: `--op "filter-in:cols=lang,vals=en,de"` (also written as
+`--op "filter-in:vals=en,de,cols=lang"`). Any other bare token, and any
+repeated key, is rejected.
 
-Derived columns are named `<col><suffix>`. The defaults are `_tokens` for
-tokenise, `_embedding` for embed and `_bytes` for byte-encoding; pass
-`suffix=` in the op to change one, e.g. `--op "tokenise:text,suffix=_tok"`.
-
-Clean params attach to clean ops in order (the Nth occurrence of each param
-flag configures the Nth clean op). `--tokeniser-kwargs` and
-`--embedder-kwargs` are comma-separated `key=value` lists. Repeated occurrences
-merge into one dict, where later keys win. The dict applies to every tokenise
-op or every embed op, and is passed to the constructor with `**` unpacking.
-Values are JSON-decoded when possible, so `batch_size=16` becomes an int and
-`device=cpu` stays a string. Quote a value such as `revision="20240101"` to
-force it to stay a string.
-
-Clean params: `--lowercase`, `--trim-min-chars <int>`, `--trim-max-sigma
-<float>` (drop rows longer than mean + N*sigma lengths),
-`--require-terminal-period`, `--lang-policy mark|drop|off` (default `mark`),
-`--no-drop-quality`. See [data-pipeline.md](data-pipeline.md) for exact
-semantics.
-
-Examples (all verified against `neurogen preprocess --help`):
+`--kwargs` carries structured or per-op config: `<op>:<json object>` or
+`<op>:<key>=<json>,...`, repeatable. The target op name must appear exactly
+once in the pipeline; date-generated steps are not targets. Repeated calls
+merge different keys on that one op, and any duplicate key - within a call,
+across calls, or between `--op` and `--kwargs` - is rejected. Values are
+JSON-decoded, keeping the raw token as a string when it is not JSON. For
+example:
 
 ```bash
-# Quality/language clean only
-neurogen preprocess my-dataset --op "clean:text"
-
-# Clean + lowercase + trim short rows, then drop rows null in title
 neurogen preprocess my-dataset \
-    --op "clean:title" --lowercase --trim-min-chars 20 --trim-max-sigma 3 \
-    --op "dropna:title"
-
-# Clean two columns with per-op params: first clean lowercases, second doesn't
-neurogen preprocess my-dataset \
-    --op "clean:title" --lowercase --op "clean:abstract"
-
-# Tokenise then embed on GPU via Modal
-neurogen preprocess my-dataset --runtime modal \
-    --op "clean:text" --trim-min-chars 20 \
-    --op "tokenise:text,tokeniser=whitespace" \
-    --op "embed:text,abstract,embedder=modernbert-base" \
-    --embedder-kwargs 'device=cpu'
-
-# Custom derived-column names; kwargs apply to every matching op
-neurogen preprocess my-dataset \
-    --op "tokenise:title,abstract,suffix=_tok" \
-    --op "embed:title,abstract,suffix=_vec,embedder=hf:modernbert-base" \
-    --embedder-kwargs 'device=cuda,batch_size=16'
+    --op "embed:cols=text,embedder=hf:modernbert-base" \
+    --kwargs 'embed:embedder_kwargs={"device": "cpu", "batch_size": 16}'
 ```
 
-Also filters rows by date (`--start-date`/`--end-date`), field id, language,
-document type, and license. License filtering is off by default
-(`--filt-license` enables it, dropping non-permissive rows);
-`--replace-non-permissive-col` names columns to null on non-permissive rows
-and reads `is_license_safe` when provided.
-Output is partitioned via
-`--partitions`/`-p` or `--rows-per-part`/`-rp` with zstd compression
-(`--compression-level`). Dataset-wide row numbering is off by default. `--assign-id` opts in and writes
-the row number into `id`, offset by the rows the destination already holds, so
-ids stay unique across every run that feeds it.
+Each op config is a Pydantic model validated at parse time. Unknown fields fail
+before the run starts with a close-match suggestion, and `tokeniser=`/
+`embedder=` references are checked locally for scheme syntax and builtin alias
+names, so a typo such as `builtin:single_byte_tokn` never reaches the pipeline.
+A bare tokeniser or embedder name defaults to the `hf:` scheme, except the
+builtin tokeniser aliases (`single_byte`, `single-byte`), which resolve to
+`builtin:`.
+
+### Stages
+
+Each op declares a stage. Dataset-stage ops see the whole dataset; partition-
+stage ops run once per partition. Every dataset-stage op must come before the
+first partition-stage op, and the parser rejects a later dataset op by naming
+both ops. Builtin ops by stage:
+
+| Stage | Ops |
+| --- | --- |
+| `dataset` | `filter-eq`, `filter-in`, `filter-ge`, `filter-lt`, `filter-language`, `filter-html-error`, `filter-content`, `mark-language`, `require-terminal-period`, `lowercase`, `trim` |
+| `partition` | `dropna`, `tokenise`, `embed`, `byte-encoding` |
+
+Every builtin config requires `cols` and rejects unknown fields. The
+remaining fields:
+
+| Op | Fields |
+| --- | --- |
+| `filter-eq` | `val` |
+| `filter-in` | `vals` |
+| `filter-ge`, `filter-lt` | `val`, `value_type` (`auto` default, or `string`, `int`, `float`, `bool`, `date`, `datetime`) |
+| `filter-language`, `filter-html-error`, `filter-content` | `cols` takes exactly one column |
+| `mark-language` | `cols` takes one column, plus `language_col` (default `language`) |
+| `require-terminal-period`, `lowercase` | `cols` only |
+| `trim` | `min_chars`, `max_sigma` |
+| `dropna` | `cols` only |
+| `tokenise` | `tokeniser` (default `hf:whitespace`), `suffix`, `tokeniser_kwargs` |
+| `embed` | `embedder` (default `hf:minilm`), `suffix`, `embedder_kwargs` |
+| `byte-encoding` | `suffix` |
+
+The filters and the pattern text ops operate on exactly one column each.
+`tokenise`, `embed` and `byte-encoding` append a derived column named
+`<col><suffix>`, defaulting to `_tokens`, `_embedding` and `_bytes`; pass
+`suffix=` to change one, e.g. `--op "tokenise:cols=text,suffix=_tok"`.
+Use `--list-ops` for the authoritative field list of builtin and project ops.
+
+### Staged cache
+
+After the dataset-stage ops, rows are numbered and split into partitions. Unless
+`--dry-run` is set, the pipeline materialises that frame into one partitioned
+zstd parquet under `$FORECITE_CACHE_DIR` (default `./.temp`)
+`/preprocess/<uuid>/cache.parquet`, then each partition pass scans that compact
+file instead of re-evaluating the whole dataset pipeline. `--cache/--no-cache`
+(default `--cache`) toggles the materialisation; `--no-cache` builds each
+partition straight from the lazy frame. The cache is run state, not a durable
+dataset cache. `--clear-temp` is on by default: it removes the cache directory
+whether the run succeeds or fails.
+
+Output is partitioned via `--partitions`/`-p` or `--rows-per-part`/`-rp` with
+zstd compression (`--compression-level`). Dataset-wide row numbering is off by
+default. `--assign-id` opts in and writes the row number into `id`, offset by
+the rows the destination already holds, so ids stay unique across every run
+that feeds it.
 
 With numbering on, a destination that already holds rows is appended to without
 de-duplication. Re-applying the same source therefore duplicates those rows.
 An `id` column the source carried is overwritten and its values dropped. Both
 cases log a warning. A default run leaves the source columns untouched.
-`--field-id`, `--lang`, and `--type` whitelist rows by field id, language, and
-document type. Each is repeatable and empty by default. `--max-threads`
-(default 8) caps the polars thread pool. `--clear-temp` (default on) deletes
-temp files whether the run succeeds or fails.
+`--max-threads` (default 8) caps the polars thread pool. The date window is
+built from ops: `--start-date`/`--end-date` prepend `filter-ge`/`filter-lt`
+steps on `--time-col` (default `publication_date`), so they run before every
+user op.
 
 Supports `--runtime modal` for GPU embedding; `--dry-run` slices 500 rows.
 
+Examples (all valid against the current CLI):
+
+```bash
+# Dataset-stage filters and cleanup, then drop rows null in a partition op
+neurogen preprocess my-dataset \
+    --op "filter-in:cols=lang,vals=en,de" \
+    --op "filter-eq:cols=type,val=article" \
+    --op "lowercase:cols=title" \
+    --op "trim:cols=title,min_chars=20,max_sigma=3" \
+    --op "dropna:cols=title"
+
+# Date window via the dedicated flags, then tokenise and embed on Modal
+neurogen preprocess my-dataset --runtime modal \
+    --start-date 2020-01-01 --end-date 2024-01-01 \
+    --op "tokenise:cols=text,tokeniser=whitespace,suffix=_tok" \
+    --kwargs 'tokenise:tokeniser_kwargs={"batch_size": 16}' \
+    --op "embed:cols=text,abstract,embedder=hf:modernbert-base" \
+    --kwargs 'embed:embedder_kwargs={"device": "cpu"}'
+
+# List values through --kwargs instead of the bare-token shorthand
+neurogen preprocess my-dataset \
+    --op "filter-in:cols=type" \
+    --kwargs 'filter-in:{"vals": ["article", "review"]}'
+
+# Byte columns with a custom suffix, no staged cache
+neurogen preprocess my-dataset --no-cache \
+    --op "byte-encoding:cols=abstract,suffix=_raw"
+```
+
 Code: src/neurogen/apps/preprocess.py, src/neurogen/apps/preprocess_ops.py,
+src/neurogen/apps/preprocess_listing.py,
 src/neurogen/data/preprocess/pipeline.py
 
 ## describe
@@ -230,7 +288,9 @@ Each combination launches the real `train` CLI as a subprocess under a tune
 parent MLflow run. The parent is `tune-<experiment>` by default, or `--name`,
 or an existing run attached with `--parent-id`. Launches are sequential.
 `--runtime`, `--gpu`, `--progress`, `--tracking-uri`, and `--artifact-uri` are
-forwarded to train, and `--compile` is not.
+forwarded to train, and `--compile` is not. A child launch that exits non-zero
+is logged as an error and the sweep continues with the remaining launches;
+when the last one finishes, the command exits 1 if any launch failed.
 
 `--config` names the base instance config the sweep reads and splices, using
 the same forms as `train`. Without it, the experiment's imported base config
