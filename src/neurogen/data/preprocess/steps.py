@@ -1,21 +1,19 @@
-"""Step specs for the preprocess pipeline (plan 2.1 §2.1).
+"""Step specs for the preprocess pipeline.
 
-Pure specification module: frozen dataclasses describing pipeline
-operations, plus serialisation helpers. No consumer logic lives here.
+Pure specification module: a frozen ``OpStep`` dataclass plus serialisation
+helpers. Ops themselves live behind the registry in
+:mod:`neurogen.data.preprocess.ops`.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Literal, Union, cast, get_origin, get_type_hints
+from typing import Any, Literal
 
-#: Default name suffix appended to each source column by a derived-column step.
-#: A step's ``suffix`` field overrides its type's constant; ``None`` means
-#: "use the constant", so serialised steps written before the field existed
-#: keep their original output names.
+#: Default name suffix appended to each source column by a derived-column op.
+#: An op's ``suffix`` config field overrides its type's constant.
 TOKEN_SUFFIX = "_tokens"
 EMBED_SUFFIX = "_embedding"
 BYTES_SUFFIX = "_bytes"
@@ -24,52 +22,10 @@ __all__ = [
     "BYTES_SUFFIX",
     "EMBED_SUFFIX",
     "TOKEN_SUFFIX",
-    "ByteEncodingStep",
-    "DropNaStep",
-    "EmbedStep",
     "OpStep",
-    "PipelineStep",
     "StepContext",
-    "TokeniseStep",
-    "legacy_step_to_op_step",
     "step_from_dict",
     "step_to_dict",
-]
-
-
-@dataclass(frozen=True, kw_only=True)
-class TokeniseStep:
-    tag: Literal["tokenise"] = "tokenise"
-    tokeniser: str
-    cols: tuple[str, ...]
-    suffix: str | None = None  # None -> TOKEN_SUFFIX
-    tokeniser_kwargs: dict[str, Any] = field(default_factory=dict[str, Any])
-
-
-@dataclass(frozen=True, kw_only=True)
-class EmbedStep:
-    tag: Literal["embed"] = "embed"
-    embedder_key: str
-    embedder_kwargs: dict[str, Any] = field(default_factory=dict[str, Any])
-    cols: tuple[str, ...]
-    suffix: str | None = None  # None -> EMBED_SUFFIX
-
-
-@dataclass(frozen=True, kw_only=True)
-class DropNaStep:
-    tag: Literal["drop_na"] = "drop_na"
-    cols: tuple[str, ...]
-
-
-@dataclass(frozen=True, kw_only=True)
-class ByteEncodingStep:
-    tag: Literal["byte_encoding"] = "byte_encoding"
-    cols: tuple[str, ...]
-    suffix: str | None = None  # None -> BYTES_SUFFIX
-
-
-PipelineStep = Union[
-    TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep
 ]
 
 
@@ -84,16 +40,9 @@ class OpStep:
     config: dict[str, Any] = field(default_factory=dict)
 
 
-_STEP_TYPES: dict[str, type[Any]] = {
-    s.tag: s  # type: ignore[attr-defined]
-    for s in PipelineStep.__args__  # type: ignore[attr-defined]
-}
-_STEP_TYPES[OpStep.tag] = OpStep
-
-
 @dataclass
 class StepContext:
-    """Runtime context handed to step handlers.
+    """Runtime context handed to op handlers.
 
     Non-frozen by design: it holds mutable runtime objects.
     """
@@ -115,91 +64,107 @@ class StepContext:
         return self.embedder_cache[cache_key]
 
 
-def legacy_step_to_op_step(step: PipelineStep) -> OpStep:
-    """Map a legacy step dataclass to its builtin op reference and config.
+#: Serialised jobs written before the op protocol used per-step tags. They are
+#: upgraded to ``OpStep`` on load so old job dicts keep working.
+_LEGACY_STEPS: dict[str, tuple[str, str, str]] = {
+    "drop_na": (
+        "dropna",
+        "neurogen.data.preprocess.dropna",
+        "DropNaOp",
+    ),
+    "tokenise": (
+        "tokenise",
+        "neurogen.data.preprocess.tokenise",
+        "TokeniseOp",
+    ),
+    "embed": (
+        "embed",
+        "neurogen.data.preprocess.embed",
+        "EmbedOp",
+    ),
+    "byte_encoding": (
+        "byte-encoding",
+        "neurogen.data.preprocess.byte_encoding",
+        "ByteEncodingOp",
+    ),
+}
 
-    Temporary compatibility bridge for direct Python callers and serialised
-    jobs written before the op protocol; new code should build
-    :class:`OpStep` directly.
-    """
-    if isinstance(step, DropNaStep):
-        return OpStep(
-            op="dropna",
-            module="neurogen.data.preprocess.dropna",
-            cls="DropNaOp",
-            config={"cols": list(step.cols)},
-        )
-    if isinstance(step, TokeniseStep):
-        return OpStep(
-            op="tokenise",
-            module="neurogen.data.preprocess.tokenise",
-            cls="TokeniseOp",
-            config={
-                "cols": list(step.cols),
-                "tokeniser": step.tokeniser,
-                "suffix": step.suffix,
-                "tokeniser_kwargs": dict(step.tokeniser_kwargs),
-            },
-        )
-    if isinstance(step, EmbedStep):
-        return OpStep(
-            op="embed",
-            module="neurogen.data.preprocess.embed",
-            cls="EmbedOp",
-            config={
-                "cols": list(step.cols),
-                "embedder": step.embedder_key,
-                "embedder_kwargs": dict(step.embedder_kwargs),
-                "suffix": step.suffix,
-            },
-        )
-    if isinstance(step, ByteEncodingStep):
-        return OpStep(
-            op="byte-encoding",
-            module="neurogen.data.preprocess.byte_encoding",
-            cls="ByteEncodingOp",
-            config={"cols": list(step.cols), "suffix": step.suffix},
-        )
-    raise TypeError(
-        f"cannot map {type(step).__name__} to an op step; expected one of "
-        "DropNaStep, TokeniseStep, EmbedStep, ByteEncodingStep"
-    )
+_LEGACY_FIELDS: dict[str, dict[str, str]] = {
+    "drop_na": {"cols": "cols"},
+    "tokenise": {
+        "tokeniser": "tokeniser",
+        "cols": "cols",
+        "suffix": "suffix",
+        "tokeniser_kwargs": "tokeniser_kwargs",
+    },
+    "embed": {
+        "embedder_key": "embedder",
+        "embedder_kwargs": "embedder_kwargs",
+        "cols": "cols",
+        "suffix": "suffix",
+    },
+    "byte_encoding": {"cols": "cols", "suffix": "suffix"},
+}
+
+_LEGACY_DEFAULTS: dict[str, dict[str, Any]] = {
+    "tokenise": {"suffix": None, "tokeniser_kwargs": {}},
+    "embed": {"embedder_kwargs": {}, "suffix": None},
+    "byte_encoding": {"suffix": None},
+}
 
 
-def step_to_dict(step: PipelineStep | OpStep) -> dict[str, Any]:
-    """Serialise a step to a JSON-compatible dict (tag included)."""
+def _legacy_step_to_op_step(d: dict[str, Any]) -> OpStep:
+    """Upgrade one legacy serialised step dict to the current ``OpStep``."""
+    tag = d["tag"]
+    try:
+        op, module, cls = _LEGACY_STEPS[tag]
+        field_map = _LEGACY_FIELDS[tag]
+    except KeyError:
+        raise ValueError(
+            f"unknown step tag {tag!r}; expected 'op'"
+        ) from None
+
+    unknown = set(d) - {"tag"} - set(field_map)
+    if unknown:
+        raise ValueError(
+            f"unknown fields {sorted(unknown)} for legacy step {tag!r}"
+        )
+
+    config = {
+        name: dict(value) if isinstance(value, dict) else value
+        for name, value in _LEGACY_DEFAULTS.get(tag, {}).items()
+    }
+    for old_name, new_name in field_map.items():
+        if old_name in d:
+            config[new_name] = d[old_name]
+    return OpStep(op=op, module=module, cls=cls, config=config)
+
+
+def step_to_dict(step: OpStep) -> dict[str, Any]:
+    """Serialise an op step to a JSON-compatible dict (tag included)."""
     return asdict(step)
 
 
-def _coerce(name: str, cls: type[Any], value: Any) -> Any:
-    """Reconstruct nested dataclass fields from dicts."""
-    typ = get_type_hints(cls)[name]
-    if get_origin(typ) is tuple and isinstance(value, list):
-        return tuple(value)
-    inner = getattr(typ, "__args__", ())
-    types = tuple(t for t in (typ, *inner) if dataclasses.is_dataclass(t))
-    if types and isinstance(value, dict):
-        return cast(Any, types[0])(**value)
-    return value
+def step_from_dict(d: dict[str, Any]) -> OpStep:
+    """Reconstruct an op step from its dict form.
 
-
-def step_from_dict(d: dict[str, Any]) -> PipelineStep | OpStep:
-    """Reconstruct a step from its dict form, dispatching on ``tag``."""
+    Legacy tagged step dicts are upgraded to the equivalent ``OpStep``.
+    """
     try:
         tag = d["tag"]
     except KeyError:
         raise ValueError(f"step dict missing 'tag' key: {d!r}") from None
-    try:
-        cls = _STEP_TYPES[tag]
-    except KeyError:
+
+    if tag in _LEGACY_STEPS:
+        return _legacy_step_to_op_step(d)
+    if tag != OpStep.tag:
         raise ValueError(
-            f"unknown step tag {tag!r}; expected one of {sorted(_STEP_TYPES)}"
-        ) from None
-    kwargs = {k: _coerce(k, cls, v) for k, v in d.items() if k != "tag"}
-    names = {f.name for f in fields(cls)}
+            f"unknown step tag {tag!r}; expected {OpStep.tag!r}"
+        )
+
+    kwargs = {k: v for k, v in d.items() if k != "tag"}
+    names = {f.name for f in fields(OpStep)}
     unknown = set(kwargs) - names
     if unknown:
         raise ValueError(f"unknown fields {sorted(unknown)} for step {tag!r}")
-    if cls is EmbedStep and "embedder_kwargs" not in kwargs:
-        kwargs["embedder_kwargs"] = {}
-    return cls(**kwargs)  # type: ignore[return-value]
+    return OpStep(**kwargs)

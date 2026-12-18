@@ -23,7 +23,6 @@ from neurogen.data.preprocess.ops import PreprocessOp, load_op
 from neurogen.data.preprocess.steps import (
     OpStep,
     StepContext,
-    legacy_step_to_op_step,
     step_from_dict,
     step_to_dict,
 )
@@ -61,18 +60,6 @@ class PreprocessJob:
     # ``neurogen.__version__`` of the dispatching client; the container refuses
     # a mismatch (runtime.modal_env.assert_container_version).
     neurogen_version: str = ""
-
-    def __post_init__(self) -> None:
-        """Normalise legacy step dataclasses to op steps.
-
-        Keeps direct Python callers and old serialised jobs working; the
-        ``steps`` tuple is always ``OpStep`` after construction.
-        """
-        normalised = tuple(
-            step if isinstance(step, OpStep) else legacy_step_to_op_step(step)
-            for step in self.steps
-        )
-        object.__setattr__(self, "steps", normalised)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible dict; DataSource fields stay as objects."""
