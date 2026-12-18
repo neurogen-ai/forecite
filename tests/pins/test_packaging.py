@@ -558,28 +558,26 @@ class TestImageCliIsImportLight:
 
 
 class TestGetTypeHintsGuard:
-    def test_steps_coerce_resolves_stringified_annotations(self) -> None:
-        """The one live get_type_hints call
-        (neurogen/data/preprocess/steps.py _coerce) must keep resolving the
-        steps' stringified annotations — the guard the config-lazy branch's
-        tripwire comments point at."""
+    def test_legacy_step_dicts_upgrade_to_op_steps(self) -> None:
+        """Serialised pre-op-protocol steps load as the current OpStep shape."""
         from neurogen.data.preprocess.steps import step_from_dict
 
         step = step_from_dict(
             {"tag": "tokenise", "tokeniser": "hf:whitespace", "cols": ["a", "b"]}
         )
-        assert step.cols == ("a", "b")
+        assert step.op == "tokenise"
+        assert step.config["cols"] == ["a", "b"]
 
-    def test_no_runtime_get_type_hints_outside_steps(self) -> None:
+    def test_no_runtime_get_type_hints(self) -> None:
         """Static tripwire: Experiment and RunContext carry stringified
         annotations behind TYPE_CHECKING precisely so nothing calls
         get_type_hints on them at runtime (it would name-error on the
-        torch imports). The only permitted live call is in steps.py."""
-        allowed = {"src/neurogen/data/preprocess/steps.py"}
+        torch imports). The step protocol no longer needs a runtime
+        get_type_hints call either."""
         hits: list[str] = []
         for py in sorted((REPO_ROOT / "src").rglob("*.py")):
             rel = py.relative_to(REPO_ROOT).as_posix()
-            if rel in allowed or "__pycache__" in rel:
+            if "__pycache__" in rel:
                 continue
             code = "\n".join(
                 line.split("#")[0]
@@ -590,9 +588,9 @@ class TestGetTypeHintsGuard:
         assert hits == [], f"unexpected get_type_hints call sites: {hits}"
 
     def test_config_dataclasses_resolve_after_steps_guard(self) -> None:
-        """Both tripwire dataclasses import cleanly and the steps resolver
-        still works after the config package has been loaded — the sequence
-        that would name-error if a runtime get_type_hints ever ran on them."""
+        """Both tripwire dataclasses import cleanly after the steps module —
+        the sequence that would name-error if a runtime get_type_hints ever
+        ran on them."""
         from neurogen.config.experiment import Experiment
         from neurogen.config.runtime import RunContext
 
