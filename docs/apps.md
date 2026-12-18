@@ -98,7 +98,7 @@ Every transform is an op. Builtin and project ops share one registry, so a
 project can add its own decorated classes under `<package>/preprocess/` and
 name them from `--op` with no registration step. Op names resolve through that
 registry, and an unknown name fails with close-match suggestions.
-`--list-ops` prints one coloured table per origin/stage group (custom and
+`--list-ops` prints one coloured table per origin/scope group (custom and
 builtin, dataset and partition) with each op's config fields, types, defaults
 and description, then exits before the origin argument is validated.
 
@@ -135,14 +135,14 @@ A bare tokeniser or embedder name defaults to the `hf:` scheme, except the
 builtin tokeniser aliases (`single_byte`, `single-byte`), which resolve to
 `builtin:`.
 
-### Stages
+### Scopes
 
-Each op declares a stage. Dataset-stage ops see the whole dataset; partition-
-stage ops run once per partition. Every dataset-stage op must come before the
-first partition-stage op, and the parser rejects a later dataset op by naming
-both ops. Builtin ops by stage:
+Each op declares a scope. Dataset-scope ops see the whole dataset; partition-
+scope ops run once per partition. Every dataset-scope op must come before the
+first partition-scope op, and the parser rejects a later dataset op by naming
+both ops. Builtin ops by scope:
 
-| Stage | Ops |
+| Scope | Ops |
 | --- | --- |
 | `dataset` | `filter-eq`, `filter-in`, `filter-ge`, `filter-lt`, `filter-language`, `filter-html-error`, `filter-content`, `mark-language`, `require-terminal-period`, `lowercase`, `trim` |
 | `partition` | `dropna`, `tokenise`, `embed`, `byte-encoding` |
@@ -172,7 +172,7 @@ Use `--list-ops` for the authoritative field list of builtin and project ops.
 
 ### Staged cache
 
-After the dataset-stage ops, rows are numbered and split into partitions. Unless
+After the dataset-scope ops, rows are numbered and split into partitions. Unless
 `--dry-run` is set, the pipeline materialises that frame into one partitioned
 zstd parquet under `$FORECITE_CACHE_DIR` (default `./.temp`)
 `/preprocess/<uuid>/cache.parquet`, then each partition pass scans that compact
@@ -202,7 +202,7 @@ Supports `--runtime modal` for GPU embedding; `--dry-run` slices 500 rows.
 Examples (all valid against the current CLI):
 
 ```bash
-# Dataset-stage filters and cleanup, then drop rows null in a partition op
+# Dataset-scope filters and cleanup, then drop rows null in a partition op
 neurogen preprocess my-dataset \
     --op "filter-in:cols=lang,vals=en,de" \
     --op "filter-eq:cols=type,val=article" \
