@@ -3,8 +3,8 @@
 The anchor is ``run_preprocess_pipeline`` driven end to end over parquet
 datasets in ``tmp_path`` through :class:`LocalDataSource` and a stubbed
 runtime/embedder. The suite also covers the pure pieces that pipeline is
-built from — step serialisation (:mod:`data.preprocess.steps`), the clean
-handler (:mod:`data.preprocess.clean`), embedder shape mapping
+built from — step serialisation (:mod:`data.preprocess.steps`), the scoped
+text ops and filters reached through the op registry, embedder shape mapping
 (:mod:`data.preprocess.embed_dtype`) — and the describe pipeline
 (:mod:`data.pipeline.describe`), whose only observable is its log stream.
 
@@ -13,7 +13,6 @@ No network, no Modal, no real embedder or tokeniser download.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import pickle
@@ -29,24 +28,28 @@ from neurogen.data.pipeline.describe import (
     run_describe_pipeline,
     split_columns,
 )
-from neurogen.data.preprocess.clean import EXCLUDE_LANG, EXCLUDE_QUALITY, run_clean
+from neurogen.data.preprocess.cache import preprocess_cache_root
 from neurogen.data.preprocess.embed_dtype import polars_dtype_for_shape
+from neurogen.data.preprocess.ops import load_op
 from neurogen.data.preprocess.pipeline import PreprocessJob, run_preprocess_pipeline
 from neurogen.data.preprocess.steps import (
     BYTES_SUFFIX,
     EMBED_SUFFIX,
     TOKEN_SUFFIX,
     ByteEncodingStep,
-    CleanStep,
     DropNaStep,
     EmbedStep,
-    LengthTrim,
     OpStep,
     PipelineStep,
     TokeniseStep,
     legacy_step_to_op_step,
     step_from_dict,
     step_to_dict,
+)
+from neurogen.data.preprocess.word_filters import (
+    CONTENT_PATTERNS,
+    HTML_ERROR_PATTERNS,
+    LANGUAGE_PATTERNS,
 )
 from neurogen.data.sources.local import LocalDataSource
 from neurogen.data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
@@ -105,22 +108,65 @@ def _read_output(result: LocalDataSource) -> pl.DataFrame:
 
 def _e2e_frame() -> pl.DataFrame:
     return pl.DataFrame(
-        {
-            "text": ["hello world", "hi", None, "valid text here"],
-            "language": ["en", "en", "en", "en"],
-            "is_license_safe": [True, True, True, True],
-            "publication_date": [datetime(2020, 1, 1)] * 4,
-            "field_id": [1, 2, 3, 4],
-            "type": ["article"] * 4,
-        }
+        {"text": ["hello world", "hi", None, "valid text here"]}
     )
 
 
-def _clean_drop_na_steps() -> tuple[PipelineStep, ...]:
+#: Registry targets for the builtin ops this suite drives as ``OpStep``s.
+_OP_TARGETS: dict[str, tuple[str, str]] = {
+    "lowercase": ("neurogen.data.preprocess.lowercase", "LowercaseOp"),
+    "trim": ("neurogen.data.preprocess.trim", "TrimOp"),
+    "require-terminal-period": (
+        "neurogen.data.preprocess.word_filters",
+        "RequireTerminalPeriodOp",
+    ),
+    "filter-language": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterLanguageOp",
+    ),
+    "filter-html-error": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterHtmlErrorOp",
+    ),
+    "filter-content": (
+        "neurogen.data.preprocess.word_filters",
+        "FilterContentOp",
+    ),
+    "mark-language": (
+        "neurogen.data.preprocess.word_filters",
+        "MarkLanguageOp",
+    ),
+    "filter-eq": ("neurogen.data.preprocess.filters", "FilterEqOp"),
+    "filter-in": ("neurogen.data.preprocess.filters", "FilterInOp"),
+    "filter-ge": ("neurogen.data.preprocess.filters", "FilterGeOp"),
+    "filter-lt": ("neurogen.data.preprocess.filters", "FilterLtOp"),
+}
+
+
+def _op(name: str, **config: Any) -> OpStep:
+    """Build the ``OpStep`` for a builtin op with a validated config payload."""
+    module, cls = _OP_TARGETS[name]
+    return OpStep(op=name, module=module, cls=cls, config=config)
+
+
+def _apply(step: OpStep, frame: pl.DataFrame) -> pl.DataFrame:
+    """Load ``step`` through the registry and collect its transform."""
+    return load_op(step).process(frame.lazy(), None).collect()
+
+
+def _trim_drop_na_steps() -> tuple[OpStep | DropNaStep, ...]:
     return (
-        CleanStep(col="text", trim=LengthTrim(min_chars=5)),
+        _op("trim", cols=("text",), min_chars=5),
         DropNaStep(cols=("text",)),
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolated_preprocess_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep every default-cache run inside the test's ``tmp_path``."""
+    monkeypatch.setenv("FORECITE_CACHE_DIR", str(tmp_path / "cache"))
 
 
 @pytest.fixture
@@ -137,14 +183,14 @@ def sources(tmp_path: Path) -> tuple[LocalDataSource, LocalDataSource]:
 class TestPipeline:
     """End-to-end runs of ``run_preprocess_pipeline``."""
 
-    def test_clean_and_drop_na(
+    def test_trim_and_drop_na(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:
         origin, destination = sources
         job = PreprocessJob(
             origin=origin,
             destination=destination,
-            steps=_clean_drop_na_steps(),
+            steps=_trim_drop_na_steps(),
             rows_per_part=10,
         )
         result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
@@ -161,7 +207,7 @@ class TestPipeline:
             origin=origin,
             destination=destination,
             steps=(
-                *_clean_drop_na_steps(),
+                *_trim_drop_na_steps(),
                 EmbedStep(embedder_key="modernbert-base", cols=("text",)),
             ),
             rows_per_part=10,
@@ -184,7 +230,7 @@ class TestPipeline:
             origin=origin,
             destination=destination,
             steps=(
-                *_clean_drop_na_steps(),
+                *_trim_drop_na_steps(),
                 EmbedStep(embedder_key="local:rhlm-small", cols=("text",)),
             ),
             rows_per_part=10,
@@ -256,7 +302,7 @@ class TestPipeline:
             origin=origin,
             destination=destination,
             steps=(
-                *_clean_drop_na_steps(),
+                *_trim_drop_na_steps(),
                 EmbedStep(embedder_key="modernbert-base", cols=("text",), suffix="_vec"),
             ),
             rows_per_part=10,
@@ -267,51 +313,42 @@ class TestPipeline:
         assert "text_embedding" not in df.columns
 
     def test_dispatch_order_is_respected(self, tmp_path: Path) -> None:
-        """Multi-step tuples run in order: CleanStep(drop_quality) -> DropNa
-        removes the quality-nulled row entirely (2 rows), whereas DropNa ->
-        CleanStep(drop_quality) leaves it behind as a null (3 rows). Different
-        heights prove execution order is honoured."""
+        """Multi-step tuples run in order: lowercase -> filter-eq keeps both
+        rows, whereas filter-eq -> lowercase only sees the already-lowercase
+        row. Different heights prove execution order is honoured."""
         origin = _dataset(
             tmp_path,
             "src",
-            pl.DataFrame(
-                {
-                    "text": [
-                        "a perfectly valid sentence",
-                        "http spam link",  # nulled by drop_quality
-                        None,
-                        "another good long sentence",
-                    ],
-                    "language": ["en", "en", "en", "fr"],
-                }
-            ),
+            pl.DataFrame({"text": ["KEEP", "keep", "drop"]}),
         )
 
-        def run(name: str, steps: tuple[PipelineStep, ...]) -> pl.DataFrame:
+        def run(
+            name: str, steps: tuple[OpStep | PipelineStep, ...]
+        ) -> pl.DataFrame:
             destination = LocalDataSource(base_dir=tmp_path, name=name)
             job = PreprocessJob(origin=origin, destination=destination, steps=steps)
             return _read_output(
                 run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
             )
 
-        clean_then_drop = run(
-            "dst_clean_then_dropna",
+        lower_then_filter = run(
+            "dst_lower_then_filter",
             (
-                CleanStep(col="text"),  # nulls the "http ..." row
-                DropNaStep(cols=("text",)),
+                _op("lowercase", cols=("text",)),
+                _op("filter-eq", cols=("text",), val="keep"),
             ),
         )
-        drop_then_clean = run(
-            "dst_dropna_then_clean",
+        filter_then_lower = run(
+            "dst_filter_then_lower",
             (
-                DropNaStep(cols=("text",)),  # only removes the pre-existing null
-                CleanStep(col="text"),  # now nulls the "http ..." row
+                _op("filter-eq", cols=("text",), val="keep"),
+                _op("lowercase", cols=("text",)),
             ),
         )
-        assert clean_then_drop.height == 2
-        assert clean_then_drop["text"].null_count() == 0
-        assert drop_then_clean.height == 3
-        assert drop_then_clean["text"].null_count() == 1
+        assert lower_then_filter.height == 2
+        assert lower_then_filter["text"].to_list() == ["keep", "keep"]
+        assert filter_then_lower.height == 1
+        assert filter_then_lower["text"].to_list() == ["keep"]
 
     def test_zero_steps_writes_input_unchanged(self, tmp_path: Path) -> None:
         """steps=() runs through and writes output unchanged apart from
@@ -344,38 +381,8 @@ class TestPipeline:
             "http spam link",
         ]
 
-    def test_replace_non_permissive_reads_license_with_filter_off(
-        self, tmp_path: Path
-    ) -> None:
-        """An explicit replace request still consults ``is_license_safe``."""
-        origin = _dataset(
-            tmp_path,
-            "src",
-            pl.DataFrame(
-                {
-                    "text": ["safe text", "unsafe text"],
-                    "is_license_safe": [True, False],
-                    "publication_date": [datetime(2020, 1, 1)] * 2,
-                }
-            ),
-        )
-        destination = LocalDataSource(base_dir=tmp_path, name="dst")
-        job = PreprocessJob(
-            origin=origin,
-            destination=destination,
-            steps=(),
-            replace_non_permissive_cols=["text"],
-        )
-        result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
-        df = _read_output(result)
-        by_safe = dict(zip(df["is_license_safe"].to_list(), df["text"].to_list()))
-        # Rows kept (filter is off) but the non-permissive row's text is nulled.
-        assert len(by_safe) == 2
-        assert by_safe[True] == "safe text"
-        assert by_safe[False] is None
-
     def test_default_run_ignores_missing_license_column(self, tmp_path: Path) -> None:
-        """With license filtering off, no ``is_license_safe`` column is needed."""
+        """Without a license filter step no ``is_license_safe`` column is needed."""
         origin = _dataset(
             tmp_path,
             "src",
@@ -395,8 +402,8 @@ class TestPipeline:
         assert df.height == 2
         assert "is_license_safe" not in df.columns
 
-    def test_global_filters_and_clean_trim(self, tmp_path: Path) -> None:
-        """Global filters + one CleanStep(min_chars trim) behave as specified.
+    def test_filter_ops_and_trim(self, tmp_path: Path) -> None:
+        """Scoped filter ops + one trim op behave as specified.
 
         Intentional deltas vs the old folded-min semantics
         (max(mean - 3*sigma, min_len)):
@@ -417,13 +424,25 @@ class TestPipeline:
         job = PreprocessJob(
             origin=origin,
             destination=destination,
-            steps=(CleanStep(col="text", trim=LengthTrim(min_chars=min_chars)),),
-            start_date=start,
-            end_date=end,
-            field_id=[0, 1],
-            languages=["en"],
-            types=["article"],
-            filt_license=True,
+            steps=(
+                _op("filter-eq", cols=("is_license_safe",), val=True),
+                _op(
+                    "filter-ge",
+                    cols=("publication_date",),
+                    val=start,
+                    value_type="datetime",
+                ),
+                _op(
+                    "filter-lt",
+                    cols=("publication_date",),
+                    val=end,
+                    value_type="datetime",
+                ),
+                _op("filter-in", cols=("field_id",), vals=(0, 1)),
+                _op("filter-in", cols=("language",), vals=("en",)),
+                _op("filter-in", cols=("type",), vals=("article",)),
+                _op("trim", cols=("text",), min_chars=min_chars),
+            ),
         )
         result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
         out_df = _read_output(result)
@@ -441,6 +460,94 @@ class TestPipeline:
         ]
         assert sorted(out_df["text"].to_list()) == sorted(expected_texts)
         assert out_df.height == len(expected_texts) > 0
+
+
+# ------------------------------------------------------------------ cache
+
+
+def _cache_files() -> list[Path]:
+    root = preprocess_cache_root()
+    if not root.exists():
+        return []
+    return sorted(root.glob("*/cache.parquet"))
+
+
+class TestCache:
+    """The staged cache defaults on, can be disabled, and is cleaned up."""
+
+    def test_cache_and_clear_temp_default_on(
+        self, sources: tuple[LocalDataSource, LocalDataSource]
+    ) -> None:
+        origin, destination = sources
+        job = PreprocessJob(origin=origin, destination=destination)
+        assert job.cache is True
+        assert job.clear_temp is True
+
+    def test_default_cache_writes_and_logs(
+        self,
+        sources: tuple[LocalDataSource, LocalDataSource],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        origin, destination = sources
+        job = PreprocessJob(
+            origin=origin,
+            destination=destination,
+            rows_per_part=2,
+            clear_temp=False,
+        )
+        with caplog.at_level(
+            logging.INFO, logger="neurogen.data.preprocess.pipeline"
+        ):
+            result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+        assert _read_output(result).height == 4
+        caches = _cache_files()
+        assert len(caches) == 1
+        cache_path = caches[0]
+        assert cache_path.parent.parent == preprocess_cache_root()
+        log = "\n".join(record.getMessage() for record in caplog.records)
+        assert str(cache_path.resolve()) in log
+        assert "rows=4" in log
+        # ``text`` plus the retained partition column.
+        assert "columns=2" in log
+
+    def test_cache_false_creates_no_cache(
+        self, sources: tuple[LocalDataSource, LocalDataSource]
+    ) -> None:
+        origin, destination = sources
+        job = PreprocessJob(
+            origin=origin,
+            destination=destination,
+            rows_per_part=2,
+            cache=False,
+        )
+        result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+        assert _read_output(result).height == 4
+        assert not preprocess_cache_root().exists()
+
+    def test_cache_removed_when_clear_temp(
+        self,
+        sources: tuple[LocalDataSource, LocalDataSource],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        origin, destination = sources
+        job = PreprocessJob(
+            origin=origin,
+            destination=destination,
+            rows_per_part=2,
+            clear_temp=True,
+        )
+        with caplog.at_level(
+            logging.INFO, logger="neurogen.data.preprocess.pipeline"
+        ):
+            result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+        assert _read_output(result).height == 4
+        assert _cache_files() == []
+        log = "\n".join(record.getMessage() for record in caplog.records)
+        assert "Removed preprocess cache" in log
+        assert "freed" in log
 
 
 N_ROWS = 50
@@ -565,8 +672,9 @@ def _id_source(
 
 
 def _run_job(origin: LocalDataSource, destination: LocalDataSource, **kwargs: Any) -> pl.DataFrame:
+    steps = kwargs.pop("steps", ())
     result = run_preprocess_pipeline(
-        PreprocessJob(origin=origin, destination=destination, steps=(), **kwargs),
+        PreprocessJob(origin=origin, destination=destination, steps=steps, **kwargs),
         _StubRuntime(),  # type: ignore[arg-type]
     )
     return _read_output(result)
@@ -584,8 +692,37 @@ class TestAssignId:
     ) -> None:
         """Opting in gives a source without ``id`` one holding the row number."""
         origin, destination = sources
-        df = _run_job(origin, destination, assign_id=True)
-        assert df["id"].to_list() == list(range(df.height))
+        df = _run_job(origin, destination, assign_id=True, rows_per_part=2)
+        assert sorted(df["id"].to_list()) == list(range(df.height))
+        assert df["id"].dtype == pl.UInt32
+
+    def test_ids_stay_gap_free_after_filtering_across_partitions(
+        self, tmp_path: Path
+    ) -> None:
+        """Filtered rows must not leave holes in the assigned id space."""
+        origin = _dataset(
+            tmp_path,
+            "src",
+            pl.DataFrame(
+                {
+                    "text": [f"row {i}" for i in range(6)],
+                    "keep": [True, False, True, False, True, True],
+                }
+            ),
+        )
+        destination = LocalDataSource(base_dir=tmp_path, name="dst")
+        df = _run_job(
+            origin,
+            destination,
+            steps=(_op("filter-eq", cols=("keep",), val=True),),
+            rows_per_part=2,
+            assign_id=True,
+        )
+
+        assert df.height == 4
+        assert sorted(df["id"].to_list()) == [0, 1, 2, 3]
+        assert df["id"].n_unique() == df.height
+        assert df["id"].dtype == pl.UInt32
 
     def test_overrides_existing_id_column(self, tmp_path: Path) -> None:
         """An existing ``id`` is overwritten in place, never duplicated."""
@@ -692,21 +829,21 @@ class TestAssignId:
 
 
 def _full_job(origin: LocalDataSource, destination: LocalDataSource) -> PreprocessJob:
-    """Fully-populated job, written with legacy steps on purpose.
+    """Fully-populated job mixing scoped ``OpStep``s and legacy step objects.
 
-    Constructed from the legacy step dataclasses so the compatibility bridge
-    (``PreprocessJob.__post_init__`` -> ``legacy_step_to_op_step``) is covered;
-    the job normalises them to four :class:`OpStep`s on construction.
+    The legacy dataclasses (``DropNaStep``, ``TokeniseStep``, ``EmbedStep``)
+    cover the compatibility bridge (``PreprocessJob.__post_init__`` ->
+    ``legacy_step_to_op_step``); the text and filter steps are already
+    :class:`OpStep`s. The job normalises everything to ``OpStep`` on
+    construction.
     """
     return PreprocessJob(
         origin=origin,
         destination=destination,
         steps=(
-            CleanStep(
-                col="text",
-                lowercase=True,
-                trim=LengthTrim(min_chars=5),
-            ),
+            _op("lowercase", cols=("text",)),
+            _op("trim", cols=("text",), min_chars=5),
+            _op("filter-in", cols=("language",), vals=("en",)),
             DropNaStep(cols=("text",)),
             TokeniseStep(tokeniser="tok.json", cols=("text",)),
             EmbedStep(
@@ -718,29 +855,27 @@ def _full_job(origin: LocalDataSource, destination: LocalDataSource) -> Preproce
         n_partitions=2,
         rows_per_part=0,
         compression_level=3,
-        start_date=datetime(2020, 1, 1),
-        end_date=datetime(2021, 1, 1),
-        field_id=[1, 2, 3],
-        languages=["en"],
-        types=["article"],
-        filt_license=True,
-        replace_non_permissive_cols=["text"],
+        assign_id=True,
+        cache=False,
+        clear_temp=False,
         dry_run=False,
         max_threads=4,
         runtime_name="local",
         params={"experiment": "t3"},
+        neurogen_version="1.2.3",
     )
 
 
 class TestJobSerialisation:
     """``PreprocessJob`` must survive the pickle and dict boundaries."""
 
-    def test_filt_license_defaults_off(
+    def test_cache_defaults_on(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:
         origin, destination = sources
         job = PreprocessJob(origin=origin, destination=destination, steps=())
-        assert job.filt_license is False
+        assert job.cache is True
+        assert job.clear_temp is True
 
     def test_pickle_roundtrip_full_job(
         self, sources: tuple[LocalDataSource, LocalDataSource]
@@ -760,10 +895,27 @@ class TestJobSerialisation:
         d = job.to_dict()
         # DataSource fields intentionally stay as objects (not JSON primitives).
         assert isinstance(d["origin"], LocalDataSource)
+        # The removed filter fields are gone; only the current field set remains.
+        for removed in (
+            "start_date",
+            "end_date",
+            "field_id",
+            "languages",
+            "types",
+            "filt_license",
+            "replace_non_permissive_cols",
+        ):
+            assert removed not in d
+        assert d["cache"] is False
+        assert d["clear_temp"] is False
+        assert d["assign_id"] is True
+        assert d["neurogen_version"] == "1.2.3"
         tags = [s["tag"] for s in d["steps"]]
-        assert tags == ["op", "op", "op", "op"]
+        assert tags == ["op", "op", "op", "op", "op", "op"]
         assert [s["op"] for s in d["steps"]] == [
-            "clean",
+            "lowercase",
+            "trim",
+            "filter-in",
             "dropna",
             "tokenise",
             "embed",
@@ -773,11 +925,19 @@ class TestJobSerialisation:
             assert set(step) == {"tag", "op", "module", "cls", "config"}
             assert step["module"].startswith("neurogen.data.preprocess.")
             assert isinstance(step["config"], dict)
-        clean, dropna, tokenise, embed = (s["config"] for s in d["steps"])
-        assert clean["cols"] == ["text"]
-        assert clean["lowercase"] is True
-        # The nested trim spec survives as plain config data, not a dataclass.
-        assert clean["trim"]["min_chars"] == 5
+        (
+            lowercase,
+            trim,
+            filter_in,
+            dropna,
+            tokenise,
+            embed,
+        ) = (s["config"] for s in d["steps"])
+        assert lowercase["cols"] == ("text",)
+        assert trim["cols"] == ("text",)
+        assert trim["min_chars"] == 5
+        assert filter_in["cols"] == ("language",)
+        assert filter_in["vals"] == ("en",)
         assert dropna["cols"] == ["text"]
         assert tokenise["tokeniser"] == "tok.json"
         assert tokenise["cols"] == ["text"]
@@ -794,7 +954,7 @@ class TestJobSerialisation:
         job = PreprocessJob(
             origin=origin,
             destination=destination,
-            steps=_clean_drop_na_steps(),
+            steps=_trim_drop_na_steps(),
             rows_per_part=10,
         )
         restored = PreprocessJob.from_dict(job.to_dict())
@@ -809,24 +969,15 @@ class TestJobSerialisation:
             {
                 "origin": origin,
                 "destination": destination,
-                "steps": [
-                    {"tag": "clean", "col": "text", "trim": {"min_chars": 5}}
-                ],
+                "steps": [{"tag": "drop_na", "cols": ["text"]}],
             }
         )
         assert job.steps == (
             OpStep(
-                op="clean",
-                module="neurogen.data.preprocess.clean",
-                cls="CleanOp",
-                config={
-                    "cols": ["text"],
-                    "lowercase": False,
-                    "drop_quality": True,
-                    "lang_policy": "mark",
-                    "require_terminal_period": False,
-                    "trim": {"min_chars": 5, "max_sigma": None},
-                },
+                op="dropna",
+                module="neurogen.data.preprocess.dropna",
+                cls="DropNaOp",
+                config={"cols": ["text"]},
             ),
         )
 
@@ -838,63 +989,51 @@ class TestJobSerialisation:
 # ------------------------------------------------------------- op steps
 
 
-def _clean_op_step() -> OpStep:
+def _lowercase_op_step() -> OpStep:
     return OpStep(
-        op="clean",
-        module="neurogen.data.preprocess.clean",
-        cls="CleanOp",
-        config={"cols": ["text"], "lowercase": True},
+        op="lowercase",
+        module="neurogen.data.preprocess.lowercase",
+        cls="LowercaseOp",
+        config={"cols": ["text"]},
     )
 
 
 class TestOpStep:
     """A job built directly from ``OpStep``s executes through the registry."""
 
-    def test_clean_op_step_matches_legacy_step_end_to_end(
-        self, tmp_path: Path
-    ) -> None:
-        """OpStep config drives the op and streams exactly like the legacy step."""
+    def test_op_step_executes_through_registry(self, tmp_path: Path) -> None:
+        """OpStep config drives the op and the pipeline streams its output."""
         origin = _dataset(
             tmp_path,
             "src",
             _e2e_frame().with_columns(pl.col("text").str.to_uppercase()),
         )
-
-        def run(
-            name: str, step: PipelineStep | OpStep
-        ) -> tuple[LocalDataSource, pl.DataFrame]:
-            destination = LocalDataSource(base_dir=tmp_path, name=name)
-            result = run_preprocess_pipeline(
-                PreprocessJob(
-                    origin=origin,
-                    destination=destination,
-                    steps=(step,),
-                    rows_per_part=10,
-                ),
-                _StubRuntime(),  # type: ignore[arg-type]
-            )
-            # Rows are still sunk to parquet lazily; the pipeline hands back the
-            # destination, never a collected frame.
-            assert result is destination
-            return destination, _read_output(result)
-
-        _, op_out = run("dst_op", _clean_op_step())
-        _, legacy_out = run("dst_legacy", CleanStep(col="text", lowercase=True))
-
-        assert op_out["text"].to_list() == [
+        destination = LocalDataSource(base_dir=tmp_path, name="dst")
+        result = run_preprocess_pipeline(
+            PreprocessJob(
+                origin=origin,
+                destination=destination,
+                steps=(_lowercase_op_step(),),
+                rows_per_part=10,
+            ),
+            _StubRuntime(),  # type: ignore[arg-type]
+        )
+        # Rows are still sunk to parquet lazily; the pipeline hands back the
+        # destination, never a collected frame.
+        assert result is destination
+        assert _read_output(result)["text"].to_list() == [
             "hello world",
             "hi",
             None,
             "valid text here",
         ]
-        assert op_out.equals(legacy_out)
 
     def test_op_step_pickle_and_dict_roundtrip(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:
         """An OpStep survives pickle and the job dict boundary unchanged."""
         origin, destination = sources
-        step = _clean_op_step()
+        step = _lowercase_op_step()
 
         assert pickle.loads(pickle.dumps(step)) == step
         d = step_to_dict(step)
@@ -918,17 +1057,16 @@ class TestStepSpecs:
     @pytest.mark.parametrize(
         "step",
         [
-            pytest.param(CleanStep(col="text"), id="clean-defaults"),
             pytest.param(
-                CleanStep(
-                    col="title",
-                    lowercase=True,
-                    drop_quality=False,
-                    lang_policy="drop",
-                    trim=LengthTrim(min_chars=10, max_sigma=3.0),
-                    require_terminal_period=True,
-                ),
-                id="clean-with-trim",
+                _op("lowercase", cols=("text",)), id="op-lowercase"
+            ),
+            pytest.param(
+                _op("filter-in", cols=("language",), vals=("en", "fr")),
+                id="op-filter-in",
+            ),
+            pytest.param(
+                _op("trim", cols=("text",), min_chars=10, max_sigma=3.0),
+                id="op-trim",
             ),
             pytest.param(
                 TokeniseStep(tokeniser="whitespace", cols=("a", "b")),
@@ -966,7 +1104,7 @@ class TestStepSpecs:
             ),
         ],
     )
-    def test_step_roundtrip(self, step: PipelineStep) -> None:
+    def test_step_roundtrip(self, step: PipelineStep | OpStep) -> None:
         d = step_to_dict(step)
         for key in ("tokeniser_kwargs", "embedder_kwargs"):
             if key in d:
@@ -1002,7 +1140,7 @@ class TestStepSpecs:
     @pytest.mark.parametrize(
         "cls",
         [
-            pytest.param(CleanStep, id="clean"),
+            pytest.param(OpStep, id="op"),
             pytest.param(TokeniseStep, id="tokenise"),
             pytest.param(EmbedStep, id="embed"),
             pytest.param(DropNaStep, id="drop-na"),
@@ -1020,13 +1158,8 @@ class TestStepSpecs:
         with pytest.raises(ValueError, match="missing 'tag'"):
             step_from_dict({"col": "text"})
 
-    def test_length_trim_defaults_none(self) -> None:
-        t = LengthTrim()
-        assert t.min_chars is None and t.max_sigma is None
-        assert dataclasses.asdict(t) == {"min_chars": None, "max_sigma": None}
 
-
-# --------------------------------------------------------------- clean
+# ----------------------------------------------------------- text ops
 
 
 def _text(n: int) -> str:
@@ -1034,13 +1167,13 @@ def _text(n: int) -> str:
     return (base * (n // len(base) + 1))[:n]
 
 
-# Fixture text avoids every substring in EXCLUDE_QUALITY / EXCLUDE_LANG so
-# only the requested flags affect the rows.
+# Fixture text avoids every substring in the language/quality pattern sets so
+# only the requested op affects the rows.
 LENGTHS = [5] * 10 + [30] * 28 + [1000] * 2  # 40 rows
 
 
-def _clean_fixture() -> pl.LazyFrame:
-    return pl.LazyFrame(
+def _text_fixture() -> pl.DataFrame:
+    return pl.DataFrame(
         {
             "text": [_text(n) for n in LENGTHS],
             "language": ["en"] * len(LENGTHS),
@@ -1061,17 +1194,18 @@ def _surviving_lengths(out: pl.DataFrame) -> list[int]:
     )
 
 
-class TestClean:
-    """``run_clean`` flag behaviour over LazyFrames."""
+class TestTextOps:
+    """Scoped text ops, driven as ``OpStep``s through the registry."""
 
-    def test_constants_deduplicated(self) -> None:
-        assert len(EXCLUDE_QUALITY) == len(set(EXCLUDE_QUALITY))
-        assert len(EXCLUDE_LANG) == len(set(EXCLUDE_LANG))
+    def test_pattern_sets_deduplicated(self) -> None:
+        for patterns in (LANGUAGE_PATTERNS, HTML_ERROR_PATTERNS, CONTENT_PATTERNS):
+            assert len(patterns) == len(set(patterns))
 
     def test_trim_min_only_drops_short_rows(self) -> None:
         """``min_chars`` is a hard minimum, not folded with sigma bounds."""
-        step = CleanStep(col="text", trim=LengthTrim(min_chars=10))
-        out = run_clean(_clean_fixture(), step).collect()
+        out = _apply(
+            _op("trim", cols=("text",), min_chars=10), _text_fixture()
+        )
 
         assert any(n < 10 for n in set(LENGTHS))
         expected = [n for n in LENGTHS if n >= 10]
@@ -1082,8 +1216,9 @@ class TestClean:
         mean, std = _length_stats()
         high = mean + 3 * std
 
-        step = CleanStep(col="text", trim=LengthTrim(max_sigma=3.0))
-        out = run_clean(_clean_fixture(), step).collect()
+        out = _apply(
+            _op("trim", cols=("text",), max_sigma=3.0), _text_fixture()
+        )
 
         assert any(n > high for n in set(LENGTHS))
         expected = [n for n in LENGTHS if n <= high]
@@ -1093,97 +1228,112 @@ class TestClean:
         mean, std = _length_stats()
         high = mean + 3 * std
 
-        step = CleanStep(col="text", trim=LengthTrim(min_chars=10, max_sigma=3.0))
-        out = run_clean(_clean_fixture(), step).collect()
+        out = _apply(
+            _op("trim", cols=("text",), min_chars=10, max_sigma=3.0),
+            _text_fixture(),
+        )
 
         expected = [n for n in LENGTHS if 10 <= n <= high]
         assert _surviving_lengths(out) == expected
 
-    def test_level_4_flags_match_corrected_semantics(self) -> None:
-        """The old level-4 mapping now agrees with the intended band semantics."""
+    def test_lowercase_and_trim_match_corrected_semantics(self) -> None:
+        """Lowercasing leaves lengths alone, so the trim band is unchanged."""
         mean, std = _length_stats()
         high = mean + 3 * std
 
-        step = CleanStep(
-            col="text",
-            lowercase=True,
-            trim=LengthTrim(min_chars=10, max_sigma=3.0),
+        out = _apply(_op("lowercase", cols=("text",)), _text_fixture())
+        out = _apply(
+            _op("trim", cols=("text",), min_chars=10, max_sigma=3.0), out
         )
-        out = run_clean(_clean_fixture(), step).collect()
         expected = [n for n in LENGTHS if 10 <= n <= high]
         assert _surviving_lengths(out) == expected
 
     def test_lowercase_flag(self) -> None:
-        lf = pl.LazyFrame({"text": ["Hello WORLD"], "language": ["en"]})
-        out = run_clean(lf, CleanStep(col="text", lowercase=True)).collect()
+        frame = pl.DataFrame(
+            {"text": ["Hello WORLD"], "language": ["en"]}
+        )
+        out = _apply(_op("lowercase", cols=("text",)), frame)
         assert out["text"].to_list() == ["hello world"]
         assert out["language"].to_list() == ["en"]
 
-    def test_drop_quality_nulls_matching_rows(self) -> None:
-        lf = pl.LazyFrame(
+    def test_filter_html_error_drops_matching_rows(self) -> None:
+        frame = pl.DataFrame(
             {
                 "text": ["fine text here", "see http link", "also fine"],
                 "language": ["en"] * 3,
             }
         )
-        out = run_clean(lf, CleanStep(col="text")).collect()
-        assert out["text"].to_list() == ["fine text here", None, "also fine"]
-        assert out["language"].to_list() == ["en", "en", "en"]
+        out = _apply(
+            _op("filter-html-error", cols=("text",)), frame
+        )
+        assert out["text"].to_list() == ["fine text here", "also fine"]
+        assert out["language"].to_list() == ["en", "en"]
 
-    def test_drop_quality_off_keeps_all(self) -> None:
-        lf = pl.LazyFrame({"text": ["see http link"], "language": ["en"]})
-        out = run_clean(lf, CleanStep(col="text", drop_quality=False)).collect()
-        assert out["text"].to_list() == ["see http link"]
+    def test_filter_content_drops_matching_rows(self) -> None:
+        frame = pl.DataFrame(
+            {"text": ["fine text here", "keywords: alpha", "also fine"]}
+        )
+        out = _apply(_op("filter-content", cols=("text",)), frame)
+        assert out["text"].to_list() == ["fine text here", "also fine"]
 
     @pytest.mark.parametrize(
-        ("policy", "expected_languages", "expected_height"),
+        ("steps", "expected_languages", "expected_height"),
         [
-            pytest.param("mark", ["en", "unknown"], 2, id="mark"),
-            pytest.param("drop", ["en"], 1, id="drop"),
-            pytest.param("off", ["en", "zh"], 2, id="off"),
+            pytest.param(
+                (_op("mark-language", cols=("text",)),),
+                ["en", "unknown"],
+                2,
+                id="mark",
+            ),
+            pytest.param(
+                (_op("filter-language", cols=("text",)),),
+                ["en"],
+                1,
+                id="drop",
+            ),
+            pytest.param((), ["en", "zh"], 2, id="off"),
         ],
     )
-    def test_lang_policy(
-        self, policy: str, expected_languages: list[str], expected_height: int
+    def test_language_policy(
+        self,
+        steps: tuple[OpStep, ...],
+        expected_languages: list[str],
+        expected_height: int,
     ) -> None:
-        # 的 is in EXCLUDE_LANG; plain English row is not.
-        lf = pl.LazyFrame(
+        # 的 is in LANGUAGE_PATTERNS; the plain English row is not.
+        out = pl.DataFrame(
             {
                 "text": ["clean english words", "中文的文本"],
                 "language": ["en", "zh"],
             }
         )
-        out = run_clean(lf, CleanStep(col="text", lang_policy=policy)).collect()
+        for step in steps:
+            out = _apply(step, out)
         assert out["language"].to_list() == expected_languages
         assert out.height == expected_height
 
     def test_require_terminal_period(self) -> None:
-        lf = pl.LazyFrame(
+        frame = pl.DataFrame(
             {
                 "text": ["ends with period.", "no period here", "other."],
                 "language": ["en"] * 3,
             }
         )
-        out = run_clean(lf, CleanStep(col="text", require_terminal_period=True)).collect()
+        out = _apply(
+            _op("require-terminal-period", cols=("text",)), frame
+        )
         assert sorted(out["text"].to_list()) == ["ends with period.", "other."]
 
     def test_combined_flags_and_lazy_output(self) -> None:
-        step = CleanStep(
-            col="text",
-            lowercase=True,
-            lang_policy="drop",
-            trim=LengthTrim(min_chars=10),
+        result = load_op(_op("lowercase", cols=("text",))).process(
+            _text_fixture().lazy(), None
         )
-        result = run_clean(_clean_fixture(), step)
         assert isinstance(result, pl.LazyFrame)
-        out = result.collect()
+        out = _apply(
+            _op("trim", cols=("text",), min_chars=10), result.collect()
+        )
         lengths = {n for n in LENGTHS if n >= 10}
         assert set(_surviving_lengths(out)) <= lengths
-
-    def test_accepts_ctx_argument(self) -> None:
-        lf = pl.LazyFrame({"text": ["abc"], "language": ["en"]})
-        out = run_clean(lf, CleanStep(col="text"), ctx=None).collect()
-        assert out["text"].to_list() == ["abc"]
 
 
 # ---------------------------------------------------------- embed dtype
