@@ -1,0 +1,47 @@
+"""A project preprocess op: lowercase the configured text columns.
+
+Ops live under ``<package>/preprocess`` and are discovered by parsing that
+directory with :mod:`ast` for classes decorated with
+:func:`~neurogen.data.preprocess.preprocess_op`. Nothing here is imported
+during discovery, so this module is only loaded when a pipeline step names
+the op ``my_lowercase``.
+
+An op declares a Pydantic ``config`` and implements
+``process(self, lf, ctx)`` returning a new ``LazyFrame``. Use it from the
+project's pipeline steps, e.g.::
+
+    neurogen preprocess data/example --op "my_lowercase:text"
+"""
+
+from __future__ import annotations
+
+import polars as pl
+from pydantic import BaseModel, ConfigDict
+
+from neurogen.data.preprocess import StepContext, preprocess_op
+
+__all__ = ["MyLowercase", "MyLowercaseConfig"]
+
+
+class MyLowercaseConfig(BaseModel):
+    """Configuration for the ``my_lowercase`` op."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cols: tuple[str, ...]
+
+
+@preprocess_op("my_lowercase")
+class MyLowercase:
+    """Lowercase each configured column in place."""
+
+    config = MyLowercaseConfig
+
+    def __init__(self, config: MyLowercaseConfig) -> None:
+        self.config = config
+
+    def process(self, lf: pl.LazyFrame, ctx: StepContext) -> pl.LazyFrame:
+        del ctx
+        return lf.with_columns(
+            [pl.col(col).str.to_lowercase() for col in self.config.cols]
+        )
