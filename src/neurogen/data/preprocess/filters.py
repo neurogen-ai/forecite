@@ -12,7 +12,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 import polars as pl
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from neurogen.data.preprocess.ops import preprocess_op
 from neurogen.data.preprocess.steps import StepContext
@@ -72,6 +72,14 @@ class FilterInConfig(_SingleColumnConfig):
     """Configuration for the set-membership filter op."""
 
     vals: tuple[Any, ...]
+
+    @field_validator("vals", mode="before")
+    @classmethod
+    def _wrap_scalar(cls, value: Any) -> Any:
+        """Accept vals=x as well as the documented JSON-list form."""
+        if isinstance(value, (list, tuple, set)):
+            return value
+        return (value,)
 
     @model_validator(mode="after")
     def _at_least_one_value(self) -> "FilterInConfig":

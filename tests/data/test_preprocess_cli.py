@@ -9,6 +9,7 @@ error rather than a traceback.
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from datetime import datetime
@@ -630,21 +631,18 @@ def test_parse_ops_rejects(
         _parse_ops(ops, **params)
 
 
-@pytest.mark.parametrize(
-    "flag",
-    [
+def test_parse_ops_signature_has_no_legacy_clean_params() -> None:
+    """Clean flags were removed; filters and text ops are now --op specs."""
+    params = set(inspect.signature(_parse_ops).parameters)
+    legacy = {
         "lowercase",
         "trim_min_chars",
         "trim_max_sigma",
         "require_terminal_period",
         "lang_policy",
         "drop_quality",
-    ],
-)
-def test_parse_ops_rejects_legacy_clean_params(flag: str) -> None:
-    """Clean flags were removed; filters and text ops are now --op specs."""
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
-        _parse_ops(["lowercase:text"], **{flag: [True]})
+    }
+    assert params.isdisjoint(legacy)
 
 
 @pytest.mark.parametrize(

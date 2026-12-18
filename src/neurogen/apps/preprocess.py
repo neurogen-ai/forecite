@@ -141,7 +141,8 @@ def main(
             '@preprocess_op("name") decorators. Keys: col (same as a bare '
             "column) plus any field of the op's config, e.g. suffix (output "
             "becomes <col><suffix>), tokeniser (tokenise), embedder (embed), "
-            "val/value_type (filters), min_chars/max_sigma (trim). "
+            "val (filter-eq), vals (filter-in), val/value_type "
+            "(filter-ge/filter-lt), min_chars/max_sigma (trim). "
             "Repeatable; steps run in the order given, and dataset-scope ops "
             "must come before partition-scope ops. E.g. --op "
             '"lowercase:title" --op "trim:title,min_chars=20" --op '

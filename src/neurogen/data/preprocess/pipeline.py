@@ -16,6 +16,7 @@ import polars as pl
 from neurogen.data.preprocess.cache import (
     create_run_cache_dir,
     human_bytes,
+    parquet_row_count,
     remove_run_cache_dir,
 )
 from neurogen.data.preprocess.ops import PreprocessOp, load_op
@@ -89,10 +90,16 @@ class PreprocessJob:
         return cls(steps=steps, **kwargs)
 
 
-def _measure_lf(lf: pl.LazyFrame, run: bool = False) -> int:
-    if run:
-        return int(lf.select(pl.len()).collect(engine="streaming").item())
-    return 0
+def _measure_lf(lf: pl.LazyFrame) -> int:
+    return int(lf.select(pl.len()).collect(engine="streaming").item())
+
+
+def _unique_column_name(base: str, existing: set[str]) -> str:
+    """Return a column name that cannot collide with the source schema."""
+    name = base
+    while name in existing:
+        name += "_"
+    return name
 
 
 def _load_staged_ops(
@@ -144,7 +151,7 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         lf_finished: pl.LazyFrame = pl.scan_parquet(
                 files_finished, extra_columns="ignore"
         )
-        n_finished: int = _measure_lf(lf_finished, True)
+        n_finished: int = _measure_lf(lf_finished)
         if job.assign_id:
             # The destination ids are assigned row numbers, so they do not
             # identify the source rows they came from and cannot key a join.
@@ -171,27 +178,35 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
     for op in dataset_ops:
         lf_whole = op.process(lf_whole, dataset_ctx)
 
-    n_rows: int = _measure_lf(lf_whole, True)
+    n_rows: int = _measure_lf(lf_whole)
     rows_per_part = job.rows_per_part
     n_partitions = job.n_partitions
     if n_partitions:
-        rows_per_part = math.ceil(n_rows / n_partitions)
+        rows_per_part = max(1, math.ceil(n_rows / n_partitions))
     elif rows_per_part:
         n_partitions = math.ceil(n_rows / rows_per_part)
     else:
-        n_partitions = len(files)
+        n_partitions = max(1, len(files))
         rows_per_part = max(1, math.ceil(n_rows / n_partitions))
+    n_partitions = max(1, min(n_partitions, math.ceil(n_rows / rows_per_part)))
 
     # Partition and row identity are assigned only after dataset-stage ops so
-    # those ops see the complete, unpartitioned dataset.
-    if job.assign_id and "id" in lf_whole.collect_schema().names():
+    # those ops see the complete, unpartitioned dataset. Use collision-safe
+    # names so a source column called idx or part is preserved.
+    schema_names = set(lf_whole.collect_schema().names())
+    if job.assign_id and "id" in schema_names:
         logger.warning(
             "assign_id=True: the source already carries an 'id' column, "
             "which is overwritten with the assigned row numbers and the "
             "original values are dropped from the output"
         )
-    lf_whole = lf_whole.with_row_index("idx").with_columns(
-        (pl.col("idx") // rows_per_part).clip(0, n_partitions - 1).alias("part"),
+    idx_col = _unique_column_name("__preprocess_idx", schema_names)
+    schema_names.add(idx_col)
+    part_col = _unique_column_name("__preprocess_part", schema_names)
+    lf_whole = lf_whole.with_row_index(idx_col).with_columns(
+        (pl.col(idx_col) // rows_per_part)
+        .clip(0, n_partitions - 1)
+        .alias(part_col),
     )
 
     cache_dir: Path | None = None
@@ -201,7 +216,9 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         elif job.cache:
             cache_dir = create_run_cache_dir()
             cache_path = cache_dir / "cache.parquet"
-            cache_lf = lf_whole.drop("idx").sort("part")
+            cache_lf = lf_whole.drop(idx_col).sort(
+                part_col, maintain_order=True
+            )
             # Small partitions should still produce readable row groups without
             # exploding metadata on very large ones.
             row_group_size = max(1, min(rows_per_part, 1_000_000))
@@ -224,12 +241,15 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             lf_base = lf_whole
 
         written_total = int(n_finished)
+        run_total = 0
         for i in range(n_partitions):
             logger.debug(f'Beggining part {i}')
             if cache_dir is not None:
-                lf = lf_base.filter(pl.col("part") == i).drop("part")
+                lf = lf_base.filter(pl.col(part_col) == i).drop(part_col)
             else:
-                lf = lf_base.filter(pl.col("part") == i).drop(["idx", "part"])
+                lf = lf_base.filter(pl.col(part_col) == i).drop(
+                    [idx_col, part_col]
+                )
 
             ctx = StepContext(
                 runtime=runtime,
@@ -259,11 +279,13 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
                 compression="zstd",
                 compression_level=job.compression_level,
             )
-            n_written = _measure_lf(pl.scan_parquet(output_fname), True)
+            n_written = parquet_row_count(output_fname)
             written_total += n_written
+            run_total += n_written
             logger.info(
                 f"Part {i + 1}/{n_partitions}: wrote {n_written:,} rows "
-                f"(total {written_total:,})"
+                f"(run total {run_total:,}, destination total "
+                f"{written_total:,})"
             )
 
         metadata: dict[str, Any] = {k: str(v) for k, v in job.params.items()}

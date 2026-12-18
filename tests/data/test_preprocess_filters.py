@@ -66,6 +66,14 @@ def test_filter_in_keeps_union_of_values() -> None:
     assert result["s"].to_list() == ["a", "c"]
 
 
+def test_filter_in_accepts_scalar_vals() -> None:
+    frame = pl.DataFrame({"s": ["a", "b", "a"]})
+
+    result = _run(FilterInOp(FilterInConfig(cols=("s",), vals="a")), frame)
+
+    assert result["s"].to_list() == ["a", "a"]
+
+
 def test_filter_in_rejects_empty_vals() -> None:
     with pytest.raises(ValidationError, match="at least one value"):
         FilterInConfig(cols=("s",), vals=())

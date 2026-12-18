@@ -58,6 +58,7 @@ class _PartitionConfig(BaseModel):
 
     even_only: bool = False
     uppercase: bool = False
+    fail: bool = False
 
 
 @preprocess_op("test-partition")
@@ -71,6 +72,8 @@ class PartitionOp:
 
     def process(self, lf: pl.LazyFrame, ctx: Any) -> pl.LazyFrame:
         del ctx
+        if self.config.fail:
+            raise RuntimeError("partition op failed")
         if self.config.even_only:
             lf = lf.filter(pl.col("n") % 2 == 0)
         if self.config.uppercase:
@@ -249,6 +252,123 @@ def test_cache_retained_when_clear_temp_false(
     assert caches[0].stat().st_size > 0
 
 
+def test_cache_cleanup_on_failure(
+    tmp_path: Path,
+    cache_root: Path,
+) -> None:
+    origin = _dataset(tmp_path, "src", 5)
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(_partition_step(fail=True),),
+        cache=True,
+        clear_temp=True,
+    )
+
+    with pytest.raises(RuntimeError, match="partition op failed"):
+        run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+    assert _cache_files() == []
+
+
+def test_cache_retained_on_failure_when_clear_temp_false(
+    tmp_path: Path,
+    cache_root: Path,
+) -> None:
+    origin = _dataset(tmp_path, "src", 5)
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(_partition_step(fail=True),),
+        cache=True,
+        clear_temp=False,
+    )
+
+    with pytest.raises(RuntimeError, match="partition op failed"):
+        run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+    caches = _cache_files()
+    assert len(caches) == 1
+    assert caches[0].stat().st_size > 0
+
+
+def test_cache_on_and_off_match_with_assign_id(
+    tmp_path: Path,
+    cache_root: Path,
+) -> None:
+    origin = _dataset(tmp_path, "src", 20, ids=True)
+    outputs: list[pl.DataFrame] = []
+    for cache in (True, False):
+        destination = LocalDataSource(base_dir=tmp_path, name=f"dst-{cache}")
+        job = PreprocessJob(
+            origin=origin,
+            destination=destination,
+            steps=(_partition_step(even_only=True),),
+            rows_per_part=3,
+            assign_id=True,
+            cache=cache,
+        )
+        result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+        outputs.append(_read_output(result).sort("id"))
+
+    on, off = outputs
+    assert on.equals(off)
+    assert on["id"].to_list() == list(range(10))
+    assert on["n"].to_list() == list(range(0, 20, 2))
+
+
+def test_empty_filtered_dataset_does_not_write_extra_parts(
+    tmp_path: Path,
+    cache_root: Path,
+) -> None:
+    origin = _dataset(tmp_path, "src", 6)
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(_dataset_step(threshold=0),),
+        n_partitions=6,
+    )
+
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+    out = _read_output(result)
+    assert out.height == 0
+    assert len(list(result.resolve_output().glob("*.parquet"))) == 1
+
+
+def test_source_idx_and_part_columns_are_preserved(
+    tmp_path: Path,
+    cache_root: Path,
+) -> None:
+    dataset_dir = tmp_path / "src"
+    dataset_dir.mkdir()
+    pl.DataFrame(
+        {
+            "idx": list(range(6)),
+            "part": [100 + i for i in range(6)],
+            "n": list(range(6)),
+            "text": [f"row {i}" for i in range(6)],
+        }
+    ).write_parquet(dataset_dir / "part_0.parquet")
+    origin = LocalDataSource(base_dir=tmp_path, name="src")
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(),
+        rows_per_part=2,
+    )
+
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+    out = _read_output(result).sort("n")
+
+    assert out["idx"].to_list() == list(range(6))
+    assert out["part"].to_list() == [100 + i for i in range(6)]
+
+
 # ------------------------------------------------------------- staging
 
 
@@ -345,4 +465,4 @@ def test_per_part_rows_written_logs(
     log = _log_text(caplog)
     for part in range(4):
         assert f"Part {part + 1}/4: wrote" in log
-    assert "(total 10)" in log
+    assert "run total 10, destination total 10" in log
