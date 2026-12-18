@@ -143,6 +143,34 @@ def test_listing_shows_required_and_default_args() -> None:
     assert "tokeniser: str = hf:whitespace" in output
 
 
+def test_listing_uses_colour_and_inset_row_separators() -> None:
+    stream = StringIO()
+    console = Console(
+        file=stream,
+        width=120,
+        force_terminal=True,
+        color_system="standard",
+    )
+    render_op_listing(build_op_registry(None), console=console)
+    coloured = stream.getvalue()
+    assert "\x1b[" in coloured
+    assert "Builtin ops" in coloured
+    assert "dataset stage" in coloured
+
+    stream = StringIO()
+    plain_console = Console(
+        file=stream,
+        width=120,
+        force_terminal=False,
+        color_system=None,
+    )
+    render_op_listing(build_op_registry(None), console=plain_console)
+    lines = stream.getvalue().splitlines()
+    assert any(
+        line.startswith("│ ─") and line.endswith("─ │") for line in lines
+    )
+
+
 def test_project_op_precedes_builtins_under_custom_group(
     project_op: Project,
 ) -> None:
