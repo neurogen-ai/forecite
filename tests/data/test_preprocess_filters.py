@@ -1,4 +1,4 @@
-"""Behavioural and validation tests for the dataset-stage filter ops."""
+"""Behavioural and validation tests for the dataset-scope filter ops."""
 
 from __future__ import annotations
 
@@ -175,5 +175,5 @@ def test_filter_configs_reject_extra_keys(
 @pytest.mark.parametrize(
     "op_cls", [FilterEqOp, FilterInOp, FilterGeOp, FilterLtOp]
 )
-def test_filter_ops_are_dataset_stage(op_cls: type) -> None:
-    assert op_cls.stage == "dataset"
+def test_filter_ops_are_dataset_scope(op_cls: type) -> None:
+    assert op_cls.scope == "dataset"

@@ -1,6 +1,6 @@
-"""Staged-op cache behaviour and partition-stage ordering for preprocessing.
+"""Scoped-op cache behaviour and partition-scope ordering for preprocessing.
 
-The pipeline splits ops into dataset-stage and partition-stage passes, can
+The pipeline splits ops into dataset-scope and partition-scope passes, can
 materialise an intermediate parquet cache, cleans that cache up by default and
 assigns gap-free ids after all partition filtering. These tests drive the whole
 pipeline over local parquet fixtures with test-local ops so they do not depend
@@ -42,7 +42,7 @@ class _DatasetFilterConfig(BaseModel):
 class DatasetFilterOp:
     """Keep rows whose ``n`` is below a threshold; runs once per dataset."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = _DatasetFilterConfig
 
     def __init__(self, config: _DatasetFilterConfig) -> None:
@@ -408,7 +408,7 @@ def test_dataset_op_after_partition_op_is_rejected(
     )
 
     with pytest.raises(
-        ValueError, match="dataset-stage op .* after a partition-stage op"
+        ValueError, match="dataset-scope op .* after a partition-scope op"
     ):
         run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
 

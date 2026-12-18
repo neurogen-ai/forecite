@@ -3,7 +3,7 @@
 These ops replace the text handling that used to live inside the monolithic
 ``clean`` op: case folding (:mod:`lowercase`), length trimming
 (:mod:`trim`), and the pattern-driven filters plus language marker
-(:mod:`word_filters`). Every op here is a ``"dataset"`` stage op.
+(:mod:`word_filters`). Every op here is a ``"dataset"`` scope op.
 """
 
 from __future__ import annotations
@@ -391,7 +391,7 @@ def test_single_column_ops_accept_one_column(config_cls: type) -> None:
     assert config_cls(cols=("text",)).cols == ("text",)
 
 
-# ------------------------------------------------------------------ stages
+# ------------------------------------------------------------------ scopes
 
 
 @pytest.mark.parametrize(
@@ -407,8 +407,8 @@ def test_single_column_ops_accept_one_column(config_cls: type) -> None:
     ],
     ids=lambda value: value if isinstance(value, str) else "",
 )
-def test_text_ops_are_dataset_stage(op_cls: type, name: str) -> None:
-    assert op_cls.stage == "dataset"
+def test_text_ops_are_dataset_scope(op_cls: type, name: str) -> None:
+    assert op_cls.scope == "dataset"
     assert op_cls.__preprocess_op_name__ == name
 
 

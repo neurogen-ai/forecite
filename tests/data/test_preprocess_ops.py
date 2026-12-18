@@ -120,9 +120,9 @@ def test_decorator_rejects_constructor_without_config() -> None:
                 return lf
 
 
-def test_decorator_defaults_stage_to_partition() -> None:
-    @preprocess_op("default-stage")
-    class DefaultStageOp:
+def test_decorator_defaults_scope_to_partition() -> None:
+    @preprocess_op("default-scope")
+    class DefaultScopeOp:
         config = _Config
 
         def __init__(self, config: _Config) -> None:
@@ -131,13 +131,13 @@ def test_decorator_defaults_stage_to_partition() -> None:
         def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
             return lf
 
-    assert DefaultStageOp.stage == "partition"
+    assert DefaultScopeOp.scope == "partition"
 
 
-def test_decorator_accepts_dataset_stage() -> None:
-    @preprocess_op("dataset-stage")
-    class DatasetStageOp:
-        stage = "dataset"
+def test_decorator_accepts_dataset_scope() -> None:
+    @preprocess_op("dataset-scope")
+    class DatasetScopeOp:
+        scope = "dataset"
         config = _Config
 
         def __init__(self, config: _Config) -> None:
@@ -146,13 +146,13 @@ def test_decorator_accepts_dataset_stage() -> None:
         def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
             return lf
 
-    assert DatasetStageOp.stage == "dataset"
+    assert DatasetScopeOp.scope == "dataset"
 
 
-def test_decorator_accepts_explicit_partition_stage() -> None:
-    @preprocess_op("partition-stage")
-    class PartitionStageOp:
-        stage = "partition"
+def test_decorator_accepts_explicit_partition_scope() -> None:
+    @preprocess_op("partition-scope")
+    class PartitionScopeOp:
+        scope = "partition"
         config = _Config
 
         def __init__(self, config: _Config) -> None:
@@ -161,16 +161,16 @@ def test_decorator_accepts_explicit_partition_stage() -> None:
         def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
             return lf
 
-    assert PartitionStageOp.stage == "partition"
+    assert PartitionScopeOp.scope == "partition"
 
 
-@pytest.mark.parametrize("bad_stage", ["row", "partition-level", "", None, 1])
-def test_decorator_rejects_invalid_stage(bad_stage: object) -> None:
-    with pytest.raises(TypeError, match="'stage' as 'dataset' or 'partition'"):
+@pytest.mark.parametrize("bad_scope", ["row", "partition-level", "", None, 1])
+def test_decorator_rejects_invalid_scope(bad_scope: object) -> None:
+    with pytest.raises(TypeError, match="'scope' as 'dataset' or 'partition'"):
 
-        @preprocess_op("bad-stage")
-        class BadStageOp:
-            stage = bad_stage
+        @preprocess_op("bad-scope")
+        class BadScopeOp:
+            scope = bad_scope
             config = _Config
 
             def __init__(self, config: _Config) -> None:

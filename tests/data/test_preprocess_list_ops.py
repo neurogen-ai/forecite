@@ -67,7 +67,7 @@ class ShoutConfig(BaseModel):
 class ShoutOp:
     """Shout `text` with a marker."""
 
-    stage = "dataset"
+    scope = "dataset"
     config = ShoutConfig
 
     def __init__(self, config: ShoutConfig) -> None:
@@ -82,7 +82,7 @@ class ShoutOp:
 def project_op(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Project:
-    """A temporary project declaring one dataset-stage custom op."""
+    """A temporary project declaring one dataset-scope custom op."""
     package = tmp_path / "demo_pkg"
     preprocess = package / "preprocess"
     preprocess.mkdir(parents=True)
@@ -109,8 +109,8 @@ def test_list_ops_without_origin_exits_zero_and_prints_builtins() -> None:
     )
 
     assert result.exit_code == 0, result.output
-    assert "Builtin ops - dataset stage" in result.output
-    assert "Builtin ops - partition stage" in result.output
+    assert "Builtin ops - dataset scope" in result.output
+    assert "Builtin ops - partition scope" in result.output
     assert "filter-eq" in result.output
     assert "tokenise" in result.output
 
@@ -122,8 +122,8 @@ def test_builtin_dataset_group_precedes_partition_group() -> None:
 
     assert result.exit_code == 0, result.output
     output = result.output
-    dataset = output.index("Builtin ops - dataset stage")
-    partition = output.index("Builtin ops - partition stage")
+    dataset = output.index("Builtin ops - dataset scope")
+    partition = output.index("Builtin ops - partition scope")
     assert dataset < partition
     assert output.index("lowercase", dataset) < output.index("dropna", partition)
 
@@ -155,7 +155,7 @@ def test_listing_uses_colour_and_inset_row_separators() -> None:
     coloured = stream.getvalue()
     assert "\x1b[" in coloured
     assert "Builtin ops" in coloured
-    assert "dataset stage" in coloured
+    assert "dataset scope" in coloured
 
     stream = StringIO()
     plain_console = Console(
@@ -182,9 +182,9 @@ def test_project_op_precedes_builtins_under_custom_group(
 
     assert result.exit_code == 0, result.output
     output = result.output
-    custom = output.index("Custom ops - dataset stage")
+    custom = output.index("Custom ops - dataset scope")
     shout = output.index("demo-shout")
-    builtin = output.index("Builtin ops - dataset stage")
+    builtin = output.index("Builtin ops - dataset scope")
     assert custom < shout < builtin
 
     rendered = _render(project_op)
