@@ -131,7 +131,7 @@ def test_builtin_dataset_group_precedes_partition_group() -> None:
 def test_listing_shows_required_and_default_args() -> None:
     output = _render()
 
-    assert "cols: str[] (required; repeat col=<name>)" in output
+    assert "cols: str[] (required; col=<name>[,<name>])" in output
     assert "val: any (required)" in output
     assert "vals: any[] (required)" in output
     assert (

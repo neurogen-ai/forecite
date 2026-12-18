@@ -137,8 +137,8 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         [
             "lowercase:col=text",
             "filter-eq:col=type,val=article",
-            "dropna:col=title,col=abstract",
-            "tokenise:col=title,col=abstract",
+            "dropna:col=title,abstract",
+            "tokenise:col=title,abstract",
             "embed:col=text",
         ],
         {},
@@ -151,7 +151,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["lowercase:col=text", "byte-encoding:col=title,col=abstract", "dropna:col=title"],
+        ["lowercase:col=text", "byte-encoding:col=title,abstract", "dropna:col=title"],
         {},
         (
             _step("lowercase", ["text"]),
@@ -168,7 +168,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["lowercase:col=a,col=b"],
+        ["lowercase:col=a,b"],
         {},
         (_step("lowercase", ["a", "b"]),),
     ),
@@ -230,7 +230,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["require-terminal-period:col=title,col=abstract"],
+        ["require-terminal-period:col=title,abstract"],
         {},
         (_step("require-terminal-period", ["title", "abstract"]),),
     ),
@@ -240,7 +240,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         (_step("tokenise", ["t"]), _step("embed", ["e"])),
     ),
     (
-        ["tokenise:col=a,tokeniser=spacy", "tokenise:col=b", "embed:col=x,col=y,embedder=bge", "embed:col=z"],
+        ["tokenise:col=a,tokeniser=spacy", "tokenise:col=b", "embed:col=x,y,embedder=bge", "embed:col=z"],
         {},
         (
             _step("tokenise", ["a"], tokeniser="hf:spacy"),
@@ -250,7 +250,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["tokenise:col=text,suffix=_tok", "embed:col=text,col=abstract,suffix=_vec", "byte-encoding:col=title,suffix=_raw"],
+        ["tokenise:col=text,suffix=_tok", "embed:col=text,abstract,suffix=_vec", "byte-encoding:col=title,suffix=_raw"],
         {},
         (
             _step("tokenise", ["text"], suffix="_tok"),
@@ -259,7 +259,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["tokenise:col=title,col=abstract,suffix=_tok"],
+        ["tokenise:col=title,abstract,suffix=_tok"],
         {},
         (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
@@ -662,16 +662,16 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             ["lowercase:   "], {}, "empty column specification", id="blank-body"
         ),
         pytest.param(
-            ["dropna:col=title,col=title"], {}, "duplicate column", id="duplicate-within-op"
+            ["dropna:col=title,title"], {}, "duplicate column", id="duplicate-within-op"
         ),
         pytest.param(
-            ["byte-encoding:col=title,col=title"],
+            ["byte-encoding:col=title,title"],
             {},
             "duplicate column",
             id="byte-encoding-duplicate-column",
         ),
         pytest.param(
-            ["tokenise:col=title,col=title"],
+            ["tokenise:col=title,title"],
             {},
             "duplicate column",
             id="duplicate-across-bare-and-col-key",
@@ -680,16 +680,22 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             ["byte-encoding:col=title,"], {}, "empty column", id="empty-column-name"
         ),
         pytest.param(
-            ["filter-eq:col=type,col=lang,val=article"],
+            ["filter-eq:col=type,lang,val=article"],
             {},
             "filter op requires exactly one column, got 2",
             id="filter-multi-column",
         ),
         pytest.param(
-            ["mark-language:col=text,col=title"],
+            ["mark-language:col=text,title"],
             {},
             "text filter op requires exactly one column, got 2",
             id="word-filter-multi-column",
+        ),
+        pytest.param(
+            ["lowercase:col=text,col=title"],
+            {},
+            "duplicate key 'col'",
+            id="repeated-col-key",
         ),
         pytest.param(
             ["tokenise:col=text,cols=title"],
@@ -809,12 +815,6 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             {},
             "use col=title",
             id="bare-column-alias",
-        ),
-        pytest.param(
-            ["lowercase:col=a,b"],
-            {},
-            "after a sequence-valued key",
-            id="bare-token-after-col",
         ),
         pytest.param(
             ["filter-in:col=type,vals=a,vals=b"],
@@ -1062,7 +1062,7 @@ def test_cli_dry_run_lowercase_trim_dropna(tmp_path: Path) -> None:
             "--op",
             "trim:col=text,min_chars=5",
             "--op",
-            "dropna:col=text,col=language",
+            "dropna:col=text,language",
             "--dry-run",
             "--source-base-dir",
             base_dir,
@@ -1158,7 +1158,7 @@ def test_cli_multi_column_filter_is_bad_parameter(
             "preprocess",
             origin,
             "--op",
-            "filter-eq:col=text,col=language,val=en",
+            "filter-eq:col=text,language,val=en",
             "--source-base-dir",
             base_dir,
         ],

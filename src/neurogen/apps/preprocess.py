@@ -145,16 +145,6 @@ def main(
     origin: str = typer.Argument(
         help="Dataset name or local path under the source base_dir",
     ),
-    list_ops: bool = typer.Option(
-        False,
-        "--list-ops",
-        is_eager=True,
-        callback=_list_ops_callback,
-        help=(
-            "List builtin and project preprocess ops grouped by origin and "
-            "stage, with their config arguments and descriptions, then exit."
-        ),
-    ),
     name: str = typer.Option(
         "",
         "--name",
@@ -165,25 +155,21 @@ def main(
         [],
         "--op",
         help=(
-            'Pipeline op as "<op>:<token>[,<token>...]", where a token is a '
-            "key=value pair. Columns are repeatable col=<name> tokens; the "
-            "legacy bare-column alias is removed. Builtin ops: filter-eq, "
-            "filter-in, filter-ge, filter-lt, lowercase, trim, "
-            "require-terminal-period, filter-language, filter-html-error, "
-            "filter-content, mark-language, dropna, tokenise, embed, "
-            "byte-encoding. Project ops are discovered under "
-            '<package>/preprocess from @preprocess_op("name") decorators. '
-            "Keys: col plus any field of the op's config, e.g. suffix (output "
-            "becomes <col><suffix>), tokeniser (tokenise), embedder (embed), "
-            "val (filter-eq), vals (filter-in), val/value_type "
-            "(filter-ge/filter-lt), min_chars/max_sigma (trim). Inline values "
-            "are JSON scalars only; lists and objects belong in --kwargs. "
-            "Sequence fields take comma shorthand: --op "
-            '"filter-in:col=lang,vals=en,de" (a bare token only follows a '
-            "sequence key). Repeatable; steps run in the order given, and "
-            "dataset-scope ops must come before partition-scope ops. E.g. "
-            '--op "lowercase:col=title" --op "trim:col=title,min_chars=20" '
-            '--op "tokenise:col=text,suffix=_tok,tokeniser=whitespace".'
+            'Pipeline op as "<op>:<field>=<value>[,<field>=<value>...]". '
+            "Columns use col=<name>; multiple columns use "
+            "col=<name>,<name>. Use --list-ops for available ops and their "
+            "arguments. Repeat --op in execution order; put list or object "
+            "config in --kwargs."
+        ),
+    ),
+    list_ops: bool = typer.Option(
+        False,
+        "--list-ops",
+        is_eager=True,
+        callback=_list_ops_callback,
+        help=(
+            "List builtin and project preprocess ops grouped by origin and "
+            "stage, with their config arguments and descriptions, then exit."
         ),
     ),
     op_kwargs: list[str] = typer.Option(
@@ -313,11 +299,11 @@ def main(
             --op "lowercase:col=title" \
             --op "trim:col=title,min_chars=20" \
             --op "dropna:col=title" \
-            --op "embed:col=text,col=abstract,embedder=modernbert-base" \
+            --op "embed:col=text,abstract,embedder=modernbert-base" \
             --kwargs 'embed:embedder_kwargs={"device": "cpu"}'
 
     Op specs are "<kind>:<token>[,<token>...]", where each token is a
-    key=value pair and columns use col=<name>. A bare token is only valid
+    key=value pair and columns use col=<name>[,<name>]. A bare token is only valid
     after a sequence-valued key, where it adds another list value, e.g.
     --op "filter-in:col=lang,vals=en,de". Inline lists and objects are
     rejected in --op; put them in --kwargs. Filtering, text cleanup,

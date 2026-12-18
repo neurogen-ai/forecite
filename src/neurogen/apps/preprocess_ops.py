@@ -8,17 +8,18 @@ Every op name - builtin or project - is resolved through an
 ``<op>:<token>[,<token>...]`` where each token is a ``key=value`` pair, e.g.::
 
     --op "lowercase:col=title"
-    --op "dropna:col=title,col=abstract"
+    --op "dropna:col=title,abstract"
     --op "filter-ge:col=publication_date,val=2020-01-01,value_type=date"
     --op "filter-in:col=lang,vals=en,de"
     --op "filter-in:vals=en,de,col=lang"
 
-Columns are always given as repeatable ``col=<name>`` tokens. A bare token is
-only valid immediately after a sequence-valued config key (a field whose
-annotation origin is ``tuple``/``list``/``set``/``frozenset``), where it
-contributes another element to that field; any other bare token is rejected
-with a hint to use ``col=<name>``. ``col=`` resets the active sequence context,
-as does any new ``key=value`` token.
+Columns are given once with ``col=<name>``. Multiple columns use the same
+comma shorthand as other sequence fields: ``col=title,abstract``. A bare token
+is only valid immediately after ``col=`` or another sequence-valued config key
+(a field whose annotation origin is ``tuple``/``list``/``set``/``frozenset``),
+where it contributes another element; any other bare token is rejected with a
+hint to use ``col=<name>``. Any new ``key=value`` token resets the active
+sequence context.
 
 Inline values in ``--op`` are JSON scalars only. JSON arrays and objects are
 rejected there and must go through ``--kwargs``. Repeated keys - sequence or
@@ -186,6 +187,21 @@ def _parse_inline_value(raw: str, spec: str, name: str) -> Any:
     return value
 
 
+def _parse_column_name(raw: str, spec: str) -> str:
+    """Decode a quoted column name, otherwise keep the raw token."""
+    if not raw.startswith('"'):
+        return raw
+    try:
+        decoded = json.loads(raw)
+    except json.JSONDecodeError:
+        raise _bad(f"invalid quoted column name {raw!r} in op {spec!r}") from None
+    if not isinstance(decoded, str):
+        raise _bad(
+            f"column name in op {spec!r} must be a string, got {decoded!r}"
+        )
+    return decoded
+
+
 def _parse_op_tokens(
     name: str,
     spec: str,
@@ -208,11 +224,14 @@ def _parse_op_tokens(
                 raise _bad(
                     f"malformed op spec {spec!r}: bare token {token!r} is not "
                     f"a column alias; use col={token}. Bare tokens are only "
-                    "accepted after a sequence-valued key such as vals="
+                    "accepted after col= or another sequence-valued key"
                 )
-            fields[active_sequence].append(
-                _parse_inline_value(token, spec, name)
-            )
+            if active_sequence == "col":
+                cols.append(_parse_column_name(token, spec))
+            else:
+                fields[active_sequence].append(
+                    _parse_inline_value(token, spec, name)
+                )
             continue
 
         key, _, value = token.partition("=")
@@ -224,21 +243,13 @@ def _parse_op_tokens(
             raise _bad(f"empty value for key {key!r} in op {spec!r}")
 
         if key == "col":
-            active_sequence = None
-            if value.startswith('"'):
-                try:
-                    decoded_col = json.loads(value)
-                except json.JSONDecodeError:
-                    raise _bad(
-                        f"invalid quoted column name {value!r} in op {spec!r}"
-                    ) from None
-                if not isinstance(decoded_col, str):
-                    raise _bad(
-                        f"column name in op {spec!r} must be a string, got "
-                        f"{decoded_col!r}"
-                    )
-                value = decoded_col
-            cols.append(value)
+            if cols:
+                raise _bad(
+                    f"duplicate key 'col' in op {spec!r}; give multiple "
+                    "columns once as col=<name>,<name>"
+                )
+            active_sequence = "col"
+            cols.append(_parse_column_name(value, spec))
             continue
         if key == "cols":
             raise _bad(
