@@ -16,9 +16,15 @@ import os
 import subprocess
 import sys
 import tempfile
+from logging import getLogger
 from pathlib import Path
 
 import typer
+
+from neurogen.utils.logging import setup_logger
+
+logger = getLogger(__name__)
+_ = setup_logger(logger)
 
 app = typer.Typer(pretty_exceptions_enable=False)
 
@@ -248,8 +254,8 @@ def main(
             "--no-early-stop-auto-parent require --early-stop"
         )
 
+    run_count = len(combos) * samples
     if dry_run:
-        run_count = len(combos) * samples
         typer.echo(f"Sweep over {experiment!r} ({mlflow_experiment}):")
         typer.echo(f"Run count: {run_count}")
         for comb_name in names:
@@ -273,6 +279,7 @@ def main(
         )
     )
 
+    failures: list[tuple[str, int]] = []
     for combo in combos:
         run_name = combination_name(combo)
         launch_parent = parent_run
@@ -356,12 +363,23 @@ def main(
                         if samples == 1
                         else f"{run_name}-sample-{sample}"
                     )
-                    raise RuntimeError(
-                        f"train launch for {label!r} failed with exit code "
-                        f"{completed.returncode}; sweep aborted"
+                    logger.error(
+                        "tune: train launch %r failed with exit code %d; "
+                        "continuing",
+                        label,
+                        completed.returncode,
                     )
+                    failures.append((label, completed.returncode))
             finally:
                 os.unlink(tmp_path)
+
+    if failures:
+        logger.error(
+            "tune: %d of %d train launches failed; sweep completed",
+            len(failures),
+            run_count,
+        )
+        raise typer.Exit(code=1)
 
 
 def _base_seed(base_config: bytes | Path) -> int | None:
