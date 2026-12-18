@@ -30,6 +30,29 @@ os.environ["TOKENIZERS_PARALLELISM"] = "true"
 app = typer.Typer(pretty_exceptions_enable=False)
 
 
+def _list_ops_callback(
+    ctx: typer.Context,
+    param: typer.CallbackParam,
+    value: bool,
+) -> bool:
+    """Eagerly list available ops, then exit before origin validation."""
+    del param
+    if not value:
+        return value
+
+    from neurogen.apps.preprocess_listing import render_op_listing
+    from neurogen.data.preprocess.discovery import build_op_registry
+
+    root_obj = ctx.find_root().obj
+    project = root_obj.get("project") if isinstance(root_obj, dict) else None
+    try:
+        registry = build_op_registry(project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    render_op_listing(registry)
+    raise typer.Exit()
+
 
 def _source_handler(
     *,
@@ -121,6 +144,16 @@ def main(
     ctx: typer.Context,
     origin: str = typer.Argument(
         help="Dataset name or local path under the source base_dir",
+    ),
+    list_ops: bool = typer.Option(
+        False,
+        "--list-ops",
+        is_eager=True,
+        callback=_list_ops_callback,
+        help=(
+            "List builtin and project preprocess ops grouped by origin and "
+            "stage, with their config arguments and descriptions, then exit."
+        ),
     ),
     name: str = typer.Option(
         "",
