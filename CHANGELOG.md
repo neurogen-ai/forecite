@@ -5,6 +5,83 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.14.0
+
+Preprocess is now built from ordered, scoped ops, and classification gains a
+multiclass tracker.
+
+- **Preprocess ops**: one `preprocess_op` protocol and one registry replace the
+  per-kind step classes. Project ops are discovered by parsing
+  `<package>/preprocess/*.py`, and `neurogen init` scaffolds a working
+  `my_lowercase.py` example.
+- **Op CLI**: `--op` takes `<op>:<key>=<value>`, `--kwargs` carries structured
+  op config, and `--list-ops` prints the registry. The clean and filter flags are
+  replaced by op config, and every command uses the new help styling.
+- **Scoped pipeline and cache**: builtin ops run at dataset or partition scope.
+  `lowercase`, `trim`, filter ops, and language ops replace `clean`;
+  `--cache/--no-cache` and `--clear-temp` control the staged run cache.
+- **Multiclass tracking**: `MulticlassClassificationTracker` handles `n_classes`
+  logits with top-k accuracy, per-class metrics, ROC and PR curves, log loss, and
+  a confusion matrix. It replaces `ClassificationTracker`.
+- **Target trimming**: `TextSequenceDatasetConfig.n_targets` keeps only the
+  final target positions, after regular truncation and before padding.
+- **Tune**: a failed child `train` launch is logged and the sweep continues; the
+  command exits 1 after every launch has been attempted.
+- **Documentation**: `docs/apps.md`, `docs/data-pipeline.md`, and
+  `docs/training.md` cover the op registry, scopes, staged cache, and multiclass
+  tracker; the README, index, and design notes are updated.
+
+### Breaking changes
+
+- `CleanStep`, the `clean` op, and `clean.py` are removed. Use `lowercase`,
+  `trim`, the filter ops, then `dropna`/`tokenise`/`embed`.
+- The per-kind step classes and `PipelineStep` are removed in favour of
+  `OpStep`. Legacy `drop_na`, `tokenise`, `embed`, and `byte_encoding` job dicts
+  still load, but a pre-protocol `clean` dict raises.
+- The `--op` grammar changed: every field is `key=value`, `cols=` is the only
+  column key, a bare token is valid only after a sequence-valued field, and
+  repeated keys, inline lists, and inline objects are rejected.
+- `--lowercase`, `--trim-min-chars`, `--trim-max-sigma`,
+  `--require-terminal-period`, `--lang-policy`, `--no-drop-quality`, `--field-id`,
+  `--lang`, `--type`, `--filt-license`, `--replace-non-permissive-col`,
+  `--tokeniser-kwargs`, and `--embedder-kwargs` are removed with no compatibility
+  shim.
+- The global preprocess filter fields are removed. Date windows now compile to
+  `filter-ge` and `filter-lt` on `--time-col`, which defaults to
+  `publication_date`.
+- A dataset-scope op after a partition-scope op is a parse error in both the CLI
+  and the pipeline.
+- `ClassificationTracker` is removed. Use `MulticlassClassificationTracker` for
+  single-label K-way logits, or `BinaryClassificationTracker` for single-logit
+  binary and multilabel input.
+
+### Known limits
+
+- Project ops are discovered only from top-level `<package>/preprocess/*.py`
+  files. There is no recursive scan, nested package, runtime registration, or
+  `_`-prefixed module, and the decorator name must be a string literal.
+- Static discovery does not find ops defined in imported helper modules, and it
+  recognises the decorator by its `preprocess_op` name rather than by resolving
+  the import.
+- Discovery runs per CLI invocation, and `--list-ops` imports every listed op,
+  so one broken op fails the listing instead of producing a partial table.
+- The staged cache is temporary run state with no reuse, resume, eviction, or
+  disk bound. Row groups are capped at 1,000,000 rows.
+- `--kwargs` must target an op that appears exactly once and cannot target the
+  date-generated filter steps. Two occurrences of one op cannot be configured
+  differently, and values are JSON only.
+- Inline `--op` values cannot carry lists or objects. That is stricter than the
+  op config model.
+- `MulticlassClassificationTracker` is single-label only. It rejects binary
+  single-logit and multilabel input, stores no probability tensor, and caps
+  plotted curves and confusion heatmaps by class count.
+- Builtin op scope is fixed: filters and text ops are dataset scope, while
+  `dropna`, `tokenise`, `embed`, and `byte-encoding` are partition scope.
+- `tune` still launches children sequentially and does not retry a failed
+  launch. It only continues the sweep and reports the failure count.
+
+Record: [plans/releases/archive/0.14.0.md](plans/releases/archive/0.14.0.md)
+
 ## 0.13.2
 
 Single-byte tokeniser rename and correct UTF-8 decoding.
