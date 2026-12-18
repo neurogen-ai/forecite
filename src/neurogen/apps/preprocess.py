@@ -133,20 +133,37 @@ def main(
         "--op",
         help=(
             'Pipeline op as "<op>:<token>[,<token>...]", where a token is a '
-            "bare column or key=value. Builtin ops: filter-eq, filter-in, "
-            "filter-ge, filter-lt, lowercase, trim, require-terminal-period, "
-            "filter-language, filter-html-error, filter-content, "
-            "mark-language, dropna, tokenise, embed, byte-encoding. Project "
-            "ops are discovered under <package>/preprocess from "
-            '@preprocess_op("name") decorators. Keys: col (same as a bare '
-            "column) plus any field of the op's config, e.g. suffix (output "
+            "key=value pair. Columns are repeatable col=<name> tokens; the "
+            "legacy bare-column alias is removed. Builtin ops: filter-eq, "
+            "filter-in, filter-ge, filter-lt, lowercase, trim, "
+            "require-terminal-period, filter-language, filter-html-error, "
+            "filter-content, mark-language, dropna, tokenise, embed, "
+            "byte-encoding. Project ops are discovered under "
+            '<package>/preprocess from @preprocess_op("name") decorators. '
+            "Keys: col plus any field of the op's config, e.g. suffix (output "
             "becomes <col><suffix>), tokeniser (tokenise), embedder (embed), "
             "val (filter-eq), vals (filter-in), val/value_type "
-            "(filter-ge/filter-lt), min_chars/max_sigma (trim). "
-            "Repeatable; steps run in the order given, and dataset-scope ops "
-            "must come before partition-scope ops. E.g. --op "
-            '"lowercase:title" --op "trim:title,min_chars=20" --op '
-            '"tokenise:text,suffix=_tok,tokeniser=whitespace".'
+            "(filter-ge/filter-lt), min_chars/max_sigma (trim). Inline values "
+            "are JSON scalars only; lists and objects belong in --kwargs. "
+            "Sequence fields take comma shorthand: --op "
+            '"filter-in:col=lang,vals=en,de" (a bare token only follows a '
+            "sequence key). Repeatable; steps run in the order given, and "
+            "dataset-scope ops must come before partition-scope ops. E.g. "
+            '--op "lowercase:col=title" --op "trim:col=title,min_chars=20" '
+            '--op "tokenise:col=text,suffix=_tok,tokeniser=whitespace".'
+        ),
+    ),
+    op_kwargs: list[str] = typer.Option(
+        [],
+        "--kwargs",
+        help=(
+            "Per-op config overrides as '<op>:<body>'. The body is one JSON "
+            "object or comma-separated key=value pairs with JSON values, "
+            "e.g. --kwargs 'filter-in:{\"vals\": [\"en\", \"de\"]}' or "
+            "--kwargs 'filter-in:vals=[\"en\", \"de\"],value_type=\"auto\"'. "
+            "The op name must appear exactly once in the pipeline. Repeatable "
+            "for different keys on that op; duplicate keys are rejected, "
+            "including col/cols aliases and keys already given in --op."
         ),
     ),
     tokeniser_kwargs: list[str] = typer.Option(
@@ -256,15 +273,19 @@ def main(
     Worked example:
 
         neurogen preprocess <origin> \
-            --op "lowercase:title" \
-            --op "trim:title,min_chars=20" \
-            --op "dropna:title" \
-            --op "embed:text,abstract,embedder=modernbert-base" \
-            --embedder-kwargs 'device=cpu'
+            --op "lowercase:col=title" \
+            --op "trim:col=title,min_chars=20" \
+            --op "dropna:col=title" \
+            --op "embed:col=text,col=abstract,embedder=modernbert-base" \
+            --kwargs 'embed:embedder_kwargs={"device": "cpu"}'
 
-    Op specs are "<kind>:<token>[,<token>...]", where a token is a bare
-    column or a key=value pair. Filtering, text cleanup, tokenising and
-    embedding are all ops; tokeniser= and embedder= live inside the op.
+    Op specs are "<kind>:<token>[,<token>...]", where each token is a
+    key=value pair and columns use col=<name>. A bare token is only valid
+    after a sequence-valued key, where it adds another list value, e.g.
+    --op "filter-in:col=lang,vals=en,de". Inline lists and objects are
+    rejected in --op; put them in --kwargs. Filtering, text cleanup,
+    tokenising and embedding are all ops; tokeniser= and embedder= live
+    inside the op.
     Dataset-scope ops (filters, lowercase, trim, word filters) must come
     before partition-scope ops (dropna, tokenise, embed). Derived column
     names default to <col>_tokens / <col>_embedding / <col>_bytes and can be
@@ -352,6 +373,7 @@ def main(
     steps = _parse_ops(
         ops,
         registry=registry,
+        op_kwargs=op_kwargs,
         tokeniser_kwargs=tokeniser_kwargs,
         embedder_kwargs=embedder_kwargs,
     )

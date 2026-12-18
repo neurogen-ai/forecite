@@ -113,11 +113,11 @@ def test_builtin_op_tables_cover_every_builtin() -> None:
 _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
     (
         [
-            "lowercase:text",
-            "filter-eq:type,val=article",
-            "dropna:title,abstract",
-            "tokenise:title,abstract",
-            "embed:text",
+            "lowercase:col=text",
+            "filter-eq:col=type,val=article",
+            "dropna:col=title,col=abstract",
+            "tokenise:col=title,col=abstract",
+            "embed:col=text",
         ],
         {},
         (
@@ -129,7 +129,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["lowercase:text", "byte-encoding:title,abstract", "dropna:title"],
+        ["lowercase:col=text", "byte-encoding:col=title,col=abstract", "dropna:col=title"],
         {},
         (
             _step("lowercase", ["text"]),
@@ -138,7 +138,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["trim:a,min_chars=20", "trim:b,max_sigma=3.0"],
+        ["trim:col=a,min_chars=20", "trim:col=b,max_sigma=3.0"],
         {},
         (
             _step("trim", ["a"], min_chars=20),
@@ -146,17 +146,17 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["lowercase:a,b"],
+        ["lowercase:col=a,col=b"],
         {},
         (_step("lowercase", ["a", "b"]),),
     ),
     (
-        ["filter-eq:type,val=article"],
+        ["filter-eq:col=type,val=article"],
         {},
         (_step("filter-eq", ["type"], val="article"),),
     ),
     (
-        ['filter-in:type,vals=["article", "book chapter"]'],
+        ['filter-in:col=type,vals=article,"book chapter"'],
         {},
         (
             _step(
@@ -168,8 +168,8 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
     ),
     (
         [
-            "filter-ge:publication_date,val=2020-01-01,value_type=date",
-            "filter-lt:publication_date,val=2021-01-01,value_type=date",
+            "filter-ge:col=publication_date,val=2020-01-01,value_type=date",
+            "filter-lt:col=publication_date,val=2021-01-01,value_type=date",
         ],
         {},
         (
@@ -188,16 +188,16 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["filter-ge:year,val=2020"],
+        ["filter-ge:col=year,val=2020"],
         {},
         (_step("filter-ge", ["year"], val=2020),),
     ),
     (
         [
-            "filter-language:text",
-            "filter-html-error:title",
-            "filter-content:abstract",
-            "mark-language:text,language_col=lang",
+            "filter-language:col=text",
+            "filter-html-error:col=title",
+            "filter-content:col=abstract",
+            "mark-language:col=text,language_col=lang",
         ],
         {},
         (
@@ -208,17 +208,17 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["require-terminal-period:title,abstract"],
+        ["require-terminal-period:col=title,col=abstract"],
         {},
         (_step("require-terminal-period", ["title", "abstract"]),),
     ),
     (
-        ["tokenise:t", "embed:e"],
+        ["tokenise:col=t", "embed:col=e"],
         {},
         (_step("tokenise", ["t"]), _step("embed", ["e"])),
     ),
     (
-        ["tokenise:a,tokeniser=spacy", "tokenise:b", "embed:x,y,embedder=bge", "embed:z"],
+        ["tokenise:col=a,tokeniser=spacy", "tokenise:col=b", "embed:col=x,col=y,embedder=bge", "embed:col=z"],
         {},
         (
             _step("tokenise", ["a"], tokeniser="hf:spacy"),
@@ -228,7 +228,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["tokenise:text,suffix=_tok", "embed:text,abstract,suffix=_vec", "byte-encoding:title,suffix=_raw"],
+        ["tokenise:col=text,suffix=_tok", "embed:col=text,col=abstract,suffix=_vec", "byte-encoding:col=title,suffix=_raw"],
         {},
         (
             _step("tokenise", ["text"], suffix="_tok"),
@@ -237,7 +237,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["tokenise:title,abstract,suffix=_tok"],
+        ["tokenise:col=title,col=abstract,suffix=_tok"],
         {},
         (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
@@ -247,37 +247,37 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         (_step("tokenise", ["title", "abstract"], suffix="_tok"),),
     ),
     (
-        ["tokenise:text,tokeniser=local:demo"],
+        ["tokenise:col=text,tokeniser=local:demo"],
         {},
         (_step("tokenise", ["text"], tokeniser="local:demo"),),
     ),
     (
-        ["tokenise:text,tokeniser=builtin:single-byte"],
+        ["tokenise:col=text,tokeniser=builtin:single-byte"],
         {},
         (_step("tokenise", ["text"], tokeniser="builtin:single-byte"),),
     ),
     (
-        ["tokenise:text,tokeniser=single_byte"],
+        ["tokenise:col=text,tokeniser=single_byte"],
         {},
         (_step("tokenise", ["text"], tokeniser="builtin:single_byte"),),
     ),
     (
-        ["embed:text,embedder=modernbert-base"],
+        ["embed:col=text,embedder=modernbert-base"],
         {},
         (_step("embed", ["text"], embedder="hf:modernbert-base"),),
     ),
     (
-        ["embed:text,embedder=local:rhlm-small"],
+        ["embed:col=text,embedder=local:rhlm-small"],
         {},
         (_step("embed", ["text"], embedder="local:rhlm-small"),),
     ),
     (
-        ["embed:text,embedder=tf:some-model"],
+        ["embed:col=text,embedder=tf:some-model"],
         {},
         (_step("embed", ["text"], embedder="tf:some-model"),),
     ),
     (
-        ["tokenise:a", "tokenise:b", "embed:x", "embed:y"],
+        ["tokenise:col=a", "tokenise:col=b", "embed:col=x", "embed:col=y"],
         {
             "tokeniser_kwargs": ["cache_dir=/tmp/tok"],
             "embedder_kwargs": ["batch_size=16"],
@@ -290,7 +290,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["embed:text"],
+        ["embed:col=text"],
         {"embedder_kwargs": ["device=cpu,batch_size=16", "batch_size=32"]},
         (
             _step(
@@ -301,7 +301,7 @@ _PARSE_CASES: list[tuple[list[str], dict[str, Any], tuple[OpStep, ...]]] = [
         ),
     ),
     (
-        ["embed:text"],
+        ["embed:col=text"],
         {
             "embedder_kwargs": [
                 'device=cpu,batch_size=16,cache=true,date="20240101",'
@@ -338,7 +338,7 @@ _PARSE_IDS = [
     "tokenise-embed-defaults",
     "inline-tokeniser-and-embedder",
     "inline-suffix-per-op",
-    "bare-columns",
+    "repeated-col-key",
     "col-key-columns",
     "tokeniser-local-scheme",
     "tokeniser-builtin-scheme",
@@ -365,25 +365,138 @@ def test_parse_ops(
     assert _parse_ops(ops, **params) == expected
 
 
+def test_parse_ops_sequence_comma_shorthand_is_order_independent() -> None:
+    expected = _step("filter-in", ["lang"], vals=["en", "de"])
+    assert _parse_ops(["filter-in:col=lang,vals=en,de"]) == (expected,)
+    assert _parse_ops(["filter-in:vals=en,de,col=lang"]) == (expected,)
+
+
+def test_parse_ops_sequence_shorthand_decodes_json_scalars() -> None:
+    steps = _parse_ops(['filter-in:col=year,vals=2020,true,"2021"'])
+    assert steps == (_step("filter-in", ["year"], vals=[2020, True, "2021"]),)
+
+
+def test_parse_ops_kwargs_json_object_form() -> None:
+    steps = _parse_ops(
+        ["filter-in:col=type"],
+        op_kwargs=['filter-in:{"vals": ["article", "book chapter"]}'],
+    )
+    assert steps == (
+        _step("filter-in", ["type"], vals=["article", "book chapter"]),
+    )
+
+
+def test_parse_ops_kwargs_key_value_form() -> None:
+    steps = _parse_ops(
+        ["filter-in:col=type"],
+        op_kwargs=['filter-in:vals=["article", "book chapter"]'],
+    )
+    assert steps == (
+        _step("filter-in", ["type"], vals=["article", "book chapter"]),
+    )
+
+
+def test_parse_ops_kwargs_merge_different_keys_on_unique_op() -> None:
+    steps = _parse_ops(
+        ["filter-ge:col=year"],
+        op_kwargs=['filter-ge:{"val": 2020}', 'filter-ge:value_type="int"'],
+    )
+    assert steps == (
+        _step("filter-ge", ["year"], val=2020, value_type="int"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("ops", "op_kwargs", "match"),
+    [
+        pytest.param(
+            ["lowercase:col=text"],
+            ['filter-in:{"vals": ["a"]}'],
+            "does not match any op",
+            id="kwargs-zero-target",
+        ),
+        pytest.param(
+            ["filter-in:col=a,vals=x", "filter-in:col=b,vals=y"],
+            ['filter-in:{"vals": ["z"]}'],
+            "matches 2 ops",
+            id="kwargs-duplicate-target",
+        ),
+        pytest.param(
+            ["filter-eq:col=type,val=a"],
+            ['filter-eq:{"val": "b"}'],
+            "supplied by both --op and --kwargs",
+            id="kwargs-duplicate-across-op",
+        ),
+        pytest.param(
+            ["filter-eq:col=type"],
+            ['filter-eq:val="a"', 'filter-eq:val="b"'],
+            "across --kwargs calls",
+            id="kwargs-duplicate-across-calls",
+        ),
+        pytest.param(
+            ["filter-in:col=type"],
+            ['filter-in:{"vals": ["a"], "vals": ["b"]}'],
+            "duplicate key 'vals'.*JSON object",
+            id="kwargs-duplicate-json-key",
+        ),
+        pytest.param(
+            ["filter-eq:col=type,val=a"],
+            ['filter-eq:{"col": "title", "cols": ["x"]}'],
+            "duplicate key 'cols'",
+            id="kwargs-col-cols-alias-duplicate",
+        ),
+        pytest.param(
+            ["filter-eq:col=type,val=a"],
+            ['filter-eq:{"cols": ["title"]}'],
+            "supplied by both --op and --kwargs",
+            id="kwargs-cols-duplicates-op-col",
+        ),
+        pytest.param(
+            ["filter-eq:col=type"],
+            ['filter-eq:val="a",val="b"'],
+            "duplicate key 'val'",
+            id="kwargs-duplicate-key-value",
+        ),
+        pytest.param(
+            ["lowercase:col=text"],
+            ["lowercase"],
+            "--kwargs expects",
+            id="kwargs-missing-colon",
+        ),
+        pytest.param(
+            ["filter-eq:col=type"],
+            ['filter-eq:{"val": }'],
+            "invalid JSON object",
+            id="kwargs-invalid-object",
+        ),
+    ],
+)
+def test_parse_ops_rejects_bad_kwargs(
+    ops: list[str], op_kwargs: list[str], match: str
+) -> None:
+    with pytest.raises(typer.BadParameter, match=match):
+        _parse_ops(ops, op_kwargs=op_kwargs)
+
+
 def test_parse_ops_uses_model_defaults() -> None:
     """Configs are the JSON dump of each op's model, defaults included."""
     steps = _parse_ops(
         [
-            "filter-eq:type,val=article",
-            'filter-in:type,vals=["article"]',
-            "filter-ge:year,val=2020",
-            "filter-lt:year,val=2021",
-            "lowercase:text",
-            "trim:text",
-            "require-terminal-period:text",
-            "filter-language:text",
-            "filter-html-error:text",
-            "filter-content:text",
-            "mark-language:text",
-            "dropna:text",
-            "tokenise:text",
-            "embed:text",
-            "byte-encoding:text",
+            "filter-eq:col=type,val=article",
+            'filter-in:col=type,vals=article',
+            "filter-ge:col=year,val=2020",
+            "filter-lt:col=year,val=2021",
+            "lowercase:col=text",
+            "trim:col=text",
+            "require-terminal-period:col=text",
+            "filter-language:col=text",
+            "filter-html-error:col=text",
+            "filter-content:col=text",
+            "mark-language:col=text",
+            "dropna:col=text",
+            "tokenise:col=text",
+            "embed:col=text",
+            "byte-encoding:col=text",
         ]
     )
     assert [step.op for step in steps] == [
@@ -435,11 +548,11 @@ def test_parse_ops_uses_model_defaults() -> None:
 def test_parse_ops_configs_are_json_safe() -> None:
     steps = _parse_ops(
         [
-            "lowercase:a",
-            'filter-in:b,vals=["x", "y"]',
-            "trim:c,min_chars=5,max_sigma=2.5",
-            "tokenise:t,suffix=_tok",
-            "embed:e",
+            "lowercase:col=a",
+            'filter-in:col=b,vals=x,y',
+            "trim:col=c,min_chars=5,max_sigma=2.5",
+            "tokenise:col=t,suffix=_tok",
+            "embed:col=e",
         ],
         tokeniser_kwargs=["batch_size=16"],
         embedder_kwargs=["device=cpu,cache=true"],
@@ -456,7 +569,7 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             "'dropna'"
         ),
     ):
-        _parse_ops(["dropna:text", "lowercase:text"])
+        _parse_ops(["dropna:col=text", "lowercase:col=text"])
     with pytest.raises(
         typer.BadParameter,
         match=(
@@ -466,8 +579,8 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
     ):
         _parse_ops(
             [
-                "tokenise:text",
-                "filter-ge:publication_date,val=2020-01-01",
+                "tokenise:col=text",
+                "filter-ge:col=publication_date,val=2020-01-01",
             ]
         )
 
@@ -476,7 +589,7 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
     ("ops", "params", "match"),
     [
         pytest.param(
-            ["frobnicate:text"], {}, "unknown preprocess op", id="unknown-op"
+            ["frobnicate:col=text"], {}, "unknown preprocess op", id="unknown-op"
         ),
         pytest.param(
             ["no-colon-here"],
@@ -491,133 +604,163 @@ def test_parse_ops_rejects_dataset_op_after_partition_op() -> None:
             ["lowercase:   "], {}, "empty column specification", id="blank-body"
         ),
         pytest.param(
-            ["dropna:title,title"], {}, "duplicate column", id="duplicate-within-op"
+            ["dropna:col=title,col=title"], {}, "duplicate column", id="duplicate-within-op"
         ),
         pytest.param(
-            ["byte-encoding:title,title"],
+            ["byte-encoding:col=title,col=title"],
             {},
             "duplicate column",
             id="byte-encoding-duplicate-column",
         ),
         pytest.param(
-            ["tokenise:title,col=title"],
+            ["tokenise:col=title,col=title"],
             {},
             "duplicate column",
             id="duplicate-across-bare-and-col-key",
         ),
         pytest.param(
-            ["byte-encoding:title,"], {}, "empty column", id="empty-column-name"
+            ["byte-encoding:col=title,"], {}, "empty column", id="empty-column-name"
         ),
         pytest.param(
-            ["filter-eq:type,lang,val=article"],
+            ["filter-eq:col=type,col=lang,val=article"],
             {},
             "filter op requires exactly one column, got 2",
             id="filter-multi-column",
         ),
         pytest.param(
-            ["mark-language:text,title"],
+            ["mark-language:col=text,col=title"],
             {},
             "text filter op requires exactly one column, got 2",
             id="word-filter-multi-column",
         ),
         pytest.param(
-            ["tokenise:text,cols=title"],
+            ["tokenise:col=text,cols=title"],
             {},
-            "'cols' is not a valid key.*col=\\.\\.\\.",
+            "'cols' is not a valid key.*col=<name>",
             id="cols-key",
         ),
         pytest.param(
-            ["tokenise:text,sufix=_tok"],
+            ["tokenise:col=text,sufix=_tok"],
             {},
             "did you mean 'suffix'",
             id="unknown-key-suggestion",
         ),
         pytest.param(
-            ["byte-encoding:text,embedder=x"],
+            ["byte-encoding:col=text,embedder=x"],
             {},
             "valid keys: cols, suffix",
             id="unknown-key-valid-keys",
         ),
         pytest.param(
-            ["tokenise:text,suffix=_a,suffix=_b"],
+            ["tokenise:col=text,suffix=_a,suffix=_b"],
             {},
             "duplicate key 'suffix'",
             id="duplicate-suffix",
         ),
         pytest.param(
-            ["tokenise:text,suffix="],
+            ["tokenise:col=text,suffix="],
             {},
             "empty value for key 'suffix'",
             id="empty-suffix",
         ),
         pytest.param(
-            ["lowercase:text,suffix=_tok"],
+            ["lowercase:col=text,suffix=_tok"],
             {},
             "unknown key 'suffix'.*valid keys: cols",
             id="unknown-key-on-lowercase",
         ),
         pytest.param(
-            ["lowercase:text"],
+            ["lowercase:col=text"],
             {"tokeniser_kwargs": ["cache_dir=/tmp/tok"]},
             "no tokenise op",
             id="tokeniser-kwargs-without-tokenise-op",
         ),
         pytest.param(
-            ["lowercase:text"],
+            ["lowercase:col=text"],
             {"embedder_kwargs": ["device=cpu"]},
             "no embed op",
             id="embedder-kwargs-without-embed-op",
         ),
         pytest.param(
-            ["embed:text"],
+            ["embed:col=text"],
             {"embedder_kwargs": ["device"]},
             "key=value pairs",
             id="kwargs-not-key-value",
         ),
         pytest.param(
-            ["embed:text"],
+            ["embed:col=text"],
             {"embedder_kwargs": ['cfg={"a": 1']},
             "invalid JSON value",
             id="kwargs-object-invalid-json",
         ),
         pytest.param(
-            ["embed:text"],
+            ["embed:col=text"],
             {"embedder_kwargs": ["cfg=[1,2"]},
             "invalid JSON value",
             id="kwargs-array-invalid-json",
         ),
         pytest.param(
-            ["filter-ge:publication_date,val=2020-01-01,value_type=timestamp"],
+            ["filter-ge:col=publication_date,val=2020-01-01,value_type=timestamp"],
             {},
             "value_type: Input should be",
             id="invalid-filter-value-type",
         ),
         pytest.param(
-            ["trim:text,min_chars=-1"],
+            ["trim:col=text,min_chars=-1"],
             {},
             "must be non-negative",
             id="negative-trim-min-chars",
         ),
         pytest.param(
-            ["filter-in:type,vals=[]"],
-            {},
+            ["filter-in:col=type"],
+            {"op_kwargs": ['filter-in:{"vals": []}']},
             "at least one value",
             id="empty-filter-in-vals",
         ),
         pytest.param(
-            ["filter-eq:type"],
+            ["filter-eq:col=type"],
             {},
             "val: Field required",
             id="filter-missing-val",
         ),
         pytest.param(
-            ["filter-eq:type,val=a,val=b"],
+            ["filter-eq:col=type,val=a,val=b"],
             {},
             "duplicate key 'val'",
             id="duplicate-filter-val",
         ),
         pytest.param(
-            ["tokenise:text,tokeniser=builtin:single_byte_tokn"],
+            ["lowercase:title"],
+            {},
+            "use col=title",
+            id="bare-column-alias",
+        ),
+        pytest.param(
+            ["lowercase:col=a,b"],
+            {},
+            "after a sequence-valued key",
+            id="bare-token-after-col",
+        ),
+        pytest.param(
+            ["filter-in:col=type,vals=a,vals=b"],
+            {},
+            "duplicate key 'vals'",
+            id="repeated-sequence-key",
+        ),
+        pytest.param(
+            ["filter-in:col=type,vals=[\"a\"]"],
+            {},
+            "put structured values in --kwargs",
+            id="inline-list-rejected",
+        ),
+        pytest.param(
+            ["tokenise:col=text,tokeniser_kwargs={\"a\": 1}"],
+            {},
+            "put structured values in --kwargs",
+            id="inline-object-rejected",
+        ),
+        pytest.param(
+            ["tokenise:col=text,tokeniser=builtin:single_byte_tokn"],
             {},
             "invalid tokeniser reference|Known builtins",
             id="unknown-builtin-tokeniser",
@@ -656,7 +799,7 @@ def test_parse_ops_signature_has_no_legacy_clean_params() -> None:
 )
 def test_malformed_embedder_reference_rejected(bad: str) -> None:
     with pytest.raises(typer.BadParameter, match="embedder"):
-        _parse_ops([f"embed:text,embedder={bad}"])
+        _parse_ops([f"embed:col=text,embedder={bad}"])
 
 
 @pytest.mark.parametrize(
@@ -674,12 +817,12 @@ def test_malformed_embedder_reference_rejected(bad: str) -> None:
 )
 def test_malformed_tokeniser_reference_rejected(bad: str) -> None:
     with pytest.raises(typer.BadParameter, match="tokeniser"):
-        _parse_ops([f"tokenise:text,tokeniser={bad}"])
+        _parse_ops([f"tokenise:col=text,tokeniser={bad}"])
 
 
 def test_kwargs_are_per_step_copies() -> None:
     steps = _parse_ops(
-        ["tokenise:a", "tokenise:b"], tokeniser_kwargs=["cache_dir=/tmp/tok"]
+        ["tokenise:col=a", "tokenise:col=b"], tokeniser_kwargs=["cache_dir=/tmp/tok"]
     )
     first, second = (step.config["tokeniser_kwargs"] for step in steps)
     assert first == second
@@ -738,7 +881,7 @@ def test_project_op_parses_through_same_path(
 ) -> None:
     registry, ref = project_registry
     steps = _parse_ops(
-        ["lowercase:text", "demo-shout:title,mark=?"], registry=registry
+        ["lowercase:col=text", "demo-shout:col=title,mark=?"], registry=registry
     )
     assert steps == (
         _step("lowercase", ["text"]),
@@ -758,7 +901,7 @@ def test_project_op_rejects_unknown_config_key(
     with pytest.raises(
         typer.BadParameter, match="unknown key 'shout'.*valid keys: cols, mark"
     ):
-        _parse_ops(["demo-shout:text,shout=1"], registry=registry)
+        _parse_ops(["demo-shout:col=text,shout=1"], registry=registry)
 
 
 @pytest.mark.parametrize(
@@ -810,10 +953,10 @@ def test_typer_preserves_repeated_option_order() -> None:
         print("\n".join(ops))
 
     result = runner.invoke(
-        probe, ["--op", "lowercase:a", "--op", "dropna:b", "--op", "embed:c"]
+        probe, ["--op", "lowercase:col=a", "--op", "dropna:b", "--op", "embed:c"]
     )
     assert result.exit_code == 0
-    assert result.output.splitlines() == ["lowercase:a", "dropna:b", "embed:c"]
+    assert result.output.splitlines() == ["lowercase:col=a", "dropna:b", "embed:c"]
 
 
 def _make_fixture(tmp_path: Path) -> tuple[str, str]:
@@ -840,11 +983,11 @@ def test_cli_dry_run_lowercase_trim_dropna(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "lowercase:text",
+            "lowercase:col=text",
             "--op",
-            "trim:text,min_chars=5",
+            "trim:col=text,min_chars=5",
             "--op",
-            "dropna:text,language",
+            "dropna:col=text,col=language",
             "--dry-run",
             "--source-base-dir",
             base_dir,
@@ -871,7 +1014,7 @@ def test_cli_assign_id_off_by_default(tmp_path: Path) -> None:
                 "--name",
                 name,
                 "--op",
-                "lowercase:text",
+                "lowercase:col=text",
                 "--source-base-dir",
                 base_dir,
                 *extra,
@@ -899,7 +1042,7 @@ def test_cli_unknown_builtin_tokeniser_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "tokenise:text,tokeniser=builtin:single_byte_tokn",
+            "tokenise:col=text,tokeniser=builtin:single_byte_tokn",
             "--source-base-dir",
             base_dir,
         ],
@@ -919,7 +1062,7 @@ def test_cli_unknown_config_key_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "tokenise:text,sufix=_tok",
+            "tokenise:col=text,sufix=_tok",
             "--source-base-dir",
             base_dir,
         ],
@@ -940,7 +1083,7 @@ def test_cli_multi_column_filter_is_bad_parameter(
             "preprocess",
             origin,
             "--op",
-            "filter-eq:text,language,val=en",
+            "filter-eq:col=text,col=language,val=en",
             "--source-base-dir",
             base_dir,
         ],
@@ -952,7 +1095,7 @@ def test_cli_multi_column_filter_is_bad_parameter(
 
 
 def test_cli_cols_key_is_bad_parameter(tmp_path: Path) -> None:
-    """``cols=`` is rejected with a hint to use bare names or col=."""
+    """``cols=`` is rejected with a hint to use col=<name>."""
     origin, base_dir = _make_fixture(tmp_path)
     result = runner.invoke(
         app,
@@ -960,14 +1103,36 @@ def test_cli_cols_key_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "tokenise:text,cols=title",
+            "tokenise:col=text,cols=title",
             "--source-base-dir",
             base_dir,
         ],
     )
     assert result.exit_code != 0
     output = _plain_output(result.output)
-    assert "bare names or col=..." in output
+    assert "give columns as col=<name>" in output
+    assert "Traceback" not in result.output
+
+
+def test_cli_kwargs_duplicate_key_is_bad_parameter(tmp_path: Path) -> None:
+    """A key repeated between --op and --kwargs fails as a CLI error."""
+    origin, base_dir = _make_fixture(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "preprocess",
+            origin,
+            "--op",
+            "filter-eq:col=type,val=article",
+            "--kwargs",
+            'filter-eq:{"val": "book chapter"}',
+            "--source-base-dir",
+            base_dir,
+        ],
+    )
+    assert result.exit_code != 0
+    output = _plain_output(result.output)
+    assert "supplied by both --op and --kwargs" in output
     assert "Traceback" not in result.output
 
 
@@ -979,7 +1144,7 @@ def test_cli_embedder_without_embed_op_is_bad_parameter(tmp_path: Path) -> None:
             "preprocess",
             origin,
             "--op",
-            "lowercase:text",
+            "lowercase:col=text",
             "--embedder-kwargs",
             "device=cpu",
             "--source-base-dir",
@@ -1058,7 +1223,7 @@ def test_cli_start_end_dates_generate_prepended_filter_steps(
             "--name",
             "dated",
             "--op",
-            "lowercase:text",
+            "lowercase:col=text",
             "--start-date",
             "2020-01-01",
             "--end-date",
@@ -1146,7 +1311,7 @@ def test_cli_cache_flags_are_present_and_default_on(
                 "--name",
                 name,
                 "--op",
-                "lowercase:text",
+                "lowercase:col=text",
                 "--source-base-dir",
                 base_dir,
                 *extra,
@@ -1177,9 +1342,9 @@ def test_cli_dataset_op_after_partition_op_is_bad_parameter(
             "preprocess",
             origin,
             "--op",
-            "dropna:text",
+            "dropna:col=text",
             "--op",
-            "lowercase:text",
+            "lowercase:col=text",
             "--source-base-dir",
             base_dir,
         ],

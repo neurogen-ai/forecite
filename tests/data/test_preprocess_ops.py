@@ -655,7 +655,7 @@ def test_project_op_runs_end_to_end(
     monkeypatch.syspath_prepend(str(tmp_path))
     try:
         registry = build_op_registry(project)
-        steps = _parse_ops(["shout:text"], registry=registry)
+        steps = _parse_ops(["shout:col=text"], registry=registry)
         assert [step.op for step in steps] == ["shout"]
 
         base_dir = tmp_path / "data"
