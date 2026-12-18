@@ -120,6 +120,66 @@ def test_decorator_rejects_constructor_without_config() -> None:
                 return lf
 
 
+def test_decorator_defaults_stage_to_partition() -> None:
+    @preprocess_op("default-stage")
+    class DefaultStageOp:
+        config = _Config
+
+        def __init__(self, config: _Config) -> None:
+            self.config = config
+
+        def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+            return lf
+
+    assert DefaultStageOp.stage == "partition"
+
+
+def test_decorator_accepts_dataset_stage() -> None:
+    @preprocess_op("dataset-stage")
+    class DatasetStageOp:
+        stage = "dataset"
+        config = _Config
+
+        def __init__(self, config: _Config) -> None:
+            self.config = config
+
+        def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+            return lf
+
+    assert DatasetStageOp.stage == "dataset"
+
+
+def test_decorator_accepts_explicit_partition_stage() -> None:
+    @preprocess_op("partition-stage")
+    class PartitionStageOp:
+        stage = "partition"
+        config = _Config
+
+        def __init__(self, config: _Config) -> None:
+            self.config = config
+
+        def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+            return lf
+
+    assert PartitionStageOp.stage == "partition"
+
+
+@pytest.mark.parametrize("bad_stage", ["row", "partition-level", "", None, 1])
+def test_decorator_rejects_invalid_stage(bad_stage: object) -> None:
+    with pytest.raises(TypeError, match="'stage' as 'dataset' or 'partition'"):
+
+        @preprocess_op("bad-stage")
+        class BadStageOp:
+            stage = bad_stage
+            config = _Config
+
+            def __init__(self, config: _Config) -> None:
+                self.config = config
+
+            def process(self, lf: pl.LazyFrame, ctx) -> pl.LazyFrame:
+                return lf
+
+
 # ------------------------------------------------------------- registry
 
 
