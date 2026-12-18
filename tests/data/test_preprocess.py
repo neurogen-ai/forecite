@@ -36,13 +36,7 @@ from neurogen.data.preprocess.steps import (
     BYTES_SUFFIX,
     EMBED_SUFFIX,
     TOKEN_SUFFIX,
-    ByteEncodingStep,
-    DropNaStep,
-    EmbedStep,
     OpStep,
-    PipelineStep,
-    TokeniseStep,
-    legacy_step_to_op_step,
     step_from_dict,
     step_to_dict,
 )
@@ -140,13 +134,33 @@ _OP_TARGETS: dict[str, tuple[str, str]] = {
     "filter-in": ("neurogen.data.preprocess.filters", "FilterInOp"),
     "filter-ge": ("neurogen.data.preprocess.filters", "FilterGeOp"),
     "filter-lt": ("neurogen.data.preprocess.filters", "FilterLtOp"),
+    "dropna": ("neurogen.data.preprocess.dropna", "DropNaOp"),
+    "tokenise": ("neurogen.data.preprocess.tokenise", "TokeniseOp"),
+    "embed": ("neurogen.data.preprocess.embed", "EmbedOp"),
+    "byte-encoding": (
+        "neurogen.data.preprocess.byte_encoding",
+        "ByteEncodingOp",
+    ),
 }
 
 
+def _json_value(value: Any) -> Any:
+    """Return ``value`` as plain JSON data (tuples become lists)."""
+    if isinstance(value, tuple):
+        return [_json_value(item) for item in value]
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
+    return value
+
+
 def _op(name: str, **config: Any) -> OpStep:
-    """Build the ``OpStep`` for a builtin op with a validated config payload."""
+    """Build the ``OpStep`` for a builtin op with a JSON-safe config payload."""
     module, cls = _OP_TARGETS[name]
-    return OpStep(op=name, module=module, cls=cls, config=config)
+    return OpStep(
+        op=name, module=module, cls=cls, config=_json_value(config)
+    )
 
 
 def _apply(step: OpStep, frame: pl.DataFrame) -> pl.DataFrame:
@@ -154,10 +168,10 @@ def _apply(step: OpStep, frame: pl.DataFrame) -> pl.DataFrame:
     return load_op(step).process(frame.lazy(), None).collect()
 
 
-def _trim_drop_na_steps() -> tuple[OpStep | DropNaStep, ...]:
+def _trim_drop_na_steps() -> tuple[OpStep, ...]:
     return (
         _op("trim", cols=("text",), min_chars=5),
-        DropNaStep(cols=("text",)),
+        _op("dropna", cols=("text",)),
     )
 
 
@@ -208,7 +222,7 @@ class TestPipeline:
             destination=destination,
             steps=(
                 *_trim_drop_na_steps(),
-                EmbedStep(embedder_key="modernbert-base", cols=("text",)),
+                _op("embed", embedder="modernbert-base", cols=("text",)),
             ),
             rows_per_part=10,
         )
@@ -231,7 +245,7 @@ class TestPipeline:
             destination=destination,
             steps=(
                 *_trim_drop_na_steps(),
-                EmbedStep(embedder_key="local:rhlm-small", cols=("text",)),
+                _op("embed", embedder="local:rhlm-small", cols=("text",)),
             ),
             rows_per_part=10,
         )
@@ -254,7 +268,7 @@ class TestPipeline:
         job = PreprocessJob(
             origin=origin,
             destination=destination,
-            steps=(TokeniseStep(tokeniser="builtin:single_byte", cols=("text",)),),
+            steps=(_op("tokenise", tokeniser="builtin:single_byte", cols=("text",)),),
             rows_per_part=10,
         )
         result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
@@ -278,7 +292,8 @@ class TestPipeline:
             origin=origin,
             destination=destination,
             steps=(
-                TokeniseStep(
+                _op(
+                    "tokenise",
                     tokeniser="builtin:single_byte",
                     cols=("text",),
                     suffix="_tok",
@@ -303,7 +318,7 @@ class TestPipeline:
             destination=destination,
             steps=(
                 *_trim_drop_na_steps(),
-                EmbedStep(embedder_key="modernbert-base", cols=("text",), suffix="_vec"),
+                _op("embed", embedder="modernbert-base", cols=("text",), suffix="_vec"),
             ),
             rows_per_part=10,
         )
@@ -323,7 +338,7 @@ class TestPipeline:
         )
 
         def run(
-            name: str, steps: tuple[OpStep | PipelineStep, ...]
+            name: str, steps: tuple[OpStep, ...]
         ) -> pl.DataFrame:
             destination = LocalDataSource(base_dir=tmp_path, name=name)
             job = PreprocessJob(origin=origin, destination=destination, steps=steps)
@@ -593,7 +608,7 @@ class TestByteEncoding:
             PreprocessJob(
                 origin=origin,
                 destination=destination,
-                steps=(ByteEncodingStep(cols=("text", "cat", "num", "date", "raw")),),
+                steps=(_op("byte-encoding", cols=("text", "cat", "num", "date", "raw")),),
             ),
             _StubRuntime(),  # type: ignore[arg-type]
         )
@@ -624,7 +639,7 @@ class TestByteEncoding:
             PreprocessJob(
                 origin=origin,
                 destination=destination,
-                steps=(ByteEncodingStep(cols=("raw",)),),
+                steps=(_op("byte-encoding", cols=("raw",)),),
             ),
             _StubRuntime(),  # type: ignore[arg-type]
         )
@@ -638,7 +653,7 @@ class TestByteEncoding:
             PreprocessJob(
                 origin=origin,
                 destination=destination,
-                steps=(ByteEncodingStep(cols=("text",), suffix="_raw"),),
+                steps=(_op("byte-encoding", cols=("text",), suffix="_raw"),),
             ),
             _StubRuntime(),  # type: ignore[arg-type]
         )
@@ -829,14 +844,7 @@ class TestAssignId:
 
 
 def _full_job(origin: LocalDataSource, destination: LocalDataSource) -> PreprocessJob:
-    """Fully-populated job mixing scoped ``OpStep``s and legacy step objects.
-
-    The legacy dataclasses (``DropNaStep``, ``TokeniseStep``, ``EmbedStep``)
-    cover the compatibility bridge (``PreprocessJob.__post_init__`` ->
-    ``legacy_step_to_op_step``); the text and filter steps are already
-    :class:`OpStep`s. The job normalises everything to ``OpStep`` on
-    construction.
-    """
+    """A fully-populated job whose steps all use the current ``OpStep`` shape."""
     return PreprocessJob(
         origin=origin,
         destination=destination,
@@ -844,10 +852,11 @@ def _full_job(origin: LocalDataSource, destination: LocalDataSource) -> Preproce
             _op("lowercase", cols=("text",)),
             _op("trim", cols=("text",), min_chars=5),
             _op("filter-in", cols=("language",), vals=("en",)),
-            DropNaStep(cols=("text",)),
-            TokeniseStep(tokeniser="tok.json", cols=("text",)),
-            EmbedStep(
-                embedder_key="stub",
+            _op("dropna", cols=("text",)),
+            _op("tokenise", tokeniser="tok.json", cols=("text",)),
+            _op(
+                "embed",
+                embedder="stub",
                 embedder_kwargs={"batch_size": 7},
                 cols=("text",),
             ),
@@ -889,7 +898,7 @@ class TestJobSerialisation:
     def test_to_dict_from_dict_roundtrip_full_job(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:
-        """Secondary serialisation path; legacy steps are normalised to ops."""
+        """Secondary serialisation path; every step is already an op step."""
         origin, destination = sources
         job = _full_job(origin, destination)
         d = job.to_dict()
@@ -933,11 +942,11 @@ class TestJobSerialisation:
             tokenise,
             embed,
         ) = (s["config"] for s in d["steps"])
-        assert lowercase["cols"] == ("text",)
-        assert trim["cols"] == ("text",)
+        assert lowercase["cols"] == ["text"]
+        assert trim["cols"] == ["text"]
         assert trim["min_chars"] == 5
-        assert filter_in["cols"] == ("language",)
-        assert filter_in["vals"] == ("en",)
+        assert filter_in["cols"] == ["language"]
+        assert filter_in["vals"] == ["en"]
         assert dropna["cols"] == ["text"]
         assert tokenise["tokeniser"] == "tok.json"
         assert tokenise["cols"] == ["text"]
@@ -981,9 +990,76 @@ class TestJobSerialisation:
             ),
         )
 
-    def test_legacy_step_to_op_step_rejects_unknown_type(self) -> None:
-        with pytest.raises(TypeError, match="cannot map int to an op step"):
-            legacy_step_to_op_step(1)  # type: ignore[arg-type]
+    @pytest.mark.parametrize(
+        ("legacy", "expected"),
+        [
+            pytest.param(
+                {"tag": "drop_na", "cols": ["text"]},
+                OpStep(
+                    op="dropna",
+                    module="neurogen.data.preprocess.dropna",
+                    cls="DropNaOp",
+                    config={"cols": ["text"]},
+                ),
+                id="dropna",
+            ),
+            pytest.param(
+                {"tag": "tokenise", "tokeniser": "tok.json", "cols": ["text"]},
+                OpStep(
+                    op="tokenise",
+                    module="neurogen.data.preprocess.tokenise",
+                    cls="TokeniseOp",
+                    config={
+                        "tokeniser": "tok.json",
+                        "cols": ["text"],
+                        "suffix": None,
+                        "tokeniser_kwargs": {},
+                    },
+                ),
+                id="tokenise",
+            ),
+            pytest.param(
+                {
+                    "tag": "embed",
+                    "embedder_key": "stub",
+                    "embedder_kwargs": {"batch_size": 7},
+                    "cols": ["text"],
+                },
+                OpStep(
+                    op="embed",
+                    module="neurogen.data.preprocess.embed",
+                    cls="EmbedOp",
+                    config={
+                        "embedder": "stub",
+                        "embedder_kwargs": {"batch_size": 7},
+                        "cols": ["text"],
+                        "suffix": None,
+                    },
+                ),
+                id="embed",
+            ),
+            pytest.param(
+                {"tag": "byte_encoding", "cols": ["text"]},
+                OpStep(
+                    op="byte-encoding",
+                    module="neurogen.data.preprocess.byte_encoding",
+                    cls="ByteEncodingOp",
+                    config={"cols": ["text"], "suffix": None},
+                ),
+                id="byte-encoding",
+            ),
+        ],
+    )
+    def test_legacy_tagged_steps_load_as_op_steps(
+        self, legacy: dict[str, Any], expected: OpStep
+    ) -> None:
+        assert step_from_dict(legacy) == expected
+
+    def test_legacy_tagged_step_rejects_unknown_fields(self) -> None:
+        with pytest.raises(ValueError, match="unknown fields.*drop_na"):
+            step_from_dict(
+                {"tag": "drop_na", "cols": ["text"], "unknown": True}
+            )
 
 
 # ------------------------------------------------------------- op steps
@@ -1052,28 +1128,29 @@ class TestOpStep:
 
 
 class TestStepSpecs:
-    """Step dataclasses serialise through ``step_to_dict``/``step_from_dict``."""
+    """Op steps serialise through ``step_to_dict``/``step_from_dict``."""
 
     @pytest.mark.parametrize(
         "step",
         [
             pytest.param(
-                _op("lowercase", cols=("text",)), id="op-lowercase"
+                _op("lowercase", cols=("text",)), id="lowercase"
             ),
             pytest.param(
                 _op("filter-in", cols=("language",), vals=("en", "fr")),
-                id="op-filter-in",
+                id="filter-in",
             ),
             pytest.param(
                 _op("trim", cols=("text",), min_chars=10, max_sigma=3.0),
-                id="op-trim",
+                id="trim",
             ),
             pytest.param(
-                TokeniseStep(tokeniser="whitespace", cols=("a", "b")),
+                _op("tokenise", tokeniser="whitespace", cols=("a", "b")),
                 id="tokenise",
             ),
             pytest.param(
-                TokeniseStep(
+                _op(
+                    "tokenise",
                     tokeniser="whitespace",
                     cols=("a",),
                     suffix="_tok",
@@ -1082,73 +1159,55 @@ class TestStepSpecs:
                 id="tokenise-suffix-kwargs",
             ),
             pytest.param(
-                EmbedStep(
-                    embedder_key="huggingface",
+                _op(
+                    "embed",
+                    embedder="huggingface",
                     embedder_kwargs={"batch_size": 32, "device": "cpu"},
                     cols=("text",),
                 ),
                 id="embed-kwargs",
             ),
-            pytest.param(EmbedStep(embedder_key="modal", cols=("x",)), id="embed"),
             pytest.param(
-                EmbedStep(embedder_key="modal", cols=("x",), suffix="_vec"),
+                _op("embed", embedder="modal", cols=("x",)), id="embed"
+            ),
+            pytest.param(
+                _op("embed", embedder="modal", cols=("x",), suffix="_vec"),
                 id="embed-suffix",
             ),
-            pytest.param(DropNaStep(cols=("a",)), id="drop-na"),
+            pytest.param(_op("dropna", cols=("a",)), id="dropna"),
             pytest.param(
-                ByteEncodingStep(cols=("a", "b")), id="byte-encoding"
+                _op("byte-encoding", cols=("a", "b")), id="byte-encoding"
             ),
             pytest.param(
-                ByteEncodingStep(cols=("a",), suffix="_raw"),
+                _op("byte-encoding", cols=("a",), suffix="_raw"),
                 id="byte-encoding-suffix",
             ),
         ],
     )
-    def test_step_roundtrip(self, step: PipelineStep | OpStep) -> None:
+    def test_step_roundtrip(self, step: OpStep) -> None:
         d = step_to_dict(step)
+        assert d["tag"] == "op"
         for key in ("tokeniser_kwargs", "embedder_kwargs"):
-            if key in d:
-                assert isinstance(d[key], dict), key
+            if key in d["config"]:
+                assert isinstance(d["config"][key], dict), key
         assert step_from_dict(d) == step
 
-    @pytest.mark.parametrize(
-        "step",
-        [
-            pytest.param(TokeniseStep(tokeniser="whitespace", cols=("a",)), id="tokenise"),
-            pytest.param(EmbedStep(embedder_key="modal", cols=("a",)), id="embed"),
-            pytest.param(DropNaStep(cols=("a",)), id="drop-na"),
-            pytest.param(ByteEncodingStep(cols=("title",)), id="byte-encoding"),
-        ],
-    )
-    def test_json_list_columns_load_as_tuples(self, step: PipelineStep) -> None:
-        d = step_to_dict(step)
-        d["cols"] = list(d["cols"])  # JSON turns the tuple into a list
-        assert step_from_dict(d) == step
-
-    def test_old_dict_defaults_suffix_and_kwargs(self) -> None:
-        """A dict serialised before the suffix/kwargs fields existed still loads."""
-        s = step_from_dict({"tag": "tokenise", "tokeniser": "whitespace", "cols": ["a"]})
-        assert isinstance(s, TokeniseStep)
-        assert s.suffix is None
-        assert s.tokeniser_kwargs == {}
+    def test_config_is_json_safe(self) -> None:
+        for step in (
+            _op("tokenise", cols=("a", "b")),
+            _op("embed", cols=("text",), embedder_kwargs={"device": "cpu"}),
+            _op("byte-encoding", cols=("text",)),
+        ):
+            d = step_to_dict(step)
+            assert json.loads(json.dumps(d)) == d
 
     def test_suffix_defaults_are_exported(self) -> None:
         assert TOKEN_SUFFIX == "_tokens"
         assert EMBED_SUFFIX == "_embedding"
         assert BYTES_SUFFIX == "_bytes"
 
-    @pytest.mark.parametrize(
-        "cls",
-        [
-            pytest.param(OpStep, id="op"),
-            pytest.param(TokeniseStep, id="tokenise"),
-            pytest.param(EmbedStep, id="embed"),
-            pytest.param(DropNaStep, id="drop-na"),
-            pytest.param(ByteEncodingStep, id="byte-encoding"),
-        ],
-    )
-    def test_steps_are_frozen(self, cls: type) -> None:
-        assert cls.__dataclass_params__.frozen  # type: ignore[attr-defined]
+    def test_op_step_is_frozen(self) -> None:
+        assert OpStep.__dataclass_params__.frozen  # type: ignore[attr-defined]
 
     def test_unknown_tag_raises(self) -> None:
         with pytest.raises(ValueError, match="unknown step tag"):
