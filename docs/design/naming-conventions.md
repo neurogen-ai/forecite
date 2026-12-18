@@ -94,11 +94,21 @@ the builtin stem:
 | `TextScalarDataset` | `my_text_scalar_dataset.py` / `MyTextScalarDataset` |
 | `TransformerClass` | `my_transformer_class.py` / `MyTransformerClass` |
 | `ClassificationStrategy` | `my_classification_strategy.py` / `MyClassificationStrategy` |
+| `LowercaseOp` | `<package>/preprocess/my_lowercase.py` / `MyLowercase` |
 
 The copies are full implementations, not subclasses of the builtins. The
 prefix marks them as project code the user is expected to edit. Config module
 names match the experiment stem: `config/builtin_example.py` and
 `config/local_example.py`.
+
+Project preprocess ops follow the same rule one directory over. The module stem
+is the op name given to `@preprocess_op(...)`, so `my_lowercase.py` registers
+`my_lowercase` beside the builtin `lowercase` (`LowercaseOp`), and the class
+drops the builtin `Op` suffix and keeps the `My` prefix: `MyLowercase`, with
+its `MyLowercaseConfig`. An op name starts with a lowercase letter and
+continues with letters, digits, `_`, or `-`. Project ops are discovered from
+source, so the name in the decorator, not the module path, is what the
+pipeline resolves.
 
 The scaffold does not create `<package>/tokenisers/`. Custom tokenisers live
 there when a project adds one; a new project does not start with an empty

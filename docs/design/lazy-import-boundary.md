@@ -23,11 +23,27 @@ machine without torch must be able to build and dispatch a Modal runtime.
   live in import-light modules so client code can read them without the ML
   stacks. Add new embedders to the torch-free registry, not to the module
   that implements the embedder.
-- Dataclass annotations resolved by `typing.get_type_hints` at runtime (the
-  preprocess step dataclasses) must keep every referenced name eagerly
-  imported. Torch-typed config classes (`Experiment`, `RunContext`) are
-  under the opposite invariant: nothing may call `get_type_hints` on them at
-  runtime.
+- Torch-typed config classes (`Experiment`, `RunContext`) are under a strict
+  invariant: nothing may call `get_type_hints` on them at runtime. The
+  preprocess step protocol no longer calls `get_type_hints`; it upgrades step
+  dicts without it.
+
+## Preprocess op discovery and `--list-ops`
+
+The preprocess op layer follows the same rule, in three parts:
+
+- `data/preprocess/ops.py` and `data/preprocess/discovery.py` are
+  import-light: no torch, transformers, or polars at module load. Polars is
+  imported under `TYPE_CHECKING` and only pydantic is needed at runtime.
+- Project ops are found by parsing `<package>/preprocess/*.py` with `ast`. No
+  project module is imported during discovery. `OpRegistry` stores the module
+  and class names as strings, and `load_op` imports one only when a step names
+  it, so `--help`, an arg-parse error, and a pipeline built from builtins
+  never import a project module.
+- `apps/preprocess_listing.py`, which imports Rich and every listed op class,
+  and `build_op_registry` are imported inside the eager `--list-ops` callback
+  in `apps/preprocess.py`. That callback exits before origin validation, so
+  both stay off the ordinary `preprocess` startup path.
 
 ## The two deliberate exceptions
 

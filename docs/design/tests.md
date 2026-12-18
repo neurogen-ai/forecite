@@ -137,7 +137,13 @@ tests/
     test_datasets_truncation.py
     test_sources.py
     test_preprocess.py
+    test_preprocess_cache.py
     test_preprocess_cli.py
+    test_preprocess_cli_e2e.py
+    test_preprocess_filters.py
+    test_preprocess_list_ops.py
+    test_preprocess_ops.py
+    test_preprocess_text_ops.py
     test_embeddings.py
     test_tokenisers.py
   config/
@@ -165,8 +171,8 @@ tests/
 
 Deferred targets from the earlier layout: `tests/project/test_project.py`,
 `tests/training/test_optimizers_schedulers.py`, `tests/data/test_samplers.py`,
-`tests/data/test_formaters.py`, and dedicated CLI files for preprocess, cache,
-and image. Those behaviours currently live in the nearest module suite.
+`tests/data/test_formaters.py`, and dedicated CLI files for cache and image.
+Those behaviours currently live in the nearest module suite.
 
 Six root-level files remain outside this layout:
 `test_auto_batch.py`, `test_model_batch_conformance.py`, `test_nan_inspector.py`,
