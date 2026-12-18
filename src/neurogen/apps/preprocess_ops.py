@@ -41,7 +41,7 @@ column alias.
 
 
 
-Ops are staged: all dataset-scope ops must precede the first
+Ops are scoped: all dataset-scope ops must precede the first
 partition-scope op, so that whole-dataset work runs before per-partition
 work.
 """
@@ -350,7 +350,7 @@ def _resolve_config(
     spec: str,
     raw: dict[str, Any],
 ) -> tuple[OpStep, str]:
-    """Validate ``raw`` against the op config, build the step and its stage."""
+    """Validate ``raw`` against the op config, build the step and its scope."""
     from pydantic import ValidationError
 
     from neurogen.data.preprocess.steps import OpStep
@@ -367,7 +367,7 @@ def _resolve_config(
             cls=ref.cls,
             config=config.model_dump(mode="json"),
         ),
-        str(getattr(cls, "stage", "partition")),
+        str(getattr(cls, "scope", "partition")),
     )
 
 
@@ -482,10 +482,10 @@ def _parse_ops(
 
     for item in parsed:
         config = dict(item.config)
-        step, stage = _resolve_config(
+        step, scope = _resolve_config(
             registry, item.ref, item.config_cls, item.spec, config
         )
-        if stage == "dataset":
+        if scope == "dataset":
             if partition_op is not None:
                 raise _bad(
                     f"dataset-scope op {step.op!r} follows partition-scope op "

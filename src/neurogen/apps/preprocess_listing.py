@@ -26,7 +26,7 @@ __all__ = ["render_op_listing"]
 
 _ORIGIN_LABELS = {"project": "Custom", "builtin": "Builtin"}
 _ORIGIN_STYLES = {"project": "bold bright_magenta", "builtin": "bold cyan"}
-_STAGE_ORDER = ("dataset", "partition")
+_SCOPE_ORDER = ("dataset", "partition")
 
 
 def _format_type(annotation: Any) -> str:
@@ -127,32 +127,32 @@ def _format_description(cls: type) -> str:
 
 
 def _group_rows(registry: OpRegistry) -> dict[tuple[str, str], list[tuple]]:
-    """Load ops and bucket ``(origin, stage)`` into sorted ``(ref, class)`` rows."""
+    """Load ops and bucket ``(origin, scope)`` into sorted ``(ref, class)`` rows."""
     groups: dict[tuple[str, str], list[tuple]] = {}
     for name in registry.names():
         ref = registry.resolve(name)
         cls = registry.load_class(ref)
-        stage = getattr(cls, "stage", "partition")
-        groups.setdefault((ref.origin, stage), []).append((name, ref, cls))
+        scope = getattr(cls, "scope", "partition")
+        groups.setdefault((ref.origin, scope), []).append((name, ref, cls))
     return groups
 
 
-def _group_title(origin: str, stage: str) -> Text:
-    """Colour the origin label and dim the stage suffix in a group title."""
+def _group_title(origin: str, scope: str) -> Text:
+    """Colour the origin label and dim the scope suffix in a group title."""
     title = Text()
     title.append(
         f"{_ORIGIN_LABELS[origin]} ops",
         style=_ORIGIN_STYLES.get(origin, "bold"),
     )
     title.append(" - ", style="dim")
-    title.append(f"{stage} stage", style="bold white")
+    title.append(f"{scope} scope", style="bold white")
     return title
 
 
 def _render_group(
     *,
     origin: str,
-    stage: str,
+    scope: str,
     rows: list[tuple],
     console: Console,
 ) -> None:
@@ -188,7 +188,7 @@ def _render_group(
     console.print(
         Panel(
             table,
-            title=_group_title(origin, stage),
+            title=_group_title(origin, scope),
             title_align="left",
             border_style=SEPARATOR_STYLE,
             padding=(0, 1),
@@ -201,17 +201,17 @@ def render_op_listing(
     *,
     console: Console | None = None,
 ) -> None:
-    """Print one coloured table per non-empty origin/stage group."""
+    """Print one coloured table per non-empty origin/scope group."""
     console = console if console is not None else Console()
     groups = _group_rows(registry)
     for origin in ("project", "builtin"):
-        for stage in _STAGE_ORDER:
-            rows = groups.get((origin, stage))
+        for scope in _SCOPE_ORDER:
+            rows = groups.get((origin, scope))
             if not rows:
                 continue
             _render_group(
                 origin=origin,
-                stage=stage,
+                scope=scope,
                 rows=rows,
                 console=console,
             )

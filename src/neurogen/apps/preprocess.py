@@ -232,7 +232,7 @@ def main(
     cache: bool = typer.Option(
         True,
         "--cache/--no-cache",
-        help="Cache the filtered dataset before staged ops (default: on)",
+        help="Cache the filtered dataset before scoped ops (default: on)",
     ),
     clear_temp: bool = typer.Option(
         True,
