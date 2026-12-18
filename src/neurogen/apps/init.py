@@ -169,6 +169,15 @@ Sweep plans live in `__PACKAGE__/config/tune.py`. It ships an example
 keyed by experiment, then run `neurogen -e <experiment> tune --dry-run` to
 check the grid before launching it.
 
+Project preprocess ops live in `__PACKAGE__/preprocess/`. The generated
+`__PACKAGE__/preprocess/my_lowercase.py` is a working example: a
+`MyLowercaseConfig` Pydantic model plus a `MyLowercase` class decorated with
+`@preprocess_op("my_lowercase")` that lowercases the configured columns. Run
+it over a source with
+`neurogen preprocess <origin> --op "my_lowercase:text"`, or add your own
+decorated classes to that directory; `neurogen` finds them by parsing the
+sources, so no registration is needed.
+
 `--project /path/to/project` overrides discovery.
 """
 
@@ -182,6 +191,11 @@ Add a module under `__PACKAGE__/experiments/` and import local strategy,
 model, and dataset code from `__PACKAGE__/strategies/`,
 `__PACKAGE__/models/`, and `__PACKAGE__/datasets/`. See
 `docs/experiments.md` in the neurogen source tree for the contract.
+
+Add project preprocess ops as classes decorated with
+`@preprocess_op("<name>")` under `__PACKAGE__/preprocess/`. Each declares a
+Pydantic `config` model and implements `process(self, lf, ctx)`; `neurogen`
+discovers them by parsing that directory, so no registration is needed.
 
 No editable install of this project is needed: `neurogen` discovers it from the
 `neurogen.toml` marker (or the `[tool.neurogen]` table) in this directory or any
@@ -247,6 +261,7 @@ _SUBDIRS = (
     "models",
     "datasets",
     "strategies",
+    "preprocess",
 )
 
 _EXAMPLE_COUNT = 16
@@ -286,6 +301,10 @@ _EXAMPLE_TEMPLATES: tuple[tuple[str, str], ...] = (
     (
         "my_classification_strategy.py.tmpl",
         "{package}/strategies/my_classification_strategy.py",
+    ),
+    (
+        "my_lowercase.py.tmpl",
+        "{package}/preprocess/my_lowercase.py",
     ),
 )
 
