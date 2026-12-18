@@ -25,9 +25,69 @@ __all__ = [
 #: Ops shipped with neurogen; classes are resolved lazily by the registry.
 BUILTIN_OPS: tuple[OpRef, ...] = (
     OpRef(
-        name="clean",
-        module="neurogen.data.preprocess.clean",
-        cls="CleanOp",
+        name="filter-eq",
+        module="neurogen.data.preprocess.filters",
+        cls="FilterEqOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-in",
+        module="neurogen.data.preprocess.filters",
+        cls="FilterInOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-ge",
+        module="neurogen.data.preprocess.filters",
+        cls="FilterGeOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-lt",
+        module="neurogen.data.preprocess.filters",
+        cls="FilterLtOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="lowercase",
+        module="neurogen.data.preprocess.lowercase",
+        cls="LowercaseOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="trim",
+        module="neurogen.data.preprocess.trim",
+        cls="TrimOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="require-terminal-period",
+        module="neurogen.data.preprocess.word_filters",
+        cls="RequireTerminalPeriodOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-language",
+        module="neurogen.data.preprocess.word_filters",
+        cls="FilterLanguageOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-html-error",
+        module="neurogen.data.preprocess.word_filters",
+        cls="FilterHtmlErrorOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="filter-content",
+        module="neurogen.data.preprocess.word_filters",
+        cls="FilterContentOp",
+        origin="builtin",
+    ),
+    OpRef(
+        name="mark-language",
+        module="neurogen.data.preprocess.word_filters",
+        cls="MarkLanguageOp",
         origin="builtin",
     ),
     OpRef(

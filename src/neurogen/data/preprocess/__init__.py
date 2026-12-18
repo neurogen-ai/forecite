@@ -1,4 +1,3 @@
-from .clean import run_clean
 from .discovery import (
     BUILTIN_OPS,
     build_op_registry,
@@ -30,7 +29,6 @@ from .ops import (
 )
 from .steps import (
     ByteEncodingStep,
-    CleanStep,
     DropNaStep,
     EmbedStep,
     OpStep,
@@ -47,7 +45,6 @@ __all__ = [
     "DEFAULT_SCHEME",
     "SCHEMES",
     "ByteEncodingStep",
-    "CleanStep",
     "DropNaStep",
     "EMBEDDERS",
     "EmbedStep",
@@ -74,7 +71,6 @@ __all__ = [
     "preprocess_op",
     "register_embedder",
     "register_model",
-    "run_clean",
     "step_from_dict",
     "step_to_dict",
     "validate_model_name",

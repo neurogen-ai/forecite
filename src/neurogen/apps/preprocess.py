@@ -133,44 +133,20 @@ def main(
         "--op",
         help=(
             'Pipeline op as "<op>:<token>[,<token>...]", where a token is a '
-            'bare column or key=value. Builtin ops: clean, dropna, tokenise, '
-            "embed, byte-encoding. Project ops are discovered under "
-            "<package>/preprocess from @preprocess_op(\"name\") decorators. "
-            "Keys: col (same as a bare column) plus any field of the op's "
-            "config, e.g. suffix (output becomes <col><suffix>), tokeniser "
-            '(tokenise), embedder (embed). Repeatable; steps run in the order '
-            'given. E.g. --op "tokenise:text,suffix=_tok,tokeniser=whitespace".'
+            "bare column or key=value. Builtin ops: filter-eq, filter-in, "
+            "filter-ge, filter-lt, lowercase, trim, require-terminal-period, "
+            "filter-language, filter-html-error, filter-content, "
+            "mark-language, dropna, tokenise, embed, byte-encoding. Project "
+            "ops are discovered under <package>/preprocess from "
+            '@preprocess_op("name") decorators. Keys: col (same as a bare '
+            "column) plus any field of the op's config, e.g. suffix (output "
+            "becomes <col><suffix>), tokeniser (tokenise), embedder (embed), "
+            "val/value_type (filters), min_chars/max_sigma (trim). "
+            "Repeatable; steps run in the order given, and dataset-scope ops "
+            "must come before partition-scope ops. E.g. --op "
+            '"lowercase:title" --op "trim:title,min_chars=20" --op '
+            '"tokenise:text,suffix=_tok,tokeniser=whitespace".'
         ),
-    ),
-    lowercase: list[bool] = typer.Option(
-        [],
-        "--lowercase",
-        help="Clean param (per clean op): lowercase text before cleaning.",
-    ),
-    trim_min_chars: list[int] = typer.Option(
-        [],
-        "--trim-min-chars",
-        help='Clean param: minimum chars to keep, e.g. --trim-min-chars 20.',
-    ),
-    trim_max_sigma: list[float] = typer.Option(
-        [],
-        "--trim-max-sigma",
-        help="Clean param: drop texts longer than mean + N*sigma lengths.",
-    ),
-    require_terminal_period: list[bool] = typer.Option(
-        [],
-        "--require-terminal-period",
-        help="Clean param: require a terminal period after trimming.",
-    ),
-    lang_policy: list[str] = typer.Option(
-        [],
-        "--lang-policy",
-        help='Clean param: language handling; one of mark|drop|off.',
-    ),
-    no_drop_quality: list[bool] = typer.Option(
-        [],
-        "--no-drop-quality",
-        help="Clean param: keep low-quality rows instead of dropping them.",
     ),
     tokeniser_kwargs: list[str] = typer.Option(
         [],
@@ -211,6 +187,11 @@ def main(
         "--compression-level",
         help="zstd compression level",
     ),
+    time_col: str = typer.Option(
+        "publication_date",
+        "--time-col",
+        help="Datetime column used by --start-date/--end-date",
+    ),
     start_date: datetime | None = typer.Option(
         None,
         "--start-date",
@@ -222,31 +203,6 @@ def main(
         "--end-date",
         "-ed",
         help="End date to filter by, exclusive",
-    ),
-    field_id: list[int] = typer.Option(
-        [],
-        "--field-id",
-        "-fid",
-        help="Field id/s to include",
-    ),
-    languages: list[str] = typer.Option(
-        [],
-        "--lang",
-        help="Languages to include",
-    ),
-    types: list[str] = typer.Option(
-        [],
-        "--type",
-        help="Types of document (eg. article, book chapter) to include",
-    ),
-    filt_license: bool = typer.Option(
-        False,
-        help="Remove non-permissive licenses (default: off)",
-    ),
-    replace_non_permissive_cols: list[str] = typer.Option(
-        [],
-        "--replace-non-permissive-col",
-        help="Replace non-permissively licensed col with None",
     ),
     assign_id: bool = typer.Option(
         False,
@@ -262,6 +218,11 @@ def main(
         8,
         "--max-threads",
         help="Max threads to use, e.g. polars env variable",
+    ),
+    cache: bool = typer.Option(
+        True,
+        "--cache/--no-cache",
+        help="Cache the filtered dataset before staged ops (default: on)",
     ),
     clear_temp: bool = typer.Option(
         True,
@@ -293,16 +254,22 @@ def main(
 
     Worked example:
 
-        neurogen preprocess <origin> --op "clean:title" --lowercase \
-            --trim-min-chars 20 --op "dropna:title" \
+        neurogen preprocess <origin> \
+            --op "lowercase:title" \
+            --op "trim:title,min_chars=20" \
+            --op "dropna:title" \
             --op "embed:text,abstract,embedder=modernbert-base" \
             --embedder-kwargs 'device=cpu'
 
     Op specs are "<kind>:<token>[,<token>...]", where a token is a bare
-    column or a key=value pair. Clean params stay as flags and apply to clean
-    ops in order; tokeniser= and embedder= live inside the op. Derived column
+    column or a key=value pair. Filtering, text cleanup, tokenising and
+    embedding are all ops; tokeniser= and embedder= live inside the op.
+    Dataset-scope ops (filters, lowercase, trim, word filters) must come
+    before partition-scope ops (dropna, tokenise, embed). Derived column
     names default to <col>_tokens / <col>_embedding / <col>_bytes and can be
     changed with suffix=, e.g. --op "tokenise:text,suffix=_tok".
+    --start-date/--end-date build filter-ge/filter-lt ops on --time-col and
+    run before the user ops.
     """
     if bool(rows_per_part) and bool(n_partitions):
         raise typer.BadParameter(
@@ -384,15 +351,44 @@ def main(
     steps = _parse_ops(
         ops,
         registry=registry,
-        lowercase=lowercase,
-        trim_min_chars=trim_min_chars,
-        trim_max_sigma=trim_max_sigma,
-        require_terminal_period=require_terminal_period,
-        lang_policy=lang_policy,
-        drop_quality=[not v for v in no_drop_quality],
         tokeniser_kwargs=tokeniser_kwargs,
         embedder_kwargs=embedder_kwargs,
     )
+
+    if start_date is not None or end_date is not None:
+        from neurogen.data.preprocess import filters
+        from neurogen.data.preprocess.steps import OpStep
+
+        prefix: list[OpStep] = []
+        if start_date is not None:
+            ge_config = filters.FilterGeConfig(
+                cols=(time_col,),
+                val=start_date.isoformat(),
+                value_type="datetime",
+            )
+            prefix.append(
+                OpStep(
+                    op="filter-ge",
+                    module=filters.__name__,
+                    cls="FilterGeOp",
+                    config=ge_config.model_dump(mode="json"),
+                )
+            )
+        if end_date is not None:
+            lt_config = filters.FilterLtConfig(
+                cols=(time_col,),
+                val=end_date.isoformat(),
+                value_type="datetime",
+            )
+            prefix.append(
+                OpStep(
+                    op="filter-lt",
+                    module=filters.__name__,
+                    cls="FilterLtOp",
+                    config=lt_config.model_dump(mode="json"),
+                )
+            )
+        steps = (*prefix, *steps)
 
     job = PreprocessJob(
         origin=origin_source,
@@ -401,15 +397,10 @@ def main(
         n_partitions=n_partitions,
         rows_per_part=rows_per_part,
         compression_level=compression_level,
-        start_date=start_date,
-        end_date=end_date,
-        field_id=field_id,
-        languages=languages,
-        types=types,
-        filt_license=filt_license,
-        replace_non_permissive_cols=replace_non_permissive_cols,
         assign_id=assign_id,
         dry_run=dry_run,
+        cache=cache,
+        clear_temp=clear_temp,
         max_threads=max_threads,
         runtime_name=runtime_name,
         params=dict(ctx.params),

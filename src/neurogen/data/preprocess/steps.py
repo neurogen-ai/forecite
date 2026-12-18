@@ -25,10 +25,8 @@ __all__ = [
     "EMBED_SUFFIX",
     "TOKEN_SUFFIX",
     "ByteEncodingStep",
-    "CleanStep",
     "DropNaStep",
     "EmbedStep",
-    "LengthTrim",
     "OpStep",
     "PipelineStep",
     "StepContext",
@@ -37,25 +35,6 @@ __all__ = [
     "step_from_dict",
     "step_to_dict",
 ]
-
-
-@dataclass(frozen=True)
-class LengthTrim:
-    """Length-based row trimming spec."""
-
-    min_chars: int | None = None  # hard minimum, replaces min_len
-    max_sigma: float | None = None  # mean + sigma * max_sigma upper cut
-
-
-@dataclass(frozen=True, kw_only=True)
-class CleanStep:
-    tag: Literal["clean"] = "clean"
-    col: str
-    lowercase: bool = False
-    drop_quality: bool = True  # Filter.exclude_quality substrings -> null
-    lang_policy: Literal["mark", "drop", "off"] = "mark"
-    trim: LengthTrim | None = None
-    require_terminal_period: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -90,7 +69,7 @@ class ByteEncodingStep:
 
 
 PipelineStep = Union[
-    CleanStep, TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep
+    TokeniseStep, EmbedStep, DropNaStep, ByteEncodingStep
 ]
 
 
@@ -136,22 +115,6 @@ class StepContext:
         return self.embedder_cache[cache_key]
 
 
-def _clean_config(step: CleanStep) -> dict[str, Any]:
-    config: dict[str, Any] = {
-        "cols": [step.col],
-        "lowercase": step.lowercase,
-        "drop_quality": step.drop_quality,
-        "lang_policy": step.lang_policy,
-        "require_terminal_period": step.require_terminal_period,
-    }
-    if step.trim is not None:
-        config["trim"] = {
-            "min_chars": step.trim.min_chars,
-            "max_sigma": step.trim.max_sigma,
-        }
-    return config
-
-
 def legacy_step_to_op_step(step: PipelineStep) -> OpStep:
     """Map a legacy step dataclass to its builtin op reference and config.
 
@@ -159,13 +122,6 @@ def legacy_step_to_op_step(step: PipelineStep) -> OpStep:
     jobs written before the op protocol; new code should build
     :class:`OpStep` directly.
     """
-    if isinstance(step, CleanStep):
-        return OpStep(
-            op="clean",
-            module="neurogen.data.preprocess.clean",
-            cls="CleanOp",
-            config=_clean_config(step),
-        )
     if isinstance(step, DropNaStep):
         return OpStep(
             op="dropna",
@@ -206,7 +162,7 @@ def legacy_step_to_op_step(step: PipelineStep) -> OpStep:
         )
     raise TypeError(
         f"cannot map {type(step).__name__} to an op step; expected one of "
-        "CleanStep, DropNaStep, TokeniseStep, EmbedStep, ByteEncodingStep"
+        "DropNaStep, TokeniseStep, EmbedStep, ByteEncodingStep"
     )
 
 
@@ -216,7 +172,7 @@ def step_to_dict(step: PipelineStep | OpStep) -> dict[str, Any]:
 
 
 def _coerce(name: str, cls: type[Any], value: Any) -> Any:
-    """Reconstruct nested dataclass fields (e.g. CleanStep.trim) from dicts."""
+    """Reconstruct nested dataclass fields from dicts."""
     typ = get_type_hints(cls)[name]
     if get_origin(typ) is tuple and isinstance(value, list):
         return tuple(value)
