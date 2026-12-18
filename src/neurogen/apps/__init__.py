@@ -1,3 +1,7 @@
+from neurogen.utils.cli_help import install_help_style
+
+install_help_style()
+
 from .cache import app as cache
 from .describe import app as describe
 from .engineer import app as engineer

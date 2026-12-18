@@ -1308,6 +1308,21 @@ def test_cli_cache_flags_are_present_and_default_on(
     assert cache_job.cache is True
 
 
+def test_help_uses_compact_datetime_type_and_inset_row_separators() -> None:
+    help_result = runner.invoke(app, ["preprocess", "--help"])
+    assert help_result.exit_code == 0
+    output = help_result.output
+    assert "DATETIME" in output
+    assert "%Y-%m-%d" not in output
+    separators = [
+        line
+        for line in output.splitlines()
+        if line.startswith("│ ─") and line.endswith("─ │")
+    ]
+    assert separators
+    assert all("╭" not in line and "╰" not in line for line in separators)
+
+
 def test_cli_dataset_op_after_partition_op_is_bad_parameter(
     tmp_path: Path,
 ) -> None:

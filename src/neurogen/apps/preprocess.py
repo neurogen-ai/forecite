@@ -155,11 +155,9 @@ def main(
         [],
         "--op",
         help=(
-            'Pipeline op as "<op>:<field>=<value>[,<field>=<value>...]". '
-            "Columns use the op's config key, normally cols=<name>; "
-            "multiple columns use cols=<name>,<name>. Use --list-ops for "
-            "available ops and their arguments. Repeat --op in execution "
-            "order; put list or object config in --kwargs."
+            'Pipeline op as "<op>:<field>=<value>[,...]". Columns use cols=; '
+            "repeat in execution order. Use --list-ops for op arguments; "
+            "put list or object config in --kwargs."
         ),
     ),
     list_ops: bool = typer.Option(
@@ -168,21 +166,18 @@ def main(
         is_eager=True,
         callback=_list_ops_callback,
         help=(
-            "List builtin and project preprocess ops grouped by origin and "
-            "stage, with their config arguments and descriptions, then exit."
+            "List available preprocess ops with their config arguments and "
+            "descriptions, then exit."
         ),
     ),
     op_kwargs: list[str] = typer.Option(
         [],
         "--kwargs",
         help=(
-            "Per-op config overrides as '<op>:<body>'. The body is one JSON "
-            "object or comma-separated key=value pairs with JSON values, "
-            "e.g. --kwargs 'filter-in:{\"vals\": [\"en\", \"de\"]}' or "
-            "--kwargs 'filter-in:vals=[\"en\", \"de\"],value_type=\"auto\"'. "
-            "The op name must appear exactly once in the pipeline. Repeatable "
-            "for different keys on that op; duplicate keys are rejected, "
-            "including col/cols aliases and keys already given in --op."
+            "Per-op config override as '<op>:<json>' or "
+            "'<op>:<key>=<json>,...'. Use for lists/objects or extra keys; "
+            "op must appear once in the pipeline. Repeatable; duplicate keys "
+            "(including col/cols aliases) are rejected."
         ),
     ),
     n_partitions: int = typer.Option(
