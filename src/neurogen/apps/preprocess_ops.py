@@ -7,18 +7,18 @@ Every op name - builtin or project - is resolved through an
 :class:`~neurogen.data.preprocess.ops.OpRegistry`. Op spec format is
 ``<op>:<token>[,<token>...]`` where each token is a ``key=value`` pair, e.g.::
 
-    --op "lowercase:col=title"
-    --op "dropna:col=title,abstract"
-    --op "filter-ge:col=publication_date,val=2020-01-01,value_type=date"
-    --op "filter-in:col=lang,vals=en,de"
-    --op "filter-in:vals=en,de,col=lang"
+    --op "lowercase:cols=title"
+    --op "dropna:cols=title,abstract"
+    --op "filter-ge:cols=publication_date,val=2020-01-01,value_type=date"
+    --op "filter-in:cols=lang,vals=en,de"
+    --op "filter-in:vals=en,de,cols=lang"
 
-Columns are given once with ``col=<name>``. Multiple columns use the same
-comma shorthand as other sequence fields: ``col=title,abstract``. A bare token
-is only valid immediately after ``col=`` or another sequence-valued config key
-(a field whose annotation origin is ``tuple``/``list``/``set``/``frozenset``),
-where it contributes another element; any other bare token is rejected with a
-hint to use ``col=<name>``. Any new ``key=value`` token resets the active
+Columns use the op config's own field name, normally ``cols=<name>``. Multiple
+columns use the same comma shorthand as other sequence fields:
+``cols=title,abstract``. A bare token is only valid immediately after a
+sequence-valued config key (a field whose annotation origin is
+``tuple``/``list``/``set``/``frozenset``), where it contributes another element;
+any other bare token is rejected. Any new ``key=value`` token resets the active
 sequence context.
 
 Inline values in ``--op`` are JSON scalars only. JSON arrays and objects are
@@ -36,9 +36,8 @@ The body after the first colon is either one JSON object or top-level
 in the parsed pipeline; zero or multiple matches are rejected. Repeated
 ``--kwargs`` calls for different keys on that same unique op merge, while any
 duplicate key - inside one call, across two calls, or between ``--op`` and
-``--kwargs`` - is rejected. ``col`` and ``cols`` in ``--kwargs`` canonicalise
-to ``cols`` so a column supplied through both sources is reported as a clear
-duplicate; ``--op`` still only accepts ``col=``.
+``--kwargs`` - is rejected. Config keys are used verbatim; there is no separate
+column alias.
 
 ``--tokeniser-kwargs`` and ``--embedder-kwargs`` are comma-separated
 ``key=value`` lists. Repeated occurrences of a flag merge into one dict
@@ -152,11 +151,6 @@ def _merge_kwargs(values: list[str], flag: str) -> dict[str, Any]:
     return merged
 
 
-def _canonical_kwarg_key(key: str) -> str:
-    """``col``/``cols`` both name the ``cols`` config field."""
-    return "cols" if key in ("col", "cols") else key
-
-
 def _sequence_keys(config_cls: type[BaseModel]) -> set[str]:
     """Config field names whose annotation is a list-like container."""
     return {
@@ -207,27 +201,24 @@ def _parse_op_tokens(
     spec: str,
     body: str,
     sequence_keys: set[str],
-    *,
-    has_cols_field: bool,
-) -> tuple[list[str], dict[str, Any]]:
-    """Split one op body into its columns and its config fields."""
-    cols: list[str] = []
+) -> dict[str, Any]:
+    """Split one op body into its config fields."""
     fields: dict[str, Any] = {}
     active_sequence: str | None = None
 
     for raw in _split_top_level(body):
         token = raw.strip()
         if not token:
-            raise _bad(f"malformed op spec {spec!r}: empty column name")
+            raise _bad(f"malformed op spec {spec!r}: empty token")
         if "=" not in token:
             if active_sequence is None:
                 raise _bad(
                     f"malformed op spec {spec!r}: bare token {token!r} is not "
-                    f"a column alias; use col={token}. Bare tokens are only "
-                    "accepted after col= or another sequence-valued key"
+                    "a key; use key=value. Bare tokens are only accepted "
+                    "after a sequence-valued key such as cols="
                 )
-            if active_sequence == "col":
-                cols.append(_parse_column_name(token, spec))
+            if active_sequence == "cols":
+                fields[active_sequence].append(_parse_column_name(token, spec))
             else:
                 fields[active_sequence].append(
                     _parse_inline_value(token, spec, name)
@@ -241,43 +232,23 @@ def _parse_op_tokens(
             raise _bad(f"malformed op spec {spec!r}: empty key in {token!r}")
         if not value:
             raise _bad(f"empty value for key {key!r} in op {spec!r}")
-
-        if key == "col":
-            if cols:
-                raise _bad(
-                    f"duplicate key 'col' in op {spec!r}; give multiple "
-                    "columns once as col=<name>,<name>"
-                )
-            active_sequence = "col"
-            cols.append(_parse_column_name(value, spec))
-            continue
-        if key == "cols":
-            raise _bad(
-                f"'cols' is not a valid key in op {spec!r}; give columns as "
-                "col=<name>"
-            )
         if key in fields:
             raise _bad(f"duplicate key {key!r} in op {spec!r}")
 
-        decoded = _parse_inline_value(value, spec, name)
         if key in sequence_keys:
-            fields[key] = [decoded]
+            if key == "cols":
+                fields[key] = [_parse_column_name(value, spec)]
+            else:
+                fields[key] = [_parse_inline_value(value, spec, name)]
             active_sequence = key
         else:
-            fields[key] = decoded
+            fields[key] = _parse_inline_value(value, spec, name)
             active_sequence = None
 
-    if has_cols_field and not cols:
-        raise _bad(f"malformed op spec {spec!r}: no columns given")
-    if not has_cols_field and cols:
-        raise _bad(
-            f"op {name!r} config has no 'cols' field; remove col=... from "
-            f"{spec!r}"
-        )
-    dupes = {c for c in cols if cols.count(c) > 1}
+    dupes = {c for c in fields.get("cols", []) if fields["cols"].count(c) > 1}
     if dupes:
         raise _bad(f"duplicate column(s) {sorted(dupes)} in op {spec!r}")
-    return cols, fields
+    return fields
 
 
 def _reject_duplicate_json_key(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -293,13 +264,12 @@ def _reject_duplicate_json_key(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _canonical_fields(
     pairs: list[tuple[str, Any]], *, where: str
 ) -> dict[str, Any]:
-    """Canonicalise ``col``/``cols`` aliases and reject duplicate keys."""
+    """Reject duplicate keys and return fields keyed by config name."""
     fields: dict[str, Any] = {}
     for key, value in pairs:
-        canonical = _canonical_kwarg_key(key)
-        if canonical in fields:
+        if key in fields:
             raise _bad(f"duplicate key {key!r} in {where}")
-        fields[canonical] = value
+        fields[key] = value
     return fields
 
 
@@ -535,17 +505,14 @@ def _parse_ops(
             raise _bad(str(exc)) from None
         config_cls = _load_config_model(registry, ref, spec)
         sequence_keys = _sequence_keys(config_cls)
-        has_cols_field = "cols" in config_cls.model_fields
-        cols, raw = _parse_op_tokens(
-            name,
-            spec,
-            body,
-            sequence_keys,
-            has_cols_field=has_cols_field,
-        )
-        config = dict(raw)
-        if has_cols_field:
-            config["cols"] = cols
+        config = _parse_op_tokens(name, spec, body, sequence_keys)
+        cols_field = config_cls.model_fields.get("cols")
+        if (
+            cols_field is not None
+            and cols_field.is_required()
+            and "cols" not in config
+        ):
+            raise _bad(f"malformed op spec {spec!r}: no columns given")
         parsed.append(
             _ParsedOp(
                 spec=spec,

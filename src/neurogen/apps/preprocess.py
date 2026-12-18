@@ -156,10 +156,10 @@ def main(
         "--op",
         help=(
             'Pipeline op as "<op>:<field>=<value>[,<field>=<value>...]". '
-            "Columns use col=<name>; multiple columns use "
-            "col=<name>,<name>. Use --list-ops for available ops and their "
-            "arguments. Repeat --op in execution order; put list or object "
-            "config in --kwargs."
+            "Columns use the op's config key, normally cols=<name>; "
+            "multiple columns use cols=<name>,<name>. Use --list-ops for "
+            "available ops and their arguments. Repeat --op in execution "
+            "order; put list or object config in --kwargs."
         ),
     ),
     list_ops: bool = typer.Option(
@@ -296,23 +296,23 @@ def main(
     Worked example:
 
         neurogen preprocess <origin> \
-            --op "lowercase:col=title" \
-            --op "trim:col=title,min_chars=20" \
-            --op "dropna:col=title" \
-            --op "embed:col=text,abstract,embedder=modernbert-base" \
+            --op "lowercase:cols=title" \
+            --op "trim:cols=title,min_chars=20" \
+            --op "dropna:cols=title" \
+            --op "embed:cols=text,abstract,embedder=modernbert-base" \
             --kwargs 'embed:embedder_kwargs={"device": "cpu"}'
 
     Op specs are "<kind>:<token>[,<token>...]", where each token is a
-    key=value pair and columns use col=<name>[,<name>]. A bare token is only valid
+    key=value pair and columns use the op config key, normally cols=<name>[,<name>]. A bare token is only valid
     after a sequence-valued key, where it adds another list value, e.g.
-    --op "filter-in:col=lang,vals=en,de". Inline lists and objects are
+    --op "filter-in:cols=lang,vals=en,de". Inline lists and objects are
     rejected in --op; put them in --kwargs. Filtering, text cleanup,
     tokenising and embedding are all ops; tokeniser= and embedder= live
     inside the op.
     Dataset-scope ops (filters, lowercase, trim, word filters) must come
     before partition-scope ops (dropna, tokenise, embed). Derived column
     names default to <col>_tokens / <col>_embedding / <col>_bytes and can be
-    changed with suffix=, e.g. --op "tokenise:col=text,suffix=_tok".
+    changed with suffix=, e.g. --op "tokenise:cols=text,suffix=_tok".
     --start-date/--end-date build filter-ge/filter-lt ops on --time-col and
     run before the user ops.
     """
