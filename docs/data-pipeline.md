@@ -206,11 +206,11 @@ non-frozen on purpose, because it holds mutable runtime objects.
 
 An op is a class satisfying the `PreprocessOp` protocol: a pydantic `config`
 model, an `__init__(config)`, a `process(lf, ctx)` returning a new `LazyFrame`,
-and a `stage` of `"dataset"` or `"partition"`. `@preprocess_op(name)`
+and a `scope` of `"dataset"` or `"partition"`. `@preprocess_op(name)`
 registers a class under that name and checks all of it up front: the name must
 match `^[a-z][a-z0-9_-]*$`, `config` must be a `BaseModel` subclass, the
 constructor must take one config argument, `process` must take `(lf, ctx)`, and
-`stage` must be one of the two values (default `"partition"`).
+`scope` must be one of the two values (default `"partition"`).
 
 An `OpRef` is the import-free record of an op: its `name`, `module`, `cls`,
 `origin` (`builtin` or `project`), and, for project ops, the `source` path.
@@ -227,7 +227,7 @@ parsing its `--op` spec, to read the config model for validation. An
 unimportable module, a missing class, a name mismatch, or an invalid config
 raises `ValueError` naming the op and its module.
 
-`--list-ops` renders the same registry as tables grouped by origin and stage,
+`--list-ops` renders the same registry as tables grouped by origin and scope,
 importing the op classes only for that listing.
 
 ### Project discovery
@@ -246,19 +246,19 @@ error, fails with the offending file path.
 `project=None` yields a builtin-only registry. A project op reusing a builtin
 name is a duplicate and fails at registry construction.
 
-### Dataset and partition stages
+### Dataset and partition scopes
 
-Ops run at one of two stages, in a strict order: every dataset-stage op must
-come before the first partition-stage op. The CLI rejects a dataset-stage op
-after a partition-stage op while parsing `--op`, and the pipeline rejects the
+Ops run at one of two scopes, in a strict order: every dataset-scope op must
+come before the first partition-scope op. The CLI rejects a dataset-scope op
+after a partition-scope op while parsing `--op`, and the pipeline rejects the
 same ordering again while loading a serialised job, so a job dict cannot smuggle
 one in.
 
-Dataset-stage ops run once over the whole scanned dataset, before any
+Dataset-scope ops run once over the whole scanned dataset, before any
 partitioning: the comparison filters, the word and language filters,
-`require-terminal-period`, `lowercase`, and `trim`. Partition-stage ops run once
+`require-terminal-period`, `lowercase`, and `trim`. Partition-scope ops run once
 per partition: `dropna`, `tokenise`, `embed`, and `byte-encoding`. The row index
-and partition columns are added only after the dataset-stage ops, so those ops
+and partition columns are added only after the dataset-scope ops, so those ops
 see the complete dataset, and both columns get collision-safe names
 (`__preprocess_idx`, `__preprocess_part`) so a source column called `idx` or
 `part` survives.
@@ -289,7 +289,7 @@ last row.
 
 Each partition is then processed in sequence:
 
-1. Every partition-stage op, in order, through the op class the registry loaded.
+1. Every partition-scope op, in order, through the op class the registry loaded.
 2. `--assign-id`, when set.
 3. A sink to `<uuid>.parquet` with zstd compression at the job's compression
    level.
@@ -302,7 +302,7 @@ destination total.
 ### Optional staging cache
 
 `--cache/--no-cache` (default on) controls a temporary staging cache between the
-two stages. With it on, the frame left after the dataset-stage ops and the
+two scopes. With it on, the frame left after the dataset-scope ops and the
 partition columns is sorted by partition and written to one parquet file at
 `<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>/cache.parquet`, with
 statistics, zstd at the job's compression level, and a row group size of
@@ -316,7 +316,7 @@ The cache is per-run state, not a dataset cache: it is never reused across runs.
 it is deleted after a failed run too, and the log line reports the path and the
 bytes freed. With `--no-cache` there is nothing to clean up.
 
-`--dry-run` slices 500 rows after the dataset-stage ops, skips the staging
+`--dry-run` slices 500 rows after the dataset-scope ops, skips the staging
 cache, prints the first partition's collected frame, and stops. It still writes
 `metadata.json`.
 
@@ -329,7 +329,7 @@ it also records that step's `embedder` and `embedder_kwargs`.
 `BUILTIN_OPS` holds the shipped ops. Config field names are used verbatim on the
 CLI; there is no `col` alias.
 
-| op | stage | config fields |
+| op | scope | config fields |
 | --- | --- | --- |
 | `filter-eq` | dataset | `cols` (exactly one), `val` |
 | `filter-in` | dataset | `cols` (exactly one), `vals` |
@@ -368,7 +368,7 @@ src/neurogen/apps/preprocess_listing.py
 
 ### Filter ops
 
-The four `filter-*` comparison ops are dataset-stage row filters over exactly
+The four `filter-*` comparison ops are dataset-scope row filters over exactly
 one column; their config models reject zero or several columns at validation
 time.
 `filter-eq` keeps rows where `col == val`, `filter-in` keeps `col is_in vals`
@@ -403,7 +403,7 @@ the text matches a language marker. A missing language column is created as
 value. There is no `mark`/`drop`/`off` policy switch left - the policy is which
 op the pipeline contains.
 
-`require-terminal-period` is a separate dataset-stage filter that keeps rows
+`require-terminal-period` is a separate dataset-scope filter that keeps rows
 where every configured column ends with `"."`.
 
 The pattern lists live in the module and are not configurable from the CLI.
@@ -412,12 +412,12 @@ The pattern lists live in the module and are not configurable from the CLI.
 
 `lowercase` lowercases every configured column in place with `str.to_lowercase`.
 
-`trim` is a dataset-stage length filter over one or more columns:
+`trim` is a dataset-scope length filter over one or more columns:
 
 - `min_chars` (non-negative) is a hard minimum: rows with
   `len_chars < min_chars` drop.
 - `max_sigma` drops rows above `mean + max_sigma * std`. Because `trim` is
-  dataset-stage, the statistics are computed per column over the whole dataset,
+  dataset-scope, the statistics are computed per column over the whole dataset,
   once per run. There is no lower statistical bound.
 
 Both bounds apply together, and every configured column is checked, so a row
@@ -432,7 +432,7 @@ because the length predicate is null for them.
 These three derived-column ops write one output column per source column, named
 `<col><suffix>`. The optional `suffix` config field overrides the op's default:
 `_tokens` for `tokenise`, `_embedding` for `embed`, and `_bytes` for
-`byte-encoding`. All three are partition-stage.
+`byte-encoding`. All three are partition-scope.
 
 `tokenise` produces `pl.List(pl.UInt16)` columns, and nulls become empty lists.
 `tokeniser` is a scheme-prefixed reference, validated when the op config is
