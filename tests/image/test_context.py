@@ -1056,6 +1056,15 @@ class TestDockerfile:
         assert r"\$PATH" not in dockerfile
         assert r"\$LD_LIBRARY_PATH" not in dockerfile
 
+    def test_cuda_home_only_spec_renders_paths_for_that_home(self) -> None:
+        plan = _dockerfile_plan(cuda=CudaSpec(version=None, home="/opt/cuda"))
+
+        dockerfile = render_dockerfile(plan)
+
+        assert 'ENV CUDA_HOME="/opt/cuda"' in dockerfile
+        assert 'ENV CUDACXX="/opt/cuda/bin/nvcc"' in dockerfile
+        assert 'ENV PATH="/opt/cuda/bin:$PATH"' in dockerfile
+
     def test_cuda_optional_env_keys_are_omitted_when_unset(self) -> None:
         plan = _dockerfile_plan(cuda=CudaSpec(version="12.4"))
 

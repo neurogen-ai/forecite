@@ -29,6 +29,7 @@ from neurogen.image.build import build_local_dependency_wheels
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
+    DEFAULT_CUDA_HOME,
     CudaSpec,
     FrameworkSource,
     ImageConfig,
@@ -67,6 +68,7 @@ _DIRECT_REFERENCE = re.compile(r"\s@\s")
 _PATH_PREFIXES = (".", "/", "~", "\\")
 _FULL_GIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _USERINFO_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]*@")
+_TORCH_REQUIREMENT = re.compile(r"^torch(?:$|[\s\[<>=!~;])")
 
 
 def _shown(entry: str) -> str:
@@ -353,15 +355,31 @@ def resolve_image_plan(
     cuda_requested = (
         mamba_requested
         or config.cuda_version is not None
+        or config.cuda_home != DEFAULT_CUDA_HOME
         or bool(config.cuda_architectures)
         or config.cuda_max_jobs is not None
     )
-    if mamba_requested and torch is not None and accelerator(torch) == "cpu":
-        raise ValueError(
-            "[image].mamba_packages requires a CUDA torch build; the "
-            f"configured torch pin {torch.version!r} is CPU-only. Set a CUDA "
-            "[image].torch_version and [image].torch_index_url."
-        )
+    if mamba_requested and torch is not None:
+        torch_accelerator = accelerator(torch)
+        if not torch_accelerator.startswith("cu"):
+            raise ValueError(
+                "[image].mamba_packages requires a CUDA torch build; the "
+                f"configured torch pin {torch.version!r} uses accelerator "
+                f"{torch_accelerator!r}. Set a CUDA [image].torch_version and "
+                "[image].torch_index_url."
+            )
+    if mamba_requested and requirements_source is not None:
+        for entry in requirements_source.entries:
+            if _TORCH_REQUIREMENT.match(entry.strip()):
+                source = requirements_source.kind
+                if requirements_source.path is not None:
+                    source = f"{source} ({requirements_source.path})"
+                raise ValueError(
+                    f"image requirements source {source!r} contains {entry!r}; "
+                    "torch must stay as the image torch pin so mamba "
+                    "extensions keep their ABI. Remove torch from the "
+                    "requirements."
+                )
 
     cuda = (
         CudaSpec(

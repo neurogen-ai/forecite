@@ -30,6 +30,8 @@ IMAGE_FORMAT_ENV = "NEUROGEN_IMAGE_FORMAT"
 FRAMEWORK_VERSION_ENV = "NEUROGEN_FRAMEWORK_VERSION"
 #: Fixed format version of the generated build context and its manifest.
 IMAGE_FORMAT = "1"
+#: Default container path of the CUDA toolkit.
+DEFAULT_CUDA_HOME = "/usr/local/cuda"
 
 _PYTHON_VERSION = re.compile(r"[0-9]+\.[0-9]+")
 _CUDA_VERSION = re.compile(r"[0-9]+\.[0-9]+")
@@ -113,7 +115,7 @@ class CudaSpec:
     """
 
     version: str | None
-    home: str = "/usr/local/cuda"
+    home: str = DEFAULT_CUDA_HOME
     architectures: tuple[str, ...] = ()
     max_jobs: int | None = None
 
@@ -168,7 +170,7 @@ class ImageConfig:
     requirements: str | None = None
     exclude: tuple[str, ...] = ()
     cuda_version: str | None = None
-    cuda_home: str = "/usr/local/cuda"
+    cuda_home: str = DEFAULT_CUDA_HOME
     cuda_architectures: tuple[str, ...] = ()
     cuda_max_jobs: int | None = None
     mamba_packages: tuple[str, ...] = ()
@@ -237,7 +239,7 @@ def image_tag(plan: ImagePlan) -> str:
             parts.append(f"cuda{plan.cuda.version}")
         if plan.cuda.architectures:
             slug = "-".join(
-                re.sub(r"[^a-z0-9]", "", architecture.lower())
+                re.sub(r"[^a-z0-9.]", "", architecture.lower().replace("+", ""))
                 for architecture in plan.cuda.architectures
             )
             parts.append(f"arch{slug}")
@@ -363,7 +365,9 @@ def cuda_build_env(plan: ImagePlan) -> dict[str, str]:
     if plan.cuda is None:
         return {}
     home = plan.cuda.home
-    machine = "aarch64" if plan.platform.endswith("arm64") else "x86_64"
+    machine = (
+        "aarch64" if "arm64" in plan.platform.split("/") else "x86_64"
+    )
     env = {
         "CUDA_HOME": home,
         "CUDACXX": f"{home}/bin/nvcc",
@@ -484,9 +488,12 @@ def validate_image_config(config: ImageConfig) -> None:
         not isinstance(cuda_home, str)
         or not cuda_home
         or not cuda_home.startswith("/")
+        or "$" in cuda_home
+        or any(character.isspace() for character in cuda_home)
     ):
         raise ValueError(
-            "[image].cuda_home must be a non-empty absolute container path"
+            "[image].cuda_home must be an absolute container path without "
+            "'$' or whitespace"
         )
     cuda_architectures = config.cuda_architectures
     if not isinstance(cuda_architectures, tuple) or any(
@@ -520,6 +527,11 @@ def validate_image_config(config: ImageConfig) -> None:
         )
     if not isinstance(config.mamba_no_build_isolation, bool):
         raise ValueError("[image].mamba_no_build_isolation must be true or false")
+    if not config.mamba_no_build_isolation and not mamba_packages:
+        raise ValueError(
+            "[image].mamba_no_build_isolation requires [image].mamba_packages; "
+            "set mamba packages or leave the isolation default in place"
+        )
 
     _string_table(config.env, name="env")
     _string_table(config.labels, name="labels")
@@ -580,7 +592,7 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
         requirements=raw.get("requirements"),
         exclude=tuple(exclude),
         cuda_version=raw.get("cuda_version"),
-        cuda_home=raw.get("cuda_home", "/usr/local/cuda"),
+        cuda_home=raw.get("cuda_home", DEFAULT_CUDA_HOME),
         cuda_architectures=tuple(cuda_architectures),
         cuda_max_jobs=raw.get("cuda_max_jobs"),
         mamba_packages=tuple(mamba_packages),
@@ -593,6 +605,7 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
 
 
 __all__ = [
+    "DEFAULT_CUDA_HOME",
     "DEFAULT_PLATFORM",
     "FRAMEWORK_VERSION_ENV",
     "IMAGE_FORMAT",

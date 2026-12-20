@@ -23,6 +23,7 @@ from neurogen.image import resolve as resolve_mod
 from neurogen.image.context import CONTEXT_DIR, write_image_context
 from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
+    DEFAULT_CUDA_HOME,
     DEFAULT_PLATFORM,
     FRAMEWORK_VERSION_ENV,
     IMAGE_FORMAT,
@@ -99,7 +100,7 @@ class TestImageConfig:
         assert config.requirements is None
         assert config.exclude == ()
         assert config.cuda_version is None
-        assert config.cuda_home == "/usr/local/cuda"
+        assert config.cuda_home == DEFAULT_CUDA_HOME
         assert config.cuda_architectures == ()
         assert config.cuda_max_jobs is None
         assert config.mamba_packages == ()
@@ -314,6 +315,16 @@ class TestImageConfig:
                 id="cuda-home-empty",
             ),
             pytest.param(
+                {"cuda_home": "/opt/$CUDA"},
+                r"\[image\].cuda_home",
+                id="cuda-home-dollar",
+            ),
+            pytest.param(
+                {"cuda_home": "/opt/cuda home"},
+                r"\[image\].cuda_home",
+                id="cuda-home-whitespace",
+            ),
+            pytest.param(
                 {"cuda_architectures": "8.6"},
                 r"\[image\].cuda_architectures",
                 id="cuda-architectures-not-a-list",
@@ -377,6 +388,11 @@ class TestImageConfig:
                 {"mamba_no_build_isolation": 1},
                 r"\[image\].mamba_no_build_isolation",
                 id="mamba-no-build-isolation-not-bool",
+            ),
+            pytest.param(
+                {"mamba_no_build_isolation": False},
+                r"\[image\].mamba_no_build_isolation.*mamba_packages",
+                id="mamba-no-build-isolation-without-packages",
             ),
         ],
     )
@@ -661,13 +677,18 @@ class TestPlan:
                         architectures=("8.6", "10.0+PTX"),
                     )
                 },
-                "0.13.0-py3.12-cuda12.4-arch86-100ptx",
+                "0.13.0-py3.12-cuda12.4-arch8.6-10.0ptx",
                 id="cuda-version-and-architectures",
             ),
             pytest.param(
                 {"cuda": CudaSpec(version=None, architectures=("9.0a",))},
-                "0.13.0-py3.12-arch90a",
+                "0.13.0-py3.12-arch9.0a",
                 id="cuda-architectures-without-version",
+            ),
+            pytest.param(
+                {"cuda": CudaSpec(version=None, architectures=("86",))},
+                "0.13.0-py3.12-arch86",
+                id="cuda-architectures-integer-spelling",
             ),
         ],
     )
@@ -675,6 +696,14 @@ class TestPlan:
         self, overrides: dict[str, object], expected: str
     ) -> None:
         assert image_tag(_plan(**overrides)) == expected
+
+    def test_cuda_architecture_slugs_keep_dotted_spellings_distinct(self) -> None:
+        dotted = _plan(cuda=CudaSpec(version=None, architectures=("8.6",)))
+        integer = _plan(cuda=CudaSpec(version=None, architectures=("86",)))
+
+        assert image_tag(dotted) != image_tag(integer)
+        assert image_tag(dotted) == "0.13.0-py3.12-arch8.6"
+        assert image_tag(integer) == "0.13.0-py3.12-arch86"
 
     def test_default_repository_normalises_the_project_distribution_name(
         self,
@@ -792,6 +821,18 @@ class TestPlan:
     def test_cuda_build_env_uses_the_arm64_cuda_target_directory(self) -> None:
         plan = _plan(
             platform="linux/arm64",
+            cuda=CudaSpec(version="12.4"),
+        )
+
+        assert cuda_build_env(plan)["LD_LIBRARY_PATH"] == (
+            "/usr/local/cuda/lib64:"
+            "/usr/local/cuda/targets/aarch64-linux/lib:"
+            "$LD_LIBRARY_PATH"
+        )
+
+    def test_cuda_build_env_handles_arm64_variant_platforms(self) -> None:
+        plan = _plan(
+            platform="linux/arm64/v8",
             cuda=CudaSpec(version="12.4"),
         )
 
@@ -1239,6 +1280,24 @@ class TestResolver:
             "ninja-build",
         )
 
+    def test_non_default_cuda_home_requests_a_cuda_build_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(cuda_home="/opt/cuda"),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.cuda == CudaSpec(version=None, home="/opt/cuda")
+        dockerfile = render_dockerfile(plan)
+        assert 'ENV CUDA_HOME="/opt/cuda"' in dockerfile
+        assert 'ENV CUDACXX="/opt/cuda/bin/nvcc"' in dockerfile
+
     def test_without_cuda_config_the_plan_carries_no_cuda_or_mamba_and_keeps_apt(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1272,6 +1331,87 @@ class TestResolver:
                 project=project,
                 work_dir=tmp_path / "work",
             )
+
+    def test_mamba_rejects_an_explicit_rocm_torch_pin(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        with pytest.raises(ValueError, match=r"mamba_packages.*rocm6.2"):
+            resolve_image_plan(
+                _config(
+                    torch_version="2.6.0+rocm6.2",
+                    torch_index_url="https://download.pytorch.org/whl/rocm6.2",
+                    mamba_packages=("mamba-ssm==2.2.4",),
+                ),
+                project=project,
+                work_dir=tmp_path / "work",
+            )
+
+    def test_mamba_rejects_torch_in_explicit_requirements(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+        requirements = _write_requirements(
+            project.root / "requirements.txt", "torch==2.6.0+cu124"
+        )
+
+        with pytest.raises(ValueError, match=r"requirements source.*torch"):
+            resolve_image_plan(
+                _config(
+                    torch_version="2.6.0+cu124",
+                    torch_index_url="https://download.pytorch.org/whl/cu124",
+                    requirements=requirements.name,
+                    mamba_packages=("mamba-ssm==2.2.4",),
+                ),
+                project=project,
+                work_dir=tmp_path / "work",
+            )
+
+    def test_mamba_rejects_torch_in_generated_requirements(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(
+            monkeypatch, external=("torch==2.6.0+cu124",)
+        )
+        _stub_framework_pypi(monkeypatch)
+
+        with pytest.raises(ValueError, match=r"requirements source.*torch"):
+            resolve_image_plan(
+                _config(
+                    torch_version="2.6.0+cu124",
+                    torch_index_url="https://download.pytorch.org/whl/cu124",
+                    mamba_packages=("mamba-ssm==2.2.4",),
+                ),
+                project=project,
+                work_dir=tmp_path / "work",
+            )
+
+    def test_torch_in_generated_requirements_is_allowed_without_mamba(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(
+            monkeypatch, external=("torch==2.6.0+cu124",)
+        )
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(
+                torch_version="2.6.0+cu124",
+                torch_index_url="https://download.pytorch.org/whl/cu124",
+            ),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.requirements is not None
+        assert plan.requirements.entries == ("torch==2.6.0+cu124",)
 
     def test_generated_requirements_exclude_framework_torch_and_local_deps(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
