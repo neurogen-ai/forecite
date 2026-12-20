@@ -36,8 +36,10 @@ from neurogen.image.dockerfile import (
 )
 from neurogen.image.plan import (
     IMAGE_FORMAT,
+    CudaSpec,
     FrameworkSource,
     ImagePlan,
+    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
@@ -110,6 +112,8 @@ def _plan(
     requirements: RequirementSource | None = None,
     local_wheels: tuple[Path, ...] = (),
     torch: TorchSpec | None = None,
+    cuda: CudaSpec | None = None,
+    mamba: MambaSpec | None = None,
     env: dict[str, str] | None = None,
     labels: dict[str, str] | None = None,
 ) -> ImagePlan:
@@ -139,6 +143,8 @@ def _plan(
         platform="linux/amd64",
         torch=torch,
         requirements=requirements,
+        cuda=cuda,
+        mamba=mamba,
         env=env or {},
         labels=labels or {},
     )
@@ -495,6 +501,8 @@ class TestManifest:
             "python_version": "3.12",
             "torch_version": "2.6.0+cu124",
             "accelerator": "cu124",
+            "cuda": None,
+            "mamba": None,
             "base_image": "python:3.12-slim",
             "install_order": list(INSTALL_ORDER),
             "env_keys": ["LOG_LEVEL"],
@@ -520,6 +528,8 @@ class TestManifest:
             "python_version",
             "torch_version",
             "accelerator",
+            "cuda",
+            "mamba",
             "base_image",
             "install_order",
             "env_keys",
@@ -540,6 +550,48 @@ class TestManifest:
             "source",
         ]
         assert list(manifest["requirements"]) == ["source", "sha256"]
+
+    def test_manifest_records_cuda_and_mamba_inputs(
+        self, tmp_path: Path
+    ) -> None:
+        plan = _plan(
+            tmp_path,
+            cuda=CudaSpec(
+                version="12.4",
+                home="/usr/local/cuda-12.4",
+                architectures=("8.6", "10.0+PTX"),
+                max_jobs=4,
+            ),
+            mamba=MambaSpec(
+                packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+                no_build_isolation=True,
+            ),
+        )
+        output = tmp_path / "out"
+
+        write_image_context(plan, reference=REFERENCE, output=output)
+
+        manifest = json.loads(
+            (output / MANIFEST_NAME).read_text(encoding="utf-8")
+        )
+        assert manifest["cuda"] == {
+            "version": "12.4",
+            "home": "/usr/local/cuda-12.4",
+            "architectures": ["8.6", "10.0+PTX"],
+            "max_jobs": 4,
+            "build_env_keys": [
+                "CUDACXX",
+                "CUDA_HOME",
+                "LD_LIBRARY_PATH",
+                "MAX_JOBS",
+                "PATH",
+                "TORCH_CUDA_ARCH_LIST",
+            ],
+        }
+        assert manifest["mamba"] == {
+            "packages": ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"],
+            "no_build_isolation": True,
+        }
 
     def test_pypi_framework_has_no_wheel_or_digest(self, tmp_path: Path) -> None:
         plan = _plan(

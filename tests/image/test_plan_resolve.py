@@ -1198,6 +1198,81 @@ class TestResolver:
         assert plan.framework.wheel is None
         assert plan.framework.requirement == f"neurogen=={__version__}"
 
+    def test_cuda_and_mamba_inputs_reach_the_plan(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(
+                torch_version="2.6.0+cu124",
+                torch_index_url="https://download.pytorch.org/whl/cu124",
+                apt_packages=("git",),
+                cuda_version="12.4",
+                cuda_home="/usr/local/cuda-12.4",
+                cuda_architectures=("8.6", "10.0+PTX"),
+                cuda_max_jobs=4,
+                mamba_packages=(
+                    "causal-conv1d==1.4.0",
+                    "mamba-ssm==2.2.4",
+                ),
+            ),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.cuda == CudaSpec(
+            version="12.4",
+            home="/usr/local/cuda-12.4",
+            architectures=("8.6", "10.0+PTX"),
+            max_jobs=4,
+        )
+        assert plan.mamba == MambaSpec(
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            no_build_isolation=True,
+        )
+        assert plan.apt_packages == (
+            "git",
+            "build-essential",
+            "ninja-build",
+        )
+
+    def test_without_cuda_config_the_plan_carries_no_cuda_or_mamba_and_keeps_apt(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(apt_packages=("git",)),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.cuda is None
+        assert plan.mamba is None
+        assert plan.apt_packages == ("git",)
+
+    def test_mamba_rejects_an_explicit_cpu_torch_pin(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        with pytest.raises(ValueError, match=r"mamba_packages.*CUDA torch"):
+            resolve_image_plan(
+                _config(
+                    torch_version="2.6.0",
+                    mamba_packages=("mamba-ssm==2.2.4",),
+                ),
+                project=project,
+                work_dir=tmp_path / "work",
+            )
+
     def test_generated_requirements_exclude_framework_torch_and_local_deps(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1768,6 +1843,7 @@ class TestResolver:
         assert "project check:" in text
         assert "project source check:" in text
         assert "requirements check:" in text
+        assert "cuda check:" in text
         assert "tag check:" in text
         assert "secret check:" in text
         assert "https://example.invalid/data" not in text

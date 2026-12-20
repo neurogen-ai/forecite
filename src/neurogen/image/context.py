@@ -29,7 +29,12 @@ from neurogen.image.dockerfile import (
     render_dockerfile,
     render_dockerignore,
 )
-from neurogen.image.plan import IMAGE_FORMAT, ImagePlan, accelerator
+from neurogen.image.plan import (
+    IMAGE_FORMAT,
+    ImagePlan,
+    accelerator,
+    cuda_build_env,
+)
 from neurogen.image.wheels import wheel_sha256
 
 #: Name of the directory holding the Docker build context.
@@ -123,6 +128,25 @@ def render_manifest(
         "python_version": plan.python_version,
         "torch_version": None if plan.torch is None else plan.torch.version,
         "accelerator": accelerator(plan.torch),
+        "cuda": (
+            None
+            if plan.cuda is None
+            else {
+                "version": plan.cuda.version,
+                "home": plan.cuda.home,
+                "architectures": list(plan.cuda.architectures),
+                "max_jobs": plan.cuda.max_jobs,
+                "build_env_keys": sorted(cuda_build_env(plan)),
+            }
+        ),
+        "mamba": (
+            None
+            if plan.mamba is None
+            else {
+                "packages": list(plan.mamba.packages),
+                "no_build_isolation": plan.mamba.no_build_isolation,
+            }
+        ),
         "base_image": plan.base_image,
         "install_order": list(INSTALL_ORDER),
         "env_keys": list(env_names),

@@ -29,12 +29,15 @@ from neurogen.image.build import build_local_dependency_wheels
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
+    CudaSpec,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
+    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
+    accelerator,
     check_image_secrets,
     image_env,
     image_tag,
@@ -346,6 +349,53 @@ def resolve_image_plan(
     if config.torch_version is not None:
         torch = TorchSpec(config.torch_version, config.torch_index_url)
 
+    mamba_requested = bool(config.mamba_packages)
+    cuda_requested = (
+        mamba_requested
+        or config.cuda_version is not None
+        or bool(config.cuda_architectures)
+        or config.cuda_max_jobs is not None
+    )
+    if mamba_requested and torch is not None and accelerator(torch) == "cpu":
+        raise ValueError(
+            "[image].mamba_packages requires a CUDA torch build; the "
+            f"configured torch pin {torch.version!r} is CPU-only. Set a CUDA "
+            "[image].torch_version and [image].torch_index_url."
+        )
+
+    cuda = (
+        CudaSpec(
+            version=config.cuda_version,
+            home=config.cuda_home,
+            architectures=tuple(config.cuda_architectures),
+            max_jobs=config.cuda_max_jobs,
+        )
+        if cuda_requested
+        else None
+    )
+    mamba = (
+        MambaSpec(
+            packages=tuple(config.mamba_packages),
+            no_build_isolation=config.mamba_no_build_isolation,
+        )
+        if mamba_requested
+        else None
+    )
+    apt_packages = tuple(config.apt_packages)
+    if mamba_requested:
+        apt_packages = tuple(
+            dict.fromkeys((*apt_packages, "build-essential", "ninja-build"))
+        )
+    log.info(
+        "cuda check: version=%s home=%s arch=%s mamba_packages=%d",
+        "-" if cuda is None or cuda.version is None else cuda.version,
+        "-" if cuda is None else cuda.home,
+        "-" if cuda is None or not cuda.architectures else ",".join(
+            cuda.architectures
+        ),
+        0 if mamba is None else len(mamba.packages),
+    )
+
     plan = ImagePlan(
         framework=framework_source,
         project=ProjectSource(
@@ -364,7 +414,9 @@ def resolve_image_plan(
         platform=config.platform,
         torch=torch,
         requirements=requirements_source,
-        apt_packages=tuple(config.apt_packages),
+        apt_packages=apt_packages,
+        cuda=cuda,
+        mamba=mamba,
         env={},
         labels={},
     )
