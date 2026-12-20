@@ -68,7 +68,7 @@ _DIRECT_REFERENCE = re.compile(r"\s@\s")
 _PATH_PREFIXES = (".", "/", "~", "\\")
 _FULL_GIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _USERINFO_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]*@")
-_TORCH_REQUIREMENT = re.compile(r"^torch(?:$|[\s\[<>=!~;])")
+_TORCH_REQUIREMENT = re.compile(r"^torch(?:$|[\s\[<>=!~;])", re.IGNORECASE)
 
 
 def _shown(entry: str) -> str:

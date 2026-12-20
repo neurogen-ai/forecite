@@ -1280,6 +1280,29 @@ class TestResolver:
             "ninja-build",
         )
 
+    def test_mamba_no_build_isolation_reaches_the_plan(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(
+                torch_version="2.6.0+cu124",
+                torch_index_url="https://download.pytorch.org/whl/cu124",
+                mamba_packages=("mamba-ssm==2.2.4",),
+                mamba_no_build_isolation=False,
+            ),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.mamba == MambaSpec(
+            packages=("mamba-ssm==2.2.4",),
+            no_build_isolation=False,
+        )
+
     def test_non_default_cuda_home_requests_a_cuda_build_env(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1361,6 +1384,28 @@ class TestResolver:
         )
 
         with pytest.raises(ValueError, match=r"requirements source.*torch"):
+            resolve_image_plan(
+                _config(
+                    torch_version="2.6.0+cu124",
+                    torch_index_url="https://download.pytorch.org/whl/cu124",
+                    requirements=requirements.name,
+                    mamba_packages=("mamba-ssm==2.2.4",),
+                ),
+                project=project,
+                work_dir=tmp_path / "work",
+            )
+
+    def test_mamba_rejects_mixed_case_torch_in_explicit_requirements(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+        requirements = _write_requirements(
+            project.root / "requirements.txt", "Torch==2.6.0+cu124"
+        )
+
+        with pytest.raises(ValueError, match=r"requirements source.*Torch"):
             resolve_image_plan(
                 _config(
                     torch_version="2.6.0+cu124",
