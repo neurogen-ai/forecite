@@ -106,35 +106,37 @@ headers, and CUDA runtime libraries, and make its Python match
 `[image].python_version`. `python:*-slim` has neither the toolkit nor the
 development files.
 
-Configure the native build with `[image].cuda_version`, `cuda_home`,
-`cuda_architectures`, `cuda_max_jobs`, `mamba_packages`, and
-`mamba_no_build_isolation`, or the matching `--cuda-*` and `--mamba-*` flags.
-The exporter sets `CUDA_HOME`, `CUDACXX`, `PATH`, and `LD_LIBRARY_PATH` before
-the torch layer, and installs the configured mamba packages after torch. It
-adds `build-essential` and `ninja-build` to the apt layer automatically.
+Configure the native build in the optional `[image.cuda]` and `[image.mamba]`
+tables, or with the matching `--cuda-*` and `--mamba-*` flags. These subtables
+leave the original `[image]` keys unchanged. The exporter sets `CUDA_HOME`,
+`CUDACXX`, `PATH`, and `LD_LIBRARY_PATH` before the torch layer, and installs
+the configured mamba packages after torch. It adds `build-essential` and
+`ninja-build` to the apt layer automatically when `[image.mamba]` is present.
 
 Pin `causal-conv1d` and `mamba-ssm` versions and keep causal-conv1d first.
 Build isolation is disabled by default so pip uses the image's torch and CUDA
 rather than installing a different torch into a temporary build environment.
 That keeps the compiled extension on the same ABI as the runtime image.
 
-`mamba_packages` with a non-CUDA torch pin, whether CPU or ROCm, is rejected at
+`[image.mamba]` with a non-CUDA torch pin, whether CPU or ROCm, is rejected at
 export time. An explicit requirements file that contains `torch` is also
-rejected when `mamba_packages` is configured, because a second torch install
+rejected when `[image.mamba]` is configured, because a second torch install
 would break the compiled extension ABI. Keep torch in
 `[image].torch_version`.
 
-`cuda_architectures` is optional. When omitted, torch chooses its default
-architecture list for the installed CUDA build; set it explicitly to cover
-every target GPU. A binary built only for `8.6` does not load on a `9.0`
-device. The generated tag includes the CUDA version and an architecture slug
-(`8.6` stays `8.6`, and `10.0+PTX` becomes `10.0ptx`), but pass an exact
+`[image.cuda].architectures` is optional. When omitted, torch chooses its
+default architecture list for the installed CUDA build; set it explicitly to
+cover every target GPU. A binary built only for `8.6` does not load on a `9.0`
+device. A `[image.cuda]` table alone enables the CUDA environment, including
+when it only sets defaults; `[image.mamba]` alone also emits the default CUDA
+environment. The generated tag includes the CUDA version and an architecture
+slug (`8.6` stays `8.6`, and `10.0+PTX` becomes `10.0ptx`), but pass an exact
 `--tag` when the base image or other build inputs vary outside those fields.
 
 The CUDA variables remain in the final image; `LD_LIBRARY_PATH` is needed when
 the extension imports. Appending `$LD_LIBRARY_PATH` can leave a trailing empty
 element when the base image leaves it unset; use a devel base that defines it
-or pin the full expected path with `cuda_home` and an explicit
+or pin the full expected path in `[image.cuda].home` and an explicit
 `LD_LIBRARY_PATH`. The export command still does not build or run the image, so
 verify both layers:
 
@@ -270,8 +272,8 @@ checklist above is the part that does not change.
 - The generated tag does not encode the project version or the base image.
   Pass an exact `--tag repo:tag` when those variants need distinct tags.
 - Import verification of the snapshot is a separate Docker smoke test.
-- CUDA/mamba builds require a devel base image. `cuda_architectures` is
-  optional; when omitted torch chooses the default architecture list. The
+- CUDA/mamba builds require a devel base image. `[image.cuda].architectures`
+  is optional; when omitted torch chooses the default architecture list. The
   exporter does not install the toolkit or prove the compiled extension
   imports.
 

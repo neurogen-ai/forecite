@@ -688,12 +688,12 @@ and a missing section fails the export even when the flags supply every value.
 | `--torch SPEC` | `[image].torch_version` | Torch pin, for example `2.6.0+cu124` |
 | `--torch-index-url URL` | `[image].torch_index_url` | Wheel index for the torch pin |
 | `--platform PLATFORM` | `[image].platform` | Target platform, for example `linux/arm64` |
-| `--cuda-version VERSION` | `[image].cuda_version` | CUDA toolkit version recorded in the tag and manifest, for example `12.4` |
-| `--cuda-home PATH` | `[image].cuda_home` | CUDA toolkit container path, for example `/usr/local/cuda` |
-| `--cuda-arch ARCH` | `[image].cuda_architectures` | CUDA compute architecture for native kernels, repeatable. Replaces the section list when supplied |
-| `--cuda-max-jobs N` | `[image].cuda_max_jobs` | Maximum parallel native compile jobs |
-| `--mamba-package PACKAGE` | `[image].mamba_packages` | Native package to build against the image torch/CUDA, repeatable. Replaces the section list when supplied |
-| `--mamba-no-build-isolation/--mamba-build-isolation` | `[image].mamba_no_build_isolation` | Build mamba packages against the image environment or an isolated one |
+| `--cuda-version VERSION` | `[image.cuda].version` | CUDA toolkit version recorded in the tag and manifest, for example `12.4` |
+| `--cuda-home PATH` | `[image.cuda].home` | CUDA toolkit container path, for example `/usr/local/cuda` |
+| `--cuda-arch ARCH` | `[image.cuda].architectures` | CUDA compute architecture for native kernels, repeatable. Replaces the table list when supplied |
+| `--cuda-max-jobs N` | `[image.cuda].max_jobs` | Maximum parallel native compile jobs |
+| `--mamba-package PACKAGE` | `[image.mamba].packages` | Native package to build against the image torch/CUDA, repeatable. Replaces the table list when supplied |
+| `--mamba-no-build-isolation/--mamba-build-isolation` | `[image.mamba].no_build_isolation` | Build mamba packages against the image environment or an isolated one |
 | `--apt-package PACKAGE` | `[image].apt_packages` | Extra apt package, repeatable. Replaces the section list when supplied |
 | `--exclude PATTERN` | `[image].exclude` | Project snapshot exclusion pattern, repeatable. Replaces the section list when supplied; the default exclusions always apply, and an in-project `--output` parent also adds generated-artifact excludes scoped to that parent |
 | `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
@@ -716,13 +716,15 @@ name in the message.
 | `platform` | `linux/amd64` | Target platform |
 | `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
 | `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
-| `cuda_version` | none | CUDA toolkit version used to label the tag and manifest, for example `12.4`. It does not install or select the toolkit |
-| `cuda_home` | `/usr/local/cuda` | Absolute container path to the CUDA toolkit |
-| `cuda_architectures` | empty list | CUDA compute architectures for `TORCH_CUDA_ARCH_LIST`, for example `["8.6", "8.9", "10.0+PTX"]` |
-| `cuda_max_jobs` | none | `MAX_JOBS` value for the native build |
-| `mamba_packages` | empty list | Packages built after torch and before project requirements, for example pinned `causal-conv1d` and `mamba-ssm` |
-| `mamba_no_build_isolation` | `true` | Build mamba packages against the image torch/CUDA instead of a pip build-isolation environment |
-| `apt_packages` | empty list | Apt packages installed after the base image and before torch. Configuring `mamba_packages` also adds `build-essential` and `ninja-build` |
+| `[image.cuda]` | omitted | Optional table. Its presence enables the CUDA build environment, even when every field uses its default |
+| `[image.cuda].version` | none | CUDA toolkit version used to label the tag and manifest, for example `12.4`. It does not install or select the toolkit |
+| `[image.cuda].home` | `/usr/local/cuda` | Absolute container path to the CUDA toolkit |
+| `[image.cuda].architectures` | empty list | CUDA compute architectures for `TORCH_CUDA_ARCH_LIST`, for example `["8.6", "8.9", "10.0+PTX"]` |
+| `[image.cuda].max_jobs` | none | `MAX_JOBS` value for the native build |
+| `[image.mamba]` | omitted | Optional table. Its presence requires at least one package and also emits the default CUDA environment when `[image.cuda]` is omitted |
+| `[image.mamba].packages` | required when the table is present | Packages built after torch and before project requirements, for example pinned `causal-conv1d` and `mamba-ssm` |
+| `[image.mamba].no_build_isolation` | `true` | Build mamba packages against the image torch/CUDA instead of a pip build-isolation environment |
+| `apt_packages` | empty list | Apt packages installed after the base image and before torch. Configuring `[image.mamba]` also adds `build-essential` and `ninja-build` |
 | `exclude` | empty list | Extra project-snapshot exclusion patterns. They add to the default exclusions, which include VCS data, virtualenvs, caches, build output, logs, `.env`, `.env.*`, and key and database files. When `--output` is inside the project, the generated `context/` directory and `image.manifest.json` under that output parent are excluded there too, not at any depth across the project |
 | `requirements` | none | Requirements file that replaces the generated one. A relative path resolves against the project root |
 | `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
@@ -773,44 +775,50 @@ base_image = "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel"
 python_version = "3.12"
 torch_version = "2.6.0+cu124"
 torch_index_url = "https://download.pytorch.org/whl/cu124"
-cuda_version = "12.4"
-cuda_home = "/usr/local/cuda"
-cuda_architectures = ["8.6", "8.9", "10.0+PTX"]
-cuda_max_jobs = 4
-mamba_packages = ["causal-conv1d==<pin>", "mamba-ssm==<pin>"]
-mamba_no_build_isolation = true
+
+[image.cuda]
+version = "12.4"
+home = "/usr/local/cuda"
+architectures = ["8.6", "8.9", "10.0+PTX"]
+max_jobs = 4
+
+[image.mamba]
+packages = ["causal-conv1d==<pin>", "mamba-ssm==<pin>"]
+no_build_isolation = true
 ```
 
-The Dockerfile sets `CUDA_HOME`, `CUDACXX`, `PATH`, and `LD_LIBRARY_PATH`
-before installing torch, then optionally sets `TORCH_CUDA_ARCH_LIST` and
-`MAX_JOBS`. With the default no-build-isolation, it installs `ninja`,
-`packaging`, `wheel`, and `setuptools`, then installs `mamba_packages` in the
-configured order. Keep `causal-conv1d` before
+The `[image.cuda]` and `[image.mamba]` tables are optional and leave the
+original `[image]` keys unchanged. The Dockerfile sets `CUDA_HOME`, `CUDACXX`,
+`PATH`, and `LD_LIBRARY_PATH` before installing torch, then optionally sets
+`TORCH_CUDA_ARCH_LIST` and `MAX_JOBS`. With the default no-build-isolation, it
+installs `ninja`, `packaging`, `wheel`, and `setuptools`, then installs the
+mamba packages in the configured order. Keep `causal-conv1d` before
 `mamba-ssm`; its optimized convolution path is a dependency, not an optional
 extra. The resolver adds `build-essential` and `ninja-build` when
-`mamba_packages` is configured.
+`[image.mamba]` is configured.
 
-`cuda_architectures` is optional; when omitted, torch chooses its default
-architecture list for the installed CUDA build. Set it to cover every target
-GPU, because a kernel built only for one compute capability fails to load on
-another. A non-default `cuda_home` also enables the CUDA environment without
-`cuda_version` or `mamba_packages`. The generated tag records the configured
-`cuda_version` and an architecture slug, but use an exact `--tag` when the
-base image or build inputs vary outside those fields.
+`[image.cuda].architectures` is optional; when omitted, torch chooses its
+default architecture list for the installed CUDA build. Set it to cover every
+target GPU, because a kernel built only for one compute capability fails to
+load on another. A `[image.cuda]` table alone enables the CUDA environment,
+including when it only sets defaults; `[image.mamba]` alone also emits the
+default CUDA environment. The generated tag records the configured CUDA
+version and an architecture slug, but use an exact `--tag` when the base image
+or build inputs vary outside those fields.
 
-`mamba_no_build_isolation` defaults to `true` so pip builds against the same
-torch/CUDA ABI that remains in the image. Isolated builds may install a
+`[image.mamba].no_build_isolation` defaults to `true` so pip builds against the
+same torch/CUDA ABI that remains in the image. Isolated builds may install a
 different torch and leave an extension that cannot be imported. Setting
-`mamba_no_build_isolation = false` requires `mamba_packages`. If
-`mamba_packages` is set with a non-CUDA torch pin, whether CPU or ROCm, the
+`no_build_isolation = false` requires the `packages` list in the same table. If
+`[image.mamba]` is set with a non-CUDA torch pin, whether CPU or ROCm, the
 export fails before writing the context. An explicit requirements file that
-contains `torch` is also rejected when `mamba_packages` is configured; keep
+contains `torch` is also rejected when `[image.mamba]` is configured; keep
 torch in `[image].torch_version`.
 
 The CUDA variables are Docker `ENV` values, so they persist in the final image.
 `LD_LIBRARY_PATH` matters when mamba imports its compiled extension. Do not put
 `PATH` or `LD_LIBRARY_PATH` expansion in `[image.env]`; that table treats values
-literally. Use the first-class CUDA keys instead.
+literally. Use the `[image.cuda]` table instead.
 
 The export command still does not build the image or prove the extension
 imports. Run a Docker smoke test after `docker build`, and use a GPU runtime for
