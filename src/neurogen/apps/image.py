@@ -31,8 +31,10 @@ from neurogen.image.context import (
     write_image_context,
 )
 from neurogen.image.plan import (
+    CudaSpec,
     ImageConfig,
     ImagePlan,
+    MambaSpec,
     check_image_secrets,
     image_config_from_section,
     image_reference,
@@ -94,7 +96,9 @@ def _apply_overrides(
     A CLI scalar replaces the section value only when the flag was supplied.
     ``--apt-package``, ``--exclude``, ``--cuda-arch``, and ``--mamba-package``
     replace the section list when supplied, while ``--env`` and ``--label``
-    merge key by key with the CLI winning.
+    merge key by key with the CLI winning. CUDA and mamba flags update the
+    nested ``[image.cuda]`` and ``[image.mamba]`` objects without disturbing
+    their unset fields.
     """
     changes: dict[str, object] = {}
     if python_version is not None:
@@ -111,18 +115,29 @@ def _apply_overrides(
         changes["apt_packages"] = tuple(apt_packages)
     if exclude:
         changes["exclude"] = tuple(exclude)
+    cuda_changes: dict[str, object] = {}
     if cuda_version is not None:
-        changes["cuda_version"] = cuda_version
+        cuda_changes["version"] = cuda_version
     if cuda_home is not None:
-        changes["cuda_home"] = cuda_home
+        cuda_changes["home"] = cuda_home
     if cuda_arch:
-        changes["cuda_architectures"] = tuple(cuda_arch)
+        cuda_changes["architectures"] = tuple(cuda_arch)
     if cuda_max_jobs is not None:
-        changes["cuda_max_jobs"] = cuda_max_jobs
+        cuda_changes["max_jobs"] = cuda_max_jobs
+    if cuda_changes:
+        changes["cuda"] = dataclasses.replace(
+            config.cuda or CudaSpec(), **cuda_changes
+        )
+
+    mamba_changes: dict[str, object] = {}
     if mamba_packages:
-        changes["mamba_packages"] = tuple(mamba_packages)
+        mamba_changes["packages"] = tuple(mamba_packages)
     if mamba_no_build_isolation is not None:
-        changes["mamba_no_build_isolation"] = mamba_no_build_isolation
+        mamba_changes["no_build_isolation"] = mamba_no_build_isolation
+    if mamba_changes:
+        changes["mamba"] = dataclasses.replace(
+            config.mamba or MambaSpec(), **mamba_changes
+        )
     if env:
         changes["env"] = {**config.env, **env}
     if labels:
@@ -288,31 +303,32 @@ def export(
         None,
         "--cuda-version",
         help="CUDA toolkit version, for example 12.4 (overrides "
-        "\\[image].cuda_version)",
+        "\\[image.cuda].version)",
     ),
     cuda_home: str | None = typer.Option(
         None,
         "--cuda-home",
         help="CUDA toolkit container path, for example /usr/local/cuda "
-        "(overrides \\[image].cuda_home)",
+        "(overrides \\[image.cuda].home)",
     ),
     cuda_arch: list[str] = typer.Option(
         [],
         "--cuda-arch",
         help="CUDA compute architecture for native kernels; repeat to add "
-        "several. Replaces the \\[image].cuda_architectures list when supplied",
+        "several. Replaces the \\[image.cuda].architectures list when "
+        "supplied",
     ),
     cuda_max_jobs: int | None = typer.Option(
         None,
         "--cuda-max-jobs",
         help="Maximum parallel native compile jobs (overrides "
-        "\\[image].cuda_max_jobs)",
+        "\\[image.cuda].max_jobs)",
     ),
     mamba_packages: list[str] = typer.Option(
         [],
         "--mamba-package",
         help="Python package to build against the CUDA torch install; repeat "
-        "to add several. Replaces the \\[image].mamba_packages list when "
+        "to add several. Replaces the \\[image.mamba].packages list when "
         "supplied",
     ),
     mamba_no_build_isolation: bool | None = typer.Option(
@@ -320,7 +336,7 @@ def export(
         "--mamba-no-build-isolation/--mamba-build-isolation",
         help="Use the image torch/CUDA when building mamba packages instead "
         "of an isolated build environment (overrides "
-        "\\[image].mamba_no_build_isolation)",
+        "\\[image.mamba].no_build_isolation)",
     ),
     apt_packages: list[str] = typer.Option(
         [],

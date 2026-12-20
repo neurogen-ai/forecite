@@ -74,12 +74,16 @@ torch_version = "2.6.0+cu124"
 torch_index_url = "https://download.pytorch.org/whl/cu124"
 apt_packages = ["git"]
 exclude = ["docs"]
-cuda_version = "12.4"
-cuda_home = "/usr/local/cuda-12.4"
-cuda_architectures = ["8.6", "8.9"]
-cuda_max_jobs = 4
-mamba_packages = ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"]
-mamba_no_build_isolation = false
+
+[image.cuda]
+version = "12.4"
+home = "/usr/local/cuda-12.4"
+architectures = ["8.6", "8.9"]
+max_jobs = 4
+
+[image.mamba]
+packages = ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"]
+no_build_isolation = false
 
 [image.env]
 LOG_LEVEL = "info"
@@ -572,17 +576,19 @@ class TestOptionPlumbing:
             config.torch_index_url == "https://download.pytorch.org/whl/cu128"
         )
         assert config.platform == "linux/arm64"
-        assert config.cuda_version == "12.6"
-        assert config.cuda_home == "/opt/cuda"
-        # --cuda-arch replaces the section list instead of extending it.
-        assert config.cuda_architectures == ("8.0", "9.0+PTX")
-        assert config.cuda_max_jobs == 2
-        # --mamba-package replaces the section list instead of extending it.
-        assert config.mamba_packages == (
-            "causal-conv1d==1.4.0",
-            "mamba-ssm==2.2.4",
+        assert config.cuda == CudaSpec(
+            version="12.6",
+            home="/opt/cuda",
+            # --cuda-arch replaces the section list instead of extending it.
+            architectures=("8.0", "9.0+PTX"),
+            max_jobs=2,
         )
-        assert config.mamba_no_build_isolation is False
+        assert config.mamba == MambaSpec(
+            # --mamba-package replaces the section list instead of extending
+            # it.
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            no_build_isolation=False,
+        )
         # --apt-package replaces the section list instead of extending it.
         assert config.apt_packages == ("build-essential",)
         # --exclude replaces the section list; an outside output adds nothing.
@@ -607,16 +613,37 @@ class TestOptionPlumbing:
         assert config.torch_version == "2.6.0+cu124"
         assert config.apt_packages == ("git",)
         assert config.exclude == ("docs", *GENERATED_EXCLUDES)
-        assert config.cuda_version == "12.4"
-        assert config.cuda_home == "/usr/local/cuda-12.4"
-        assert config.cuda_architectures == ("8.6", "8.9")
-        assert config.cuda_max_jobs == 4
-        assert config.mamba_packages == (
-            "causal-conv1d==1.4.0",
-            "mamba-ssm==2.2.4",
+        assert config.cuda == CudaSpec(
+            version="12.4",
+            home="/usr/local/cuda-12.4",
+            architectures=("8.6", "8.9"),
+            max_jobs=4,
         )
-        assert config.mamba_no_build_isolation is False
+        assert config.mamba == MambaSpec(
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            no_build_isolation=False,
+        )
         assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
+
+    def test_partial_cuda_override_preserves_other_section_fields(
+        self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _install_fakes(monkeypatch)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--cuda-version",
+            "12.6",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls["resolve"]["config"].cuda == CudaSpec(
+            version="12.6",
+            home="/usr/local/cuda-12.4",
+            architectures=("8.6", "8.9"),
+            max_jobs=4,
+        )
 
     def test_mamba_no_build_isolation_flag_overrides_the_section(
         self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -630,7 +657,35 @@ class TestOptionPlumbing:
         )
 
         assert result.exit_code == 0, result.output
-        assert calls["resolve"]["config"].mamba_no_build_isolation is True
+        assert calls["resolve"]["config"].mamba == MambaSpec(
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            no_build_isolation=True,
+        )
+
+    def test_mamba_build_isolation_flag_sets_isolation_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _write_project(
+            tmp_path / "demo",
+            config=CONFIG_WITH_IMAGE.replace(
+                "no_build_isolation = false",
+                "no_build_isolation = true",
+            ),
+        )
+        monkeypatch.chdir(root)
+        calls = _install_fakes(monkeypatch)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--mamba-build-isolation",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls["resolve"]["config"].mamba == MambaSpec(
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            no_build_isolation=False,
+        )
 
     def test_explicit_wheels_and_requirements_are_forwarded(
         self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
