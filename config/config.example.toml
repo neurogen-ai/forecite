@@ -111,11 +111,12 @@ apt_packages = ["git"]
 # cuda12.4-arch8.6-8.9-10.0ptx.
 #
 # The exporter adds build-essential and ninja-build when [image.mamba] is set.
-# Pin both packages and keep causal-conv1d before mamba-ssm. The default
+# Pin both packages and keep causal-conv1d before mamba-ssm. [image.mamba]
+# always requires packages; no_build_isolation is optional. The default
 # no-build-isolation builds against the image's torch and CUDA instead of a
-# fresh isolated environment that may pull a different torch; setting
-# no_build_isolation false requires packages. A non-CUDA torch pin and explicit
-# requirements that contain torch are rejected when [image.mamba] is configured.
+# fresh isolated environment that may pull a different torch. A non-CUDA torch
+# pin and explicit requirements that contain torch are rejected when
+# [image.mamba] is configured.
 #
 # base_image = "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel"
 #

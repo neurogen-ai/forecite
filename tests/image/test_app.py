@@ -27,6 +27,7 @@ from neurogen.image.plan import (
     ProjectSource,
     RequirementSource,
     TorchSpec,
+    validate_image_config,
 )
 from neurogen.image.source import ProjectSnapshot, snapshot_project
 
@@ -624,6 +625,72 @@ class TestOptionPlumbing:
             no_build_isolation=False,
         )
         assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
+
+    def test_cuda_flag_creates_a_cuda_spec_without_a_nested_section(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _write_project(
+            tmp_path / "demo", config=CONFIG_WITHOUT_TORCH_INDEX
+        )
+        monkeypatch.chdir(root)
+        calls = _install_fakes(monkeypatch)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--cuda-version",
+            "12.6",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls["resolve"]["config"].cuda == CudaSpec(version="12.6")
+
+    def test_mamba_package_flag_creates_a_mamba_spec_without_a_nested_section(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _write_project(
+            tmp_path / "demo", config=CONFIG_WITHOUT_TORCH_INDEX
+        )
+        monkeypatch.chdir(root)
+        calls = _install_fakes(monkeypatch)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--mamba-package",
+            "mamba-ssm==2.2.4",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls["resolve"]["config"].mamba == MambaSpec(
+            packages=("mamba-ssm==2.2.4",),
+        )
+
+    def test_mamba_build_isolation_flag_requires_packages(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = _write_project(
+            tmp_path / "demo", config=CONFIG_WITHOUT_TORCH_INDEX
+        )
+        monkeypatch.chdir(root)
+        resolved: list[object] = []
+
+        def validating_resolve(config: object, **kwargs: object) -> ImagePlan:
+            validate_image_config(config)  # type: ignore[arg-type]
+            resolved.append(config)
+            return _plan()
+
+        monkeypatch.setattr(image, "resolve_image_plan", validating_resolve)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--mamba-build-isolation",
+        )
+
+        assert result.exit_code != 0
+        assert "[image.mamba].packages" in result.output
+        assert not resolved
 
     def test_partial_cuda_override_preserves_other_section_fields(
         self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -176,6 +176,11 @@ class TestImageConfig:
 
         assert config.cuda == CudaSpec(version="12.4")
 
+    def test_an_empty_cuda_table_uses_the_default_spec(self) -> None:
+        config = image_config_from_section({**MINIMAL, "cuda": {}})
+
+        assert config.cuda == CudaSpec()
+
     def test_mamba_table_defaults_to_no_build_isolation(self) -> None:
         config = image_config_from_section(
             {
@@ -438,6 +443,11 @@ class TestImageConfig:
                 id="mamba-packages-empty",
             ),
             pytest.param(
+                {"mamba": {}},
+                r"\[image\.mamba\]\.packages must list at least one",
+                id="mamba-table-empty",
+            ),
+            pytest.param(
                 {"mamba": {"packages": [""]}},
                 r"\[image\.mamba\]\.packages",
                 id="mamba-packages-blank",
@@ -483,7 +493,10 @@ class TestImageConfig:
         for key, value in (
             ("cuda_version", "12.4"),
             ("cuda_home", "/usr/local/cuda"),
+            ("cuda_architectures", ["8.6"]),
+            ("cuda_max_jobs", 4),
             ("mamba_packages", ["mamba-ssm==2.2.4"]),
+            ("mamba_no_build_isolation", True),
         ):
             with pytest.raises(ValueError, match=r"Unknown keys in \[image\]"):
                 image_config_from_section({**MINIMAL, key: value})
@@ -1433,6 +1446,23 @@ class TestResolver:
         dockerfile = render_dockerfile(plan)
         assert 'ENV CUDA_HOME="/opt/cuda"' in dockerfile
         assert 'ENV CUDACXX="/opt/cuda/bin/nvcc"' in dockerfile
+
+    def test_empty_cuda_table_resolves_to_the_default_cuda_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+        config = image_config_from_section({**MINIMAL, "cuda": {}})
+
+        plan = resolve_image_plan(
+            config,
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.cuda == CudaSpec()
+        assert 'ENV CUDA_HOME="/usr/local/cuda"' in render_dockerfile(plan)
 
     def test_without_cuda_config_the_plan_carries_no_cuda_or_mamba_and_keeps_apt(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
