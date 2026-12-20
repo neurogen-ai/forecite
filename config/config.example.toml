@@ -100,13 +100,19 @@ apt_packages = ["git"]
 # CUDA native-kernel builds (for example mamba-ssm). These keys are inert
 # while commented out. A CUDA devel base image must provide nvcc, CUDA headers,
 # and CUDA runtime libraries, and its Python must match python_version; a
-# python:*-slim image alone is not enough. cuda_version is recorded in the tag
-# and manifest; it does not install or select the toolkit.
+# python:*-slim image alone is not enough. A non-default cuda_home alone enables
+# the CUDA build environment. cuda_version is recorded in the tag and manifest;
+# it does not install or select the toolkit. cuda_architectures is optional;
+# when omitted torch chooses its default list, so set it for every target GPU.
+# The tag appends cuda<version> and arch<slug>, for example
+# cuda12.4-arch8.6-8.9-10.0ptx.
 #
 # The exporter adds build-essential and ninja-build when mamba_packages is set.
 # Pin both packages and keep causal-conv1d before mamba-ssm. The default
 # no-build-isolation builds against the image's torch and CUDA instead of a
-# fresh isolated environment that may pull a different torch.
+# fresh isolated environment that may pull a different torch; setting it false
+# requires mamba_packages. A non-CUDA torch pin and explicit requirements that
+# contain torch are rejected when mamba_packages is configured.
 #
 # base_image = "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel"
 # cuda_version = "12.4"

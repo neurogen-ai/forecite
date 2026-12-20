@@ -155,7 +155,7 @@ one. The full list is in
 | `[source.modal].volume` | Modal volume for `modal:` sources. Read only when a Modal source is selected. Must match `[runtime.modal].staged_volume` | none |
 | `[runtime].default` | Execution backend: `local` or `modal` | `local` |
 | `[runtime.modal]` | Modal app name, torch build, GPUs, volumes, timeout, secrets, and tracking override | app name, torch pin, and torch index |
-| `[image]` | Build context inputs for `neurogen image export`: base image, Python version, platform, torch pin, apt packages, requirements, `exclude` snapshot patterns, env, and labels. It is independent of `[runtime.modal]` | none |
+| `[image]` | Build context inputs for `neurogen image export`: base image, Python version, platform, torch pin, apt packages, requirements, `exclude` snapshot patterns, env, and labels, plus CUDA/mamba native-build inputs (`cuda_version`, `cuda_home`, `cuda_architectures`, `cuda_max_jobs`, `mamba_packages`, `mamba_no_build_isolation`). It is independent of `[runtime.modal]` | none |
 | `[models.<name>]` | Local embedder with `config`, `code`, `weights`, and `tokenizer` paths, used as `local:<name>` | none |
 | `--settings` (root option) | Machine settings document: a path, `file://`, `http(s)://`, `s3://`, or `mlflow://<run_id>/<artifact_path>`. It replaces the project `config.toml` | project `config.toml` |
 

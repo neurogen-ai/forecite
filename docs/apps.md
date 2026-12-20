@@ -790,16 +790,22 @@ configured order. Keep `causal-conv1d` before
 extra. The resolver adds `build-essential` and `ninja-build` when
 `mamba_packages` is configured.
 
-Set `cuda_architectures` for every target GPU. A kernel built only for one
-compute capability fails to load on another. The generated tag records the
-configured `cuda_version` and an architecture slug, but use an exact `--tag`
-when the base image or build inputs vary outside those fields.
+`cuda_architectures` is optional; when omitted, torch chooses its default
+architecture list for the installed CUDA build. Set it to cover every target
+GPU, because a kernel built only for one compute capability fails to load on
+another. A non-default `cuda_home` also enables the CUDA environment without
+`cuda_version` or `mamba_packages`. The generated tag records the configured
+`cuda_version` and an architecture slug, but use an exact `--tag` when the
+base image or build inputs vary outside those fields.
 
 `mamba_no_build_isolation` defaults to `true` so pip builds against the same
 torch/CUDA ABI that remains in the image. Isolated builds may install a
-different torch and leave an extension that cannot be imported. If
-`mamba_packages` is set with a CPU-only torch pin, the export fails before
-writing the context.
+different torch and leave an extension that cannot be imported. Setting
+`mamba_no_build_isolation = false` requires `mamba_packages`. If
+`mamba_packages` is set with a non-CUDA torch pin, whether CPU or ROCm, the
+export fails before writing the context. An explicit requirements file that
+contains `torch` is also rejected when `mamba_packages` is configured; keep
+torch in `[image].torch_version`.
 
 The CUDA variables are Docker `ENV` values, so they persist in the final image.
 `LD_LIBRARY_PATH` matters when mamba imports its compiled extension. Do not put
@@ -880,6 +886,8 @@ the `docker build` line:
 framework: source=checkout version=0.13.0 wheel=neurogen-0.13.0-py3-none-any.whl
 project: name=demo version=0.1.0 mode=source wheel=- source=files=12 bytes=3456
 requirements: source=generated entries=3
+cuda: version=- home=- arch=- max_jobs=-
+mamba: packages=0 no_build_isolation=-
 image: demo-image:0.13.0-py3.12-torch2.6.0-cu124
 platform: linux/amd64
 secret check: ok
@@ -922,14 +930,16 @@ demo-image:0.13.0-py3.12-torch2.6.0-cu124
 demo-image:0.13.0-py3.12-torch2.6.0-rocm6.2
 demo-image:0.13.0-py3.12-torch2.6.0-cpu
 demo-image:0.13.0-py3.12
-demo-image:0.13.0-py3.12-torch2.6.0-cu124-cuda12.4-arch86-89-100ptx
+demo-image:0.13.0-py3.12-torch2.6.0-cu124-cuda12.4-arch8.6-8.9-10.0ptx
 ```
 
 The accelerator comes from the torch local tag, then from the last path
 segment of the torch index URL, then from a `cpu` default. Without a torch pin
 the tag ends at `-py<python>`. A configured CUDA version appends
 `-cuda<version>`; configured architectures append `-arch<slug>`, where each
-architecture is lowercased and stripped of punctuation. A platform other than
+architecture is lowercased, `+` is removed, and other punctuation except dots
+is removed (`8.6` stays `8.6`, `86` stays `86`, and `10.0+PTX` becomes
+`10.0ptx`). A platform other than
 `linux/amd64` appends its architecture, so `linux/arm64` yields
 `...-torch2.6.0-cu124-arm64`.
 
