@@ -20,8 +20,10 @@ from neurogen.cli import app as cli_app
 from neurogen.image.context import CONTEXT_DIR, MANIFEST_NAME
 from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
+    CudaSpec,
     FrameworkSource,
     ImagePlan,
+    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
@@ -72,6 +74,12 @@ torch_version = "2.6.0+cu124"
 torch_index_url = "https://download.pytorch.org/whl/cu124"
 apt_packages = ["git"]
 exclude = ["docs"]
+cuda_version = "12.4"
+cuda_home = "/usr/local/cuda-12.4"
+cuda_architectures = ["8.6", "8.9"]
+cuda_max_jobs = 4
+mamba_packages = ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"]
+mamba_no_build_isolation = false
 
 [image.env]
 LOG_LEVEL = "info"
@@ -526,6 +534,21 @@ class TestOptionPlumbing:
             "https://download.pytorch.org/whl/cu128",
             "--platform",
             "linux/arm64",
+            "--cuda-version",
+            "12.6",
+            "--cuda-home",
+            "/opt/cuda",
+            "--cuda-arch",
+            "8.0",
+            "--cuda-arch",
+            "9.0+PTX",
+            "--cuda-max-jobs",
+            "2",
+            "--mamba-package",
+            "causal-conv1d==1.4.0",
+            "--mamba-package",
+            "mamba-ssm==2.2.4",
+            "--mamba-build-isolation",
             "--apt-package",
             "build-essential",
             "--exclude",
@@ -549,6 +572,17 @@ class TestOptionPlumbing:
             config.torch_index_url == "https://download.pytorch.org/whl/cu128"
         )
         assert config.platform == "linux/arm64"
+        assert config.cuda_version == "12.6"
+        assert config.cuda_home == "/opt/cuda"
+        # --cuda-arch replaces the section list instead of extending it.
+        assert config.cuda_architectures == ("8.0", "9.0+PTX")
+        assert config.cuda_max_jobs == 2
+        # --mamba-package replaces the section list instead of extending it.
+        assert config.mamba_packages == (
+            "causal-conv1d==1.4.0",
+            "mamba-ssm==2.2.4",
+        )
+        assert config.mamba_no_build_isolation is False
         # --apt-package replaces the section list instead of extending it.
         assert config.apt_packages == ("build-essential",)
         # --exclude replaces the section list; an outside output adds nothing.
@@ -573,7 +607,30 @@ class TestOptionPlumbing:
         assert config.torch_version == "2.6.0+cu124"
         assert config.apt_packages == ("git",)
         assert config.exclude == ("docs", *GENERATED_EXCLUDES)
+        assert config.cuda_version == "12.4"
+        assert config.cuda_home == "/usr/local/cuda-12.4"
+        assert config.cuda_architectures == ("8.6", "8.9")
+        assert config.cuda_max_jobs == 4
+        assert config.mamba_packages == (
+            "causal-conv1d==1.4.0",
+            "mamba-ssm==2.2.4",
+        )
+        assert config.mamba_no_build_isolation is False
         assert config.env == {"LOG_LEVEL": "info", "SHARED": "section"}
+
+    def test_mamba_no_build_isolation_flag_overrides_the_section(
+        self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _install_fakes(monkeypatch)
+
+        result = _invoke(
+            "--output",
+            str(tmp_path / "out"),
+            "--mamba-no-build-isolation",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert calls["resolve"]["config"].mamba_no_build_isolation is True
 
     def test_explicit_wheels_and_requirements_are_forwarded(
         self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -784,6 +841,12 @@ class TestSummary:
             "mode=source wheel=- source=files=7 bytes=99"
         ) in result.output
         assert "requirements: source=generated entries=1" in result.output
+        assert (
+            "cuda: version=- home=- arch=- max_jobs=-" in result.output
+        )
+        assert (
+            "mamba: packages=0 no_build_isolation=-" in result.output
+        )
         assert f"output: {image_output}" in result.output
         assert (
             f"manifest: {image_output / MANIFEST_NAME}" in result.output
@@ -801,7 +864,39 @@ class TestSummary:
         assert result.exit_code == 0, result.output
         assert "requirements: none" in result.output
 
-    def test_help_documents_the_tag_forms(self) -> None:
+    def test_summary_reports_cuda_and_mamba_inputs(
+        self, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plan = dataclasses.replace(
+            _plan(),
+            cuda=CudaSpec(
+                version="12.4",
+                home="/opt/cuda",
+                architectures=("8.6", "9.0+PTX"),
+                max_jobs=3,
+            ),
+            mamba=MambaSpec(
+                packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+                no_build_isolation=True,
+            ),
+        )
+        _install_fakes(monkeypatch, plan=plan)
+
+        result = _invoke("--output", str(tmp_path / "out"))
+
+        assert result.exit_code == 0, result.output
+        assert (
+            "cuda: version=12.4 home=/opt/cuda "
+            "arch=8.6,9.0+PTX max_jobs=3" in result.output
+        )
+        assert (
+            "mamba: packages=2 no_build_isolation=true" in result.output
+        )
+
+    def test_help_documents_the_tag_forms(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("COLUMNS", "200")
         result = runner.invoke(cli_app, ["image", "export", "--help"])
 
         assert result.exit_code == 0, result.output
@@ -815,6 +910,13 @@ class TestSummary:
             "--torch",
             "--torch-index-url",
             "--platform",
+            "--cuda-version",
+            "--cuda-home",
+            "--cuda-arch",
+            "--cuda-max-jobs",
+            "--mamba-package",
+            "--mamba-no-build-isolation",
+            "--mamba-build-isolation",
             "--apt-package",
             "--exclude",
             "--env",
