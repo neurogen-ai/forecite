@@ -27,14 +27,17 @@ from neurogen.image.plan import (
     FRAMEWORK_VERSION_ENV,
     IMAGE_FORMAT,
     IMAGE_FORMAT_ENV,
+    CudaSpec,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
+    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
     accelerator,
     check_image_secrets,
+    cuda_build_env,
     default_repository,
     image_config_from_section,
     image_env,
@@ -63,6 +66,12 @@ FULL = {
     "apt_packages": ["ffmpeg", "git"],
     "requirements": "requirements.txt",
     "exclude": ["data", "*.csv"],
+    "cuda_version": "12.4",
+    "cuda_home": "/usr/local/cuda-12.4",
+    "cuda_architectures": ["8.6", "10.0+PTX"],
+    "cuda_max_jobs": 4,
+    "mamba_packages": ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"],
+    "mamba_no_build_isolation": True,
     "env": {"NEUROGEN_DEBUG": "0"},
     "labels": {"org.opencontainers.image.title": "demo"},
 }
@@ -89,6 +98,12 @@ class TestImageConfig:
         assert config.apt_packages == ()
         assert config.requirements is None
         assert config.exclude == ()
+        assert config.cuda_version is None
+        assert config.cuda_home == "/usr/local/cuda"
+        assert config.cuda_architectures == ()
+        assert config.cuda_max_jobs is None
+        assert config.mamba_packages == ()
+        assert config.mamba_no_build_isolation is True
         assert config.env == {}
         assert config.labels == {}
 
@@ -104,6 +119,12 @@ class TestImageConfig:
             apt_packages=("ffmpeg", "git"),
             requirements="requirements.txt",
             exclude=("data", "*.csv"),
+            cuda_version="12.4",
+            cuda_home="/usr/local/cuda-12.4",
+            cuda_architectures=("8.6", "10.0+PTX"),
+            cuda_max_jobs=4,
+            mamba_packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+            mamba_no_build_isolation=True,
             env={"NEUROGEN_DEBUG": "0"},
             labels={"org.opencontainers.image.title": "demo"},
         )
@@ -272,6 +293,91 @@ class TestImageConfig:
                 r"\[image\].env keys must be quoted",
                 id="empty-env-key",
             ),
+            pytest.param(
+                {"cuda_version": "12"},
+                r"\[image\].cuda_version",
+                id="cuda-version-major-only",
+            ),
+            pytest.param(
+                {"cuda_version": 12.4},
+                r"\[image\].cuda_version",
+                id="cuda-version-not-a-string",
+            ),
+            pytest.param(
+                {"cuda_home": "usr/local/cuda"},
+                r"\[image\].cuda_home",
+                id="cuda-home-relative",
+            ),
+            pytest.param(
+                {"cuda_home": ""},
+                r"\[image\].cuda_home",
+                id="cuda-home-empty",
+            ),
+            pytest.param(
+                {"cuda_architectures": "8.6"},
+                r"\[image\].cuda_architectures",
+                id="cuda-architectures-not-a-list",
+            ),
+            pytest.param(
+                {"cuda_architectures": ["8.6", 9.0]},
+                r"\[image\].cuda_architectures",
+                id="cuda-architectures-non-string",
+            ),
+            pytest.param(
+                {"cuda_architectures": [""]},
+                r"\[image\].cuda_architectures",
+                id="cuda-architectures-empty",
+            ),
+            pytest.param(
+                {"cuda_architectures": ["8.6; rm -rf /"]},
+                r"\[image\].cuda_architectures",
+                id="cuda-architectures-invalid",
+            ),
+            pytest.param(
+                {"cuda_max_jobs": 0},
+                r"\[image\].cuda_max_jobs",
+                id="cuda-max-jobs-zero",
+            ),
+            pytest.param(
+                {"cuda_max_jobs": "4"},
+                r"\[image\].cuda_max_jobs",
+                id="cuda-max-jobs-not-an-int",
+            ),
+            pytest.param(
+                {"cuda_max_jobs": True},
+                r"\[image\].cuda_max_jobs",
+                id="cuda-max-jobs-bool",
+            ),
+            pytest.param(
+                {"mamba_packages": "mamba-ssm==2.2.4"},
+                r"\[image\].mamba_packages",
+                id="mamba-packages-not-a-list",
+            ),
+            pytest.param(
+                {"mamba_packages": ["mamba-ssm==2.2.4", 1]},
+                r"\[image\].mamba_packages",
+                id="mamba-packages-non-string",
+            ),
+            pytest.param(
+                {"mamba_packages": [""]},
+                r"\[image\].mamba_packages",
+                id="mamba-packages-empty",
+            ),
+            pytest.param(
+                {"mamba_packages": ["--no-deps"]},
+                r"\[image\].mamba_packages",
+                id="mamba-packages-option-line",
+            ),
+            pytest.param(
+                {"mamba_packages": ["mamba-ssm == 2.2.4"]},
+                r"\[image\].mamba_packages",
+                id="mamba-packages-whitespace",
+            ),
+            pytest.param(
+                {"mamba_no_build_isolation": 1},
+                r"\[image\].mamba_no_build_isolation",
+                id="mamba-no-build-isolation-not-bool",
+            ),
         ],
     )
     def test_section_value_is_rejected(
@@ -326,6 +432,12 @@ class TestImageConfig:
             torch_index_url="https://download.pytorch.org/whl/cu124",
             apt_packages=("ffmpeg",),
             requirements="requirements.txt",
+            cuda_version="12.4",
+            cuda_home="/usr/local/cuda-12.4",
+            cuda_architectures=("8.6",),
+            cuda_max_jobs=4,
+            mamba_packages=("mamba-ssm==2.2.4",),
+            mamba_no_build_isolation=True,
             env={"NEUROGEN_DEBUG": "0"},
             labels={"org.opencontainers.image.title": "demo"},
         )
@@ -344,6 +456,8 @@ class TestImageConfig:
         assert overridden.python_version == "3.11"
         assert overridden.base_image.startswith("nvidia/cuda")
         assert overridden.torch_version is None
+        assert overridden.cuda_version == "12.4"
+        assert overridden.cuda_home == "/usr/local/cuda-12.4"
         assert overridden.env == {"NEUROGEN_DEBUG": "0", "EXTRA": "1"}
 
     def test_image_config_is_frozen(self) -> None:
@@ -396,6 +510,8 @@ class TestPlan:
         assert plan.torch is None
         assert plan.requirements is None
         assert plan.apt_packages == ()
+        assert plan.cuda is None
+        assert plan.mamba is None
         assert plan.env == {}
         assert plan.labels == {}
 
@@ -538,6 +654,21 @@ class TestPlan:
                 "0.13.0-py3.12-arm64",
                 id="non-default-platform-without-torch",
             ),
+            pytest.param(
+                {
+                    "cuda": CudaSpec(
+                        version="12.4",
+                        architectures=("8.6", "10.0+PTX"),
+                    )
+                },
+                "0.13.0-py3.12-cuda12.4-arch86-100ptx",
+                id="cuda-version-and-architectures",
+            ),
+            pytest.param(
+                {"cuda": CudaSpec(version=None, architectures=("9.0a",))},
+                "0.13.0-py3.12-arch90a",
+                id="cuda-architectures-without-version",
+            ),
         ],
     )
     def test_image_tag(
@@ -619,6 +750,62 @@ class TestPlan:
 
         labels["extra"] = "value"
         assert plan.labels == {"org.opencontainers.image.title": "demo"}
+
+    def test_cuda_build_env_is_empty_without_a_cuda_spec(self) -> None:
+        assert cuda_build_env(_plan()) == {}
+
+    def test_cuda_build_env_carries_the_toolchain_paths_and_architectures(
+        self,
+    ) -> None:
+        plan = _plan(
+            cuda=CudaSpec(
+                version="12.4",
+                home="/usr/local/cuda-12.4",
+                architectures=("8.6", "10.0+PTX"),
+                max_jobs=4,
+            )
+        )
+
+        env = cuda_build_env(plan)
+
+        assert list(env) == [
+            "CUDA_HOME",
+            "CUDACXX",
+            "PATH",
+            "LD_LIBRARY_PATH",
+            "TORCH_CUDA_ARCH_LIST",
+            "MAX_JOBS",
+        ]
+        assert env == {
+            "CUDA_HOME": "/usr/local/cuda-12.4",
+            "CUDACXX": "/usr/local/cuda-12.4/bin/nvcc",
+            "PATH": "/usr/local/cuda-12.4/bin:$PATH",
+            "LD_LIBRARY_PATH": (
+                "/usr/local/cuda-12.4/lib64:"
+                "/usr/local/cuda-12.4/targets/x86_64-linux/lib:"
+                "$LD_LIBRARY_PATH"
+            ),
+            "TORCH_CUDA_ARCH_LIST": "8.6;10.0+PTX",
+            "MAX_JOBS": "4",
+        }
+
+    def test_cuda_build_env_uses_the_arm64_cuda_target_directory(self) -> None:
+        plan = _plan(
+            platform="linux/arm64",
+            cuda=CudaSpec(version="12.4"),
+        )
+
+        assert cuda_build_env(plan)["LD_LIBRARY_PATH"] == (
+            "/usr/local/cuda/lib64:"
+            "/usr/local/cuda/targets/aarch64-linux/lib:"
+            "$LD_LIBRARY_PATH"
+        )
+
+    def test_cuda_build_env_omits_optional_architecture_and_jobs(self) -> None:
+        env = cuda_build_env(_plan(cuda=CudaSpec(version="12.4")))
+
+        assert "TORCH_CUDA_ARCH_LIST" not in env
+        assert "MAX_JOBS" not in env
 
     @pytest.mark.parametrize(
         "name",

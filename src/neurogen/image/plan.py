@@ -32,6 +32,8 @@ FRAMEWORK_VERSION_ENV = "NEUROGEN_FRAMEWORK_VERSION"
 IMAGE_FORMAT = "1"
 
 _PYTHON_VERSION = re.compile(r"[0-9]+\.[0-9]+")
+_CUDA_VERSION = re.compile(r"[0-9]+\.[0-9]+")
+_CUDA_ARCHITECTURE = re.compile(r"[A-Za-z0-9.]+(?:\+PTX)?")
 # Any ``scheme://...`` run inside a value; userinfo is judged per match so a
 # value that merely contains an ``@`` is not mistaken for credentials.
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
@@ -102,6 +104,34 @@ class RequirementSource:
 
 
 @dataclass(frozen=True)
+class CudaSpec:
+    """CUDA toolkit inputs used to compile native kernels in the image.
+
+    ``version`` and ``architectures`` feed the tag and manifest; ``home`` and
+    ``max_jobs`` are build inputs. The home is a container path, not a host
+    path.
+    """
+
+    version: str | None
+    home: str = "/usr/local/cuda"
+    architectures: tuple[str, ...] = ()
+    max_jobs: int | None = None
+
+
+@dataclass(frozen=True)
+class MambaSpec:
+    """Native packages installed against the image's CUDA torch build.
+
+    ``packages`` preserves the user's order: ``causal-conv1d`` must install
+    before ``mamba-ssm``. ``no_build_isolation`` keeps pip from installing a
+    different torch into an isolated build environment.
+    """
+
+    packages: tuple[str, ...]
+    no_build_isolation: bool = True
+
+
+@dataclass(frozen=True)
 class ImagePlan:
     """Every input the image build context is rendered from."""
 
@@ -113,6 +143,8 @@ class ImagePlan:
     torch: TorchSpec | None = None
     requirements: RequirementSource | None = None
     apt_packages: tuple[str, ...] = ()
+    cuda: CudaSpec | None = None
+    mamba: MambaSpec | None = None
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
 
@@ -135,6 +167,12 @@ class ImageConfig:
     apt_packages: tuple[str, ...] = ()
     requirements: str | None = None
     exclude: tuple[str, ...] = ()
+    cuda_version: str | None = None
+    cuda_home: str = "/usr/local/cuda"
+    cuda_architectures: tuple[str, ...] = ()
+    cuda_max_jobs: int | None = None
+    mamba_packages: tuple[str, ...] = ()
+    mamba_no_build_isolation: bool = True
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
 
@@ -194,6 +232,15 @@ def image_tag(plan: ImagePlan) -> str:
     parts = [plan.framework.version, f"py{plan.python_version}"]
     if plan.torch is not None:
         parts.append(_torch_tag(plan.torch))
+    if plan.cuda is not None:
+        if plan.cuda.version is not None:
+            parts.append(f"cuda{plan.cuda.version}")
+        if plan.cuda.architectures:
+            slug = "-".join(
+                re.sub(r"[^a-z0-9]", "", architecture.lower())
+                for architecture in plan.cuda.architectures
+            )
+            parts.append(f"arch{slug}")
     tag = "-".join(parts)
     if plan.platform != DEFAULT_PLATFORM:
         tag = f"{tag}-{plan.platform.rsplit('/', 1)[-1]}"
@@ -306,6 +353,33 @@ def image_labels(plan: ImagePlan) -> dict[str, str]:
     return dict(plan.labels)
 
 
+def cuda_build_env(plan: ImagePlan) -> dict[str, str]:
+    """Return the CUDA environment the Dockerfile sets before native builds.
+
+    The ``PATH`` and ``LD_LIBRARY_PATH`` values intentionally contain shell
+    expansion references. The Dockerfile renderer must emit them without the
+    normal ``$`` escaping used for fixed env values.
+    """
+    if plan.cuda is None:
+        return {}
+    home = plan.cuda.home
+    machine = "aarch64" if plan.platform.endswith("arm64") else "x86_64"
+    env = {
+        "CUDA_HOME": home,
+        "CUDACXX": f"{home}/bin/nvcc",
+        "PATH": f"{home}/bin:$PATH",
+        "LD_LIBRARY_PATH": (
+            f"{home}/lib64:{home}/targets/{machine}-linux/lib:"
+            "$LD_LIBRARY_PATH"
+        ),
+    }
+    if plan.cuda.architectures:
+        env["TORCH_CUDA_ARCH_LIST"] = ";".join(plan.cuda.architectures)
+    if plan.cuda.max_jobs is not None:
+        env["MAX_JOBS"] = str(plan.cuda.max_jobs)
+    return env
+
+
 def _string_table(raw: Any, *, name: str) -> dict[str, str]:
     """Validate one ``[image].<name>`` KEY = "value" table."""
     if not isinstance(raw, dict):
@@ -397,6 +471,56 @@ def validate_image_config(config: ImageConfig) -> None:
     ):
         raise ValueError("[image].exclude must be a list of non-empty patterns")
 
+    cuda_version = config.cuda_version
+    if cuda_version is not None and (
+        not isinstance(cuda_version, str)
+        or not _CUDA_VERSION.fullmatch(cuda_version)
+    ):
+        raise ValueError(
+            "[image].cuda_version must look like '12.4' or be omitted"
+        )
+    cuda_home = config.cuda_home
+    if (
+        not isinstance(cuda_home, str)
+        or not cuda_home
+        or not cuda_home.startswith("/")
+    ):
+        raise ValueError(
+            "[image].cuda_home must be a non-empty absolute container path"
+        )
+    cuda_architectures = config.cuda_architectures
+    if not isinstance(cuda_architectures, tuple) or any(
+        not isinstance(architecture, str)
+        or not architecture
+        or not _CUDA_ARCHITECTURE.fullmatch(architecture)
+        for architecture in cuda_architectures
+    ):
+        raise ValueError(
+            "[image].cuda_architectures must be a list of architecture names "
+            "such as '8.6', '9.0a', or '10.0+PTX'"
+        )
+    cuda_max_jobs = config.cuda_max_jobs
+    if cuda_max_jobs is not None and (
+        isinstance(cuda_max_jobs, bool)
+        or not isinstance(cuda_max_jobs, int)
+        or cuda_max_jobs <= 0
+    ):
+        raise ValueError("[image].cuda_max_jobs must be a positive integer or omitted")
+    mamba_packages = config.mamba_packages
+    if not isinstance(mamba_packages, tuple) or any(
+        not isinstance(package, str)
+        or not package
+        or package.startswith("-")
+        or any(character.isspace() for character in package)
+        for package in mamba_packages
+    ):
+        raise ValueError(
+            "[image].mamba_packages must be a list of package requirements "
+            "without pip options or whitespace"
+        )
+    if not isinstance(config.mamba_no_build_isolation, bool):
+        raise ValueError("[image].mamba_no_build_isolation must be true or false")
+
     _string_table(config.env, name="env")
     _string_table(config.labels, name="labels")
 
@@ -428,6 +552,24 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
     ):
         raise ValueError("[image].exclude must be a list of non-empty patterns")
 
+    cuda_architectures = raw.get("cuda_architectures", [])
+    if not isinstance(cuda_architectures, list) or any(
+        not isinstance(architecture, str) or not architecture
+        for architecture in cuda_architectures
+    ):
+        raise ValueError(
+            "[image].cuda_architectures must be a list of architecture names"
+        )
+
+    mamba_packages = raw.get("mamba_packages", [])
+    if not isinstance(mamba_packages, list) or any(
+        not isinstance(package, str) or not package
+        for package in mamba_packages
+    ):
+        raise ValueError(
+            "[image].mamba_packages must be a list of package requirements"
+        )
+
     config = ImageConfig(
         base_image=raw.get("base_image"),
         python_version=raw.get("python_version"),
@@ -437,6 +579,12 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
         apt_packages=tuple(apt_packages),
         requirements=raw.get("requirements"),
         exclude=tuple(exclude),
+        cuda_version=raw.get("cuda_version"),
+        cuda_home=raw.get("cuda_home", "/usr/local/cuda"),
+        cuda_architectures=tuple(cuda_architectures),
+        cuda_max_jobs=raw.get("cuda_max_jobs"),
+        mamba_packages=tuple(mamba_packages),
+        mamba_no_build_isolation=raw.get("mamba_no_build_isolation", True),
         env=raw.get("env", {}),
         labels=raw.get("labels", {}),
     )
@@ -449,14 +597,17 @@ __all__ = [
     "FRAMEWORK_VERSION_ENV",
     "IMAGE_FORMAT",
     "IMAGE_FORMAT_ENV",
+    "CudaSpec",
     "FrameworkSource",
     "ImageConfig",
     "ImagePlan",
+    "MambaSpec",
     "ProjectSource",
     "RequirementSource",
     "TorchSpec",
     "accelerator",
     "check_image_secrets",
+    "cuda_build_env",
     "default_repository",
     "image_config_from_section",
     "image_env",
