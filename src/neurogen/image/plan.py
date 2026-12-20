@@ -114,7 +114,7 @@ class CudaSpec:
     path.
     """
 
-    version: str | None
+    version: str | None = None
     home: str = DEFAULT_CUDA_HOME
     architectures: tuple[str, ...] = ()
     max_jobs: int | None = None
@@ -129,7 +129,7 @@ class MambaSpec:
     different torch into an isolated build environment.
     """
 
-    packages: tuple[str, ...]
+    packages: tuple[str, ...] = ()
     no_build_isolation: bool = True
 
 
@@ -169,12 +169,8 @@ class ImageConfig:
     apt_packages: tuple[str, ...] = ()
     requirements: str | None = None
     exclude: tuple[str, ...] = ()
-    cuda_version: str | None = None
-    cuda_home: str = DEFAULT_CUDA_HOME
-    cuda_architectures: tuple[str, ...] = ()
-    cuda_max_jobs: int | None = None
-    mamba_packages: tuple[str, ...] = ()
-    mamba_no_build_isolation: bool = True
+    cuda: CudaSpec | None = None
+    mamba: MambaSpec | None = None
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
 
@@ -410,6 +406,85 @@ def _string_table(raw: Any, *, name: str) -> dict[str, str]:
     return dict(raw)
 
 
+def _validate_cuda(cuda: CudaSpec | None) -> None:
+    """Validate the optional ``[image.cuda]`` table values."""
+    if cuda is None:
+        return
+    if not isinstance(cuda, CudaSpec):
+        raise ValueError("[image.cuda] must be a table")
+
+    version = cuda.version
+    if version is not None and (
+        not isinstance(version, str) or not _CUDA_VERSION.fullmatch(version)
+    ):
+        raise ValueError(
+            "[image.cuda].version must look like '12.4' or be omitted"
+        )
+
+    home = cuda.home
+    if (
+        not isinstance(home, str)
+        or not home
+        or not home.startswith("/")
+        or "$" in home
+        or any(character.isspace() for character in home)
+    ):
+        raise ValueError(
+            "[image.cuda].home must be an absolute container path without "
+            "'$' or whitespace"
+        )
+
+    architectures = cuda.architectures
+    if not isinstance(architectures, tuple) or any(
+        not isinstance(architecture, str)
+        or not architecture
+        or not _CUDA_ARCHITECTURE.fullmatch(architecture)
+        for architecture in architectures
+    ):
+        raise ValueError(
+            "[image.cuda].architectures must be a list of architecture names "
+            "such as '8.6', '9.0a', or '10.0+PTX'"
+        )
+
+    max_jobs = cuda.max_jobs
+    if max_jobs is not None and (
+        isinstance(max_jobs, bool)
+        or not isinstance(max_jobs, int)
+        or max_jobs <= 0
+    ):
+        raise ValueError(
+            "[image.cuda].max_jobs must be a positive integer or omitted"
+        )
+
+
+def _validate_mamba(mamba: MambaSpec | None) -> None:
+    """Validate the optional ``[image.mamba]`` table values."""
+    if mamba is None:
+        return
+    if not isinstance(mamba, MambaSpec):
+        raise ValueError("[image.mamba] must be a table")
+
+    packages = mamba.packages
+    if not isinstance(packages, tuple) or not packages:
+        raise ValueError(
+            "[image.mamba].packages must list at least one package requirement"
+        )
+    if any(
+        not isinstance(package, str)
+        or not package
+        or package.startswith("-")
+        or any(character.isspace() for character in package)
+        for package in packages
+    ):
+        raise ValueError(
+            "[image.mamba].packages must be package requirements without pip "
+            "options or whitespace"
+        )
+
+    if not isinstance(mamba.no_build_isolation, bool):
+        raise ValueError("[image.mamba].no_build_isolation must be true or false")
+
+
 def validate_image_config(config: ImageConfig) -> None:
     """Validate every field of a typed :class:`ImageConfig`.
 
@@ -475,66 +550,70 @@ def validate_image_config(config: ImageConfig) -> None:
     ):
         raise ValueError("[image].exclude must be a list of non-empty patterns")
 
-    cuda_version = config.cuda_version
-    if cuda_version is not None and (
-        not isinstance(cuda_version, str)
-        or not _CUDA_VERSION.fullmatch(cuda_version)
-    ):
-        raise ValueError(
-            "[image].cuda_version must look like '12.4' or be omitted"
-        )
-    cuda_home = config.cuda_home
-    if (
-        not isinstance(cuda_home, str)
-        or not cuda_home
-        or not cuda_home.startswith("/")
-        or "$" in cuda_home
-        or any(character.isspace() for character in cuda_home)
-    ):
-        raise ValueError(
-            "[image].cuda_home must be an absolute container path without "
-            "'$' or whitespace"
-        )
-    cuda_architectures = config.cuda_architectures
-    if not isinstance(cuda_architectures, tuple) or any(
-        not isinstance(architecture, str)
-        or not architecture
-        or not _CUDA_ARCHITECTURE.fullmatch(architecture)
-        for architecture in cuda_architectures
-    ):
-        raise ValueError(
-            "[image].cuda_architectures must be a list of architecture names "
-            "such as '8.6', '9.0a', or '10.0+PTX'"
-        )
-    cuda_max_jobs = config.cuda_max_jobs
-    if cuda_max_jobs is not None and (
-        isinstance(cuda_max_jobs, bool)
-        or not isinstance(cuda_max_jobs, int)
-        or cuda_max_jobs <= 0
-    ):
-        raise ValueError("[image].cuda_max_jobs must be a positive integer or omitted")
-    mamba_packages = config.mamba_packages
-    if not isinstance(mamba_packages, tuple) or any(
-        not isinstance(package, str)
-        or not package
-        or package.startswith("-")
-        or any(character.isspace() for character in package)
-        for package in mamba_packages
-    ):
-        raise ValueError(
-            "[image].mamba_packages must be a list of package requirements "
-            "without pip options or whitespace"
-        )
-    if not isinstance(config.mamba_no_build_isolation, bool):
-        raise ValueError("[image].mamba_no_build_isolation must be true or false")
-    if not config.mamba_no_build_isolation and not mamba_packages:
-        raise ValueError(
-            "[image].mamba_no_build_isolation requires [image].mamba_packages; "
-            "set mamba packages or leave the isolation default in place"
-        )
+    _validate_cuda(config.cuda)
+    _validate_mamba(config.mamba)
 
     _string_table(config.env, name="env")
     _string_table(config.labels, name="labels")
+
+
+def _nested_section(raw: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """Return one optional ``[image.<name>]`` table."""
+    if name not in raw:
+        return None
+    table = raw[name]
+    if not isinstance(table, dict):
+        raise ValueError(f"[image.{name}] must be a table")
+    return table
+
+
+def _cuda_from_section(raw: dict[str, Any]) -> CudaSpec | None:
+    """Build the optional ``[image.cuda]`` table."""
+    table = _nested_section(raw, "cuda")
+    if table is None:
+        return None
+    known = {f.name for f in dataclasses.fields(CudaSpec)}
+    unknown = sorted(set(table) - known)
+    if unknown:
+        raise ValueError(f"Unknown keys in [image.cuda]: {unknown}")
+
+    architectures = table.get("architectures", [])
+    if not isinstance(architectures, list) or any(
+        not isinstance(architecture, str) or not architecture
+        for architecture in architectures
+    ):
+        raise ValueError(
+            "[image.cuda].architectures must be a list of architecture names"
+        )
+    return CudaSpec(
+        version=table.get("version"),
+        home=table.get("home", DEFAULT_CUDA_HOME),
+        architectures=tuple(architectures),
+        max_jobs=table.get("max_jobs"),
+    )
+
+
+def _mamba_from_section(raw: dict[str, Any]) -> MambaSpec | None:
+    """Build the optional ``[image.mamba]`` table."""
+    table = _nested_section(raw, "mamba")
+    if table is None:
+        return None
+    known = {f.name for f in dataclasses.fields(MambaSpec)}
+    unknown = sorted(set(table) - known)
+    if unknown:
+        raise ValueError(f"Unknown keys in [image.mamba]: {unknown}")
+
+    packages = table.get("packages", [])
+    if not isinstance(packages, list) or any(
+        not isinstance(package, str) or not package for package in packages
+    ):
+        raise ValueError(
+            "[image.mamba].packages must be a list of package requirements"
+        )
+    return MambaSpec(
+        packages=tuple(packages),
+        no_build_isolation=table.get("no_build_isolation", True),
+    )
 
 
 def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
@@ -564,23 +643,8 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
     ):
         raise ValueError("[image].exclude must be a list of non-empty patterns")
 
-    cuda_architectures = raw.get("cuda_architectures", [])
-    if not isinstance(cuda_architectures, list) or any(
-        not isinstance(architecture, str) or not architecture
-        for architecture in cuda_architectures
-    ):
-        raise ValueError(
-            "[image].cuda_architectures must be a list of architecture names"
-        )
-
-    mamba_packages = raw.get("mamba_packages", [])
-    if not isinstance(mamba_packages, list) or any(
-        not isinstance(package, str) or not package
-        for package in mamba_packages
-    ):
-        raise ValueError(
-            "[image].mamba_packages must be a list of package requirements"
-        )
+    cuda = _cuda_from_section(raw)
+    mamba = _mamba_from_section(raw)
 
     config = ImageConfig(
         base_image=raw.get("base_image"),
@@ -591,12 +655,8 @@ def image_config_from_section(raw: dict[str, Any]) -> ImageConfig:
         apt_packages=tuple(apt_packages),
         requirements=raw.get("requirements"),
         exclude=tuple(exclude),
-        cuda_version=raw.get("cuda_version"),
-        cuda_home=raw.get("cuda_home", DEFAULT_CUDA_HOME),
-        cuda_architectures=tuple(cuda_architectures),
-        cuda_max_jobs=raw.get("cuda_max_jobs"),
-        mamba_packages=tuple(mamba_packages),
-        mamba_no_build_isolation=raw.get("mamba_no_build_isolation", True),
+        cuda=cuda,
+        mamba=mamba,
         env=raw.get("env", {}),
         labels=raw.get("labels", {}),
     )

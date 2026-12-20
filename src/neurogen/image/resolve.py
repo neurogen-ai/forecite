@@ -29,12 +29,10 @@ from neurogen.image.build import build_local_dependency_wheels
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
-    DEFAULT_CUDA_HOME,
     CudaSpec,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
-    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
@@ -351,19 +349,16 @@ def resolve_image_plan(
     if config.torch_version is not None:
         torch = TorchSpec(config.torch_version, config.torch_index_url)
 
-    mamba_requested = bool(config.mamba_packages)
-    cuda_requested = (
-        mamba_requested
-        or config.cuda_version is not None
-        or config.cuda_home != DEFAULT_CUDA_HOME
-        or bool(config.cuda_architectures)
-        or config.cuda_max_jobs is not None
-    )
+    mamba = config.mamba
+    mamba_requested = mamba is not None
+    cuda = config.cuda
+    if mamba_requested and cuda is None:
+        cuda = CudaSpec()
     if mamba_requested and torch is not None:
         torch_accelerator = accelerator(torch)
         if not torch_accelerator.startswith("cu"):
             raise ValueError(
-                "[image].mamba_packages requires a CUDA torch build; the "
+                "[image.mamba].packages requires a CUDA torch build; the "
                 f"configured torch pin {torch.version!r} uses accelerator "
                 f"{torch_accelerator!r}. Set a CUDA [image].torch_version and "
                 "[image].torch_index_url."
@@ -381,24 +376,6 @@ def resolve_image_plan(
                     "requirements."
                 )
 
-    cuda = (
-        CudaSpec(
-            version=config.cuda_version,
-            home=config.cuda_home,
-            architectures=tuple(config.cuda_architectures),
-            max_jobs=config.cuda_max_jobs,
-        )
-        if cuda_requested
-        else None
-    )
-    mamba = (
-        MambaSpec(
-            packages=tuple(config.mamba_packages),
-            no_build_isolation=config.mamba_no_build_isolation,
-        )
-        if mamba_requested
-        else None
-    )
     apt_packages = tuple(config.apt_packages)
     if mamba_requested:
         apt_packages = tuple(

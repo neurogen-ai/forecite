@@ -23,7 +23,6 @@ from neurogen.image import resolve as resolve_mod
 from neurogen.image.context import CONTEXT_DIR, write_image_context
 from neurogen.image.dockerfile import render_dockerfile
 from neurogen.image.plan import (
-    DEFAULT_CUDA_HOME,
     DEFAULT_PLATFORM,
     FRAMEWORK_VERSION_ENV,
     IMAGE_FORMAT,
@@ -52,10 +51,6 @@ from neurogen.image.resolve import resolve_image_plan
 from neurogen.image.source import ProjectSnapshot
 from neurogen.project import Project
 
-CONFIG_EXAMPLE = (
-    Path(__file__).resolve().parents[2] / "config" / "config.example.toml"
-)
-
 MINIMAL = {"base_image": "python:3.12-slim", "python_version": "3.12"}
 
 FULL = {
@@ -67,12 +62,16 @@ FULL = {
     "apt_packages": ["ffmpeg", "git"],
     "requirements": "requirements.txt",
     "exclude": ["data", "*.csv"],
-    "cuda_version": "12.4",
-    "cuda_home": "/usr/local/cuda-12.4",
-    "cuda_architectures": ["8.6", "10.0+PTX"],
-    "cuda_max_jobs": 4,
-    "mamba_packages": ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"],
-    "mamba_no_build_isolation": True,
+    "cuda": {
+        "version": "12.4",
+        "home": "/usr/local/cuda-12.4",
+        "architectures": ["8.6", "10.0+PTX"],
+        "max_jobs": 4,
+    },
+    "mamba": {
+        "packages": ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"],
+        "no_build_isolation": True,
+    },
     "env": {"NEUROGEN_DEBUG": "0"},
     "labels": {"org.opencontainers.image.title": "demo"},
 }
@@ -99,12 +98,8 @@ class TestImageConfig:
         assert config.apt_packages == ()
         assert config.requirements is None
         assert config.exclude == ()
-        assert config.cuda_version is None
-        assert config.cuda_home == DEFAULT_CUDA_HOME
-        assert config.cuda_architectures == ()
-        assert config.cuda_max_jobs is None
-        assert config.mamba_packages == ()
-        assert config.mamba_no_build_isolation is True
+        assert config.cuda is None
+        assert config.mamba is None
         assert config.env == {}
         assert config.labels == {}
 
@@ -120,18 +115,37 @@ class TestImageConfig:
             apt_packages=("ffmpeg", "git"),
             requirements="requirements.txt",
             exclude=("data", "*.csv"),
-            cuda_version="12.4",
-            cuda_home="/usr/local/cuda-12.4",
-            cuda_architectures=("8.6", "10.0+PTX"),
-            cuda_max_jobs=4,
-            mamba_packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
-            mamba_no_build_isolation=True,
+            cuda=CudaSpec(
+                version="12.4",
+                home="/usr/local/cuda-12.4",
+                architectures=("8.6", "10.0+PTX"),
+                max_jobs=4,
+            ),
+            mamba=MambaSpec(
+                packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+                no_build_isolation=True,
+            ),
             env={"NEUROGEN_DEBUG": "0"},
             labels={"org.opencontainers.image.title": "demo"},
         )
 
-    def test_the_example_config_image_section_is_accepted(self) -> None:
-        document = tomllib.loads(CONFIG_EXAMPLE.read_text(encoding="utf-8"))
+    def test_a_nested_toml_section_is_accepted(self) -> None:
+        document = tomllib.loads(
+            '[image]\n'
+            'base_image = "python:3.12-slim"\n'
+            'python_version = "3.12"\n'
+            'torch_version = "2.6.0+cu124"\n'
+            'torch_index_url = "https://download.pytorch.org/whl/cu124"\n'
+            '[image.cuda]\n'
+            'version = "12.4"\n'
+            'home = "/usr/local/cuda-12.4"\n'
+            'architectures = ["8.6", "10.0+PTX"]\n'
+            'max_jobs = 4\n'
+            '[image.mamba]\n'
+            'packages = ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"]\n'
+            '[image.labels]\n'
+            '"org.opencontainers.image.source" = "https://x.invalid"\n'
+        )
 
         config = image_config_from_section(document["image"])
 
@@ -140,9 +154,38 @@ class TestImageConfig:
         assert config.platform == DEFAULT_PLATFORM
         assert config.torch_version == "2.6.0+cu124"
         assert config.torch_index_url == "https://download.pytorch.org/whl/cu124"
-        assert config.apt_packages == ("git",)
+        assert config.apt_packages == ()
         assert config.requirements is None
-        assert "org.opencontainers.image.source" in config.labels
+        assert config.cuda == CudaSpec(
+            version="12.4",
+            home="/usr/local/cuda-12.4",
+            architectures=("8.6", "10.0+PTX"),
+            max_jobs=4,
+        )
+        assert config.mamba == MambaSpec(
+            packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+        )
+        assert config.labels == {
+            "org.opencontainers.image.source": "https://x.invalid"
+        }
+
+    def test_cuda_table_defaults_are_applied(self) -> None:
+        config = image_config_from_section(
+            {**MINIMAL, "cuda": {"version": "12.4"}}
+        )
+
+        assert config.cuda == CudaSpec(version="12.4")
+
+    def test_mamba_table_defaults_to_no_build_isolation(self) -> None:
+        config = image_config_from_section(
+            {
+                **MINIMAL,
+                "mamba": {"packages": ["mamba-ssm==2.2.4"]},
+            }
+        )
+
+        assert config.mamba == MambaSpec(packages=("mamba-ssm==2.2.4",))
+        assert config.mamba.no_build_isolation is True
 
     def test_a_quoted_dotted_label_key_is_one_key(self) -> None:
         document = tomllib.loads(
@@ -295,104 +338,129 @@ class TestImageConfig:
                 id="empty-env-key",
             ),
             pytest.param(
-                {"cuda_version": "12"},
-                r"\[image\].cuda_version",
+                {"cuda": "NOPE"},
+                r"\[image\.cuda\] must be a table",
+                id="cuda-not-a-table",
+            ),
+            pytest.param(
+                {"mamba": "NOPE"},
+                r"\[image\.mamba\] must be a table",
+                id="mamba-not-a-table",
+            ),
+            pytest.param(
+                {"cuda": {"bogus": 1}},
+                r"Unknown keys in \[image\.cuda\]",
+                id="cuda-unknown-key",
+            ),
+            pytest.param(
+                {"mamba": {"bogus": 1}},
+                r"Unknown keys in \[image\.mamba\]",
+                id="mamba-unknown-key",
+            ),
+            pytest.param(
+                {"cuda": {"version": "12"}},
+                r"\[image\.cuda\]\.version",
                 id="cuda-version-major-only",
             ),
             pytest.param(
-                {"cuda_version": 12.4},
-                r"\[image\].cuda_version",
+                {"cuda": {"version": 12.4}},
+                r"\[image\.cuda\]\.version",
                 id="cuda-version-not-a-string",
             ),
             pytest.param(
-                {"cuda_home": "usr/local/cuda"},
-                r"\[image\].cuda_home",
+                {"cuda": {"home": "usr/local/cuda"}},
+                r"\[image\.cuda\]\.home",
                 id="cuda-home-relative",
             ),
             pytest.param(
-                {"cuda_home": ""},
-                r"\[image\].cuda_home",
+                {"cuda": {"home": ""}},
+                r"\[image\.cuda\]\.home",
                 id="cuda-home-empty",
             ),
             pytest.param(
-                {"cuda_home": "/opt/$CUDA"},
-                r"\[image\].cuda_home",
+                {"cuda": {"home": "/opt/$CUDA"}},
+                r"\[image\.cuda\]\.home",
                 id="cuda-home-dollar",
             ),
             pytest.param(
-                {"cuda_home": "/opt/cuda home"},
-                r"\[image\].cuda_home",
+                {"cuda": {"home": "/opt/cuda home"}},
+                r"\[image\.cuda\]\.home",
                 id="cuda-home-whitespace",
             ),
             pytest.param(
-                {"cuda_architectures": "8.6"},
-                r"\[image\].cuda_architectures",
+                {"cuda": {"architectures": "8.6"}},
+                r"\[image\.cuda\]\.architectures",
                 id="cuda-architectures-not-a-list",
             ),
             pytest.param(
-                {"cuda_architectures": ["8.6", 9.0]},
-                r"\[image\].cuda_architectures",
+                {"cuda": {"architectures": ["8.6", 9.0]}},
+                r"\[image\.cuda\]\.architectures",
                 id="cuda-architectures-non-string",
             ),
             pytest.param(
-                {"cuda_architectures": [""]},
-                r"\[image\].cuda_architectures",
+                {"cuda": {"architectures": [""]}},
+                r"\[image\.cuda\]\.architectures",
                 id="cuda-architectures-empty",
             ),
             pytest.param(
-                {"cuda_architectures": ["8.6; rm -rf /"]},
-                r"\[image\].cuda_architectures",
+                {"cuda": {"architectures": ["8.6; rm -rf /"]}},
+                r"\[image\.cuda\]\.architectures",
                 id="cuda-architectures-invalid",
             ),
             pytest.param(
-                {"cuda_max_jobs": 0},
-                r"\[image\].cuda_max_jobs",
+                {"cuda": {"max_jobs": 0}},
+                r"\[image\.cuda\]\.max_jobs",
                 id="cuda-max-jobs-zero",
             ),
             pytest.param(
-                {"cuda_max_jobs": "4"},
-                r"\[image\].cuda_max_jobs",
+                {"cuda": {"max_jobs": "4"}},
+                r"\[image\.cuda\]\.max_jobs",
                 id="cuda-max-jobs-not-an-int",
             ),
             pytest.param(
-                {"cuda_max_jobs": True},
-                r"\[image\].cuda_max_jobs",
+                {"cuda": {"max_jobs": True}},
+                r"\[image\.cuda\]\.max_jobs",
                 id="cuda-max-jobs-bool",
             ),
             pytest.param(
-                {"mamba_packages": "mamba-ssm==2.2.4"},
-                r"\[image\].mamba_packages",
+                {"mamba": {"packages": "mamba-ssm==2.2.4"}},
+                r"\[image\.mamba\]\.packages",
                 id="mamba-packages-not-a-list",
             ),
             pytest.param(
-                {"mamba_packages": ["mamba-ssm==2.2.4", 1]},
-                r"\[image\].mamba_packages",
+                {"mamba": {"packages": ["mamba-ssm==2.2.4", 1]}},
+                r"\[image\.mamba\]\.packages",
                 id="mamba-packages-non-string",
             ),
             pytest.param(
-                {"mamba_packages": [""]},
-                r"\[image\].mamba_packages",
+                {"mamba": {"packages": []}},
+                r"\[image\.mamba\]\.packages must list at least one",
                 id="mamba-packages-empty",
             ),
             pytest.param(
-                {"mamba_packages": ["--no-deps"]},
-                r"\[image\].mamba_packages",
+                {"mamba": {"packages": [""]}},
+                r"\[image\.mamba\]\.packages",
+                id="mamba-packages-blank",
+            ),
+            pytest.param(
+                {"mamba": {"packages": ["--no-deps"]}},
+                r"\[image\.mamba\]\.packages",
                 id="mamba-packages-option-line",
             ),
             pytest.param(
-                {"mamba_packages": ["mamba-ssm == 2.2.4"]},
-                r"\[image\].mamba_packages",
+                {"mamba": {"packages": ["mamba-ssm == 2.2.4"]}},
+                r"\[image\.mamba\]\.packages",
                 id="mamba-packages-whitespace",
             ),
             pytest.param(
-                {"mamba_no_build_isolation": 1},
-                r"\[image\].mamba_no_build_isolation",
+                {
+                    "mamba": {
+                        "packages": ["mamba-ssm==2.2.4"],
+                        "no_build_isolation": 1,
+                    }
+                },
+                r"\[image\.mamba\]\.no_build_isolation",
                 id="mamba-no-build-isolation-not-bool",
-            ),
-            pytest.param(
-                {"mamba_no_build_isolation": False},
-                r"\[image\].mamba_no_build_isolation.*mamba_packages",
-                id="mamba-no-build-isolation-without-packages",
             ),
         ],
     )
@@ -410,6 +478,15 @@ class TestImageConfig:
 
         with pytest.raises(ValueError, match="quoted"):
             image_config_from_section({**MINIMAL, name: dotted})
+
+    def test_flat_cuda_and_mamba_keys_are_rejected(self) -> None:
+        for key, value in (
+            ("cuda_version", "12.4"),
+            ("cuda_home", "/usr/local/cuda"),
+            ("mamba_packages", ["mamba-ssm==2.2.4"]),
+        ):
+            with pytest.raises(ValueError, match=r"Unknown keys in \[image\]"):
+                image_config_from_section({**MINIMAL, key: value})
 
     def test_missing_keys_are_rejected(self) -> None:
         with pytest.raises(ValueError, match=r"\[image\].base_image"):
@@ -448,12 +525,16 @@ class TestImageConfig:
             torch_index_url="https://download.pytorch.org/whl/cu124",
             apt_packages=("ffmpeg",),
             requirements="requirements.txt",
-            cuda_version="12.4",
-            cuda_home="/usr/local/cuda-12.4",
-            cuda_architectures=("8.6",),
-            cuda_max_jobs=4,
-            mamba_packages=("mamba-ssm==2.2.4",),
-            mamba_no_build_isolation=True,
+            cuda=CudaSpec(
+                version="12.4",
+                home="/usr/local/cuda-12.4",
+                architectures=("8.6",),
+                max_jobs=4,
+            ),
+            mamba=MambaSpec(
+                packages=("mamba-ssm==2.2.4",),
+                no_build_isolation=True,
+            ),
             env={"NEUROGEN_DEBUG": "0"},
             labels={"org.opencontainers.image.title": "demo"},
         )
@@ -472,8 +553,12 @@ class TestImageConfig:
         assert overridden.python_version == "3.11"
         assert overridden.base_image.startswith("nvidia/cuda")
         assert overridden.torch_version is None
-        assert overridden.cuda_version == "12.4"
-        assert overridden.cuda_home == "/usr/local/cuda-12.4"
+        assert overridden.cuda == CudaSpec(
+            version="12.4",
+            home="/usr/local/cuda-12.4",
+            architectures=("8.6",),
+            max_jobs=4,
+        )
         assert overridden.env == {"NEUROGEN_DEBUG": "0", "EXTRA": "1"}
 
     def test_image_config_is_frozen(self) -> None:
@@ -1251,13 +1336,17 @@ class TestResolver:
                 torch_version="2.6.0+cu124",
                 torch_index_url="https://download.pytorch.org/whl/cu124",
                 apt_packages=("git",),
-                cuda_version="12.4",
-                cuda_home="/usr/local/cuda-12.4",
-                cuda_architectures=("8.6", "10.0+PTX"),
-                cuda_max_jobs=4,
-                mamba_packages=(
-                    "causal-conv1d==1.4.0",
-                    "mamba-ssm==2.2.4",
+                cuda=CudaSpec(
+                    version="12.4",
+                    home="/usr/local/cuda-12.4",
+                    architectures=("8.6", "10.0+PTX"),
+                    max_jobs=4,
+                ),
+                mamba=MambaSpec(
+                    packages=(
+                        "causal-conv1d==1.4.0",
+                        "mamba-ssm==2.2.4",
+                    ),
                 ),
             ),
             project=project,
@@ -1291,8 +1380,10 @@ class TestResolver:
             _config(
                 torch_version="2.6.0+cu124",
                 torch_index_url="https://download.pytorch.org/whl/cu124",
-                mamba_packages=("mamba-ssm==2.2.4",),
-                mamba_no_build_isolation=False,
+                mamba=MambaSpec(
+                    packages=("mamba-ssm==2.2.4",),
+                    no_build_isolation=False,
+                ),
             ),
             project=project,
             work_dir=tmp_path / "work",
@@ -1303,6 +1394,28 @@ class TestResolver:
             no_build_isolation=False,
         )
 
+    def test_mamba_only_config_uses_the_default_cuda_build_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = _demo_project(tmp_path)
+        _stub_local_dependencies(monkeypatch)
+        _stub_framework_pypi(monkeypatch)
+
+        plan = resolve_image_plan(
+            _config(
+                torch_version="2.6.0+cu124",
+                torch_index_url="https://download.pytorch.org/whl/cu124",
+                mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
+            ),
+            project=project,
+            work_dir=tmp_path / "work",
+        )
+
+        assert plan.cuda == CudaSpec()
+        assert plan.mamba == MambaSpec(packages=("mamba-ssm==2.2.4",))
+        dockerfile = render_dockerfile(plan)
+        assert 'ENV CUDA_HOME="/usr/local/cuda"' in dockerfile
+
     def test_non_default_cuda_home_requests_a_cuda_build_env(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1311,7 +1424,7 @@ class TestResolver:
         _stub_framework_pypi(monkeypatch)
 
         plan = resolve_image_plan(
-            _config(cuda_home="/opt/cuda"),
+            _config(cuda=CudaSpec(home="/opt/cuda")),
             project=project,
             work_dir=tmp_path / "work",
         )
@@ -1345,11 +1458,11 @@ class TestResolver:
         _stub_local_dependencies(monkeypatch)
         _stub_framework_pypi(monkeypatch)
 
-        with pytest.raises(ValueError, match=r"mamba_packages.*CUDA torch"):
+        with pytest.raises(ValueError, match=r"\[image\.mamba\]\.packages.*CUDA torch"):
             resolve_image_plan(
                 _config(
                     torch_version="2.6.0",
-                    mamba_packages=("mamba-ssm==2.2.4",),
+                    mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
                 ),
                 project=project,
                 work_dir=tmp_path / "work",
@@ -1362,12 +1475,12 @@ class TestResolver:
         _stub_local_dependencies(monkeypatch)
         _stub_framework_pypi(monkeypatch)
 
-        with pytest.raises(ValueError, match=r"mamba_packages.*rocm6.2"):
+        with pytest.raises(ValueError, match=r"\[image\.mamba\]\.packages.*rocm6.2"):
             resolve_image_plan(
                 _config(
                     torch_version="2.6.0+rocm6.2",
                     torch_index_url="https://download.pytorch.org/whl/rocm6.2",
-                    mamba_packages=("mamba-ssm==2.2.4",),
+                    mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
                 ),
                 project=project,
                 work_dir=tmp_path / "work",
@@ -1389,7 +1502,7 @@ class TestResolver:
                     torch_version="2.6.0+cu124",
                     torch_index_url="https://download.pytorch.org/whl/cu124",
                     requirements=requirements.name,
-                    mamba_packages=("mamba-ssm==2.2.4",),
+                    mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
                 ),
                 project=project,
                 work_dir=tmp_path / "work",
@@ -1411,7 +1524,7 @@ class TestResolver:
                     torch_version="2.6.0+cu124",
                     torch_index_url="https://download.pytorch.org/whl/cu124",
                     requirements=requirements.name,
-                    mamba_packages=("mamba-ssm==2.2.4",),
+                    mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
                 ),
                 project=project,
                 work_dir=tmp_path / "work",
@@ -1431,7 +1544,7 @@ class TestResolver:
                 _config(
                     torch_version="2.6.0+cu124",
                     torch_index_url="https://download.pytorch.org/whl/cu124",
-                    mamba_packages=("mamba-ssm==2.2.4",),
+                    mamba=MambaSpec(packages=("mamba-ssm==2.2.4",)),
                 ),
                 project=project,
                 work_dir=tmp_path / "work",
