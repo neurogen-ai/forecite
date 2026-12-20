@@ -18,6 +18,7 @@ from pathlib import Path
 from neurogen.image.plan import (
     IMAGE_FORMAT,
     ImagePlan,
+    cuda_build_env,
     image_env,
     image_labels,
     torch_pin,
@@ -28,7 +29,10 @@ from neurogen.project import PROJECT_ENV_VAR
 INSTALL_ORDER: tuple[str, ...] = (
     "base_image",
     "apt_packages",
+    "cuda_env",
     "torch",
+    "mamba_build",
+    "mamba",
     "requirements",
     "framework",
     "local_dependencies",
@@ -59,6 +63,15 @@ _PIP_CACHE_MOUNT = (
 #: The command prefix for every pip install layer.
 _PIP_RUN = f"RUN {_PIP_CACHE_MOUNT} pip install"
 
+#: Packages a source build of mamba-ssm/causal-conv1d needs when pip runs
+#: without build isolation and therefore cannot provision its own build env.
+_MAMBA_BUILD_PACKAGES: tuple[str, ...] = (
+    "ninja",
+    "packaging",
+    "wheel",
+    "setuptools",
+)
+
 #: Container directory each wheel is copied into before pip installs it.
 _WHEEL_DIR = "/root/wheels"
 #: Container path the requirements file is copied to.
@@ -82,6 +95,41 @@ def _quote(value: str) -> str:
         value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
     )
     return f'"{escaped}"'
+
+
+def _quote_expand(value: str) -> str:
+    """Return ``value`` as a quoted Dockerfile word that keeps ``$`` expansion.
+
+    CUDA build paths use ``$PATH`` and ``$LD_LIBRARY_PATH`` so the base image's
+    loader path is preserved. Ordinary user env values keep :func:`_quote`
+    because a literal dollar there is intentional.
+    """
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _cuda_env_instructions(plan: ImagePlan) -> list[str]:
+    """Return the build-time CUDA ``ENV`` lines for ``plan``."""
+    return [
+        f"ENV {key}={_quote_expand(value)}"
+        for key, value in cuda_build_env(plan).items()
+    ]
+
+
+def _mamba_instructions(plan: ImagePlan) -> list[str]:
+    """Return the native-build and mamba install lines for ``plan``."""
+    if plan.mamba is None:
+        return []
+    lines: list[str] = []
+    if plan.mamba.no_build_isolation:
+        packages = " ".join(
+            _quote(package) for package in _MAMBA_BUILD_PACKAGES
+        )
+        lines.append(f"{_PIP_RUN} {packages}")
+    packages = " ".join(_quote(package) for package in plan.mamba.packages)
+    options = " --no-build-isolation" if plan.mamba.no_build_isolation else ""
+    lines.append(f"{_PIP_RUN}{options} {packages}")
+    return lines
 
 
 def _wheel_instructions(wheel: Path, *, no_deps: bool) -> list[str]:
@@ -147,6 +195,8 @@ def render_dockerfile(plan: ImagePlan) -> str:
             f"{packages} && rm -rf /var/lib/apt/lists/*"
         )
 
+    lines.extend(_cuda_env_instructions(plan))
+
     if plan.torch is not None:
         pin = _quote(torch_pin(plan.torch))
         if plan.torch.index_url:
@@ -156,6 +206,8 @@ def render_dockerfile(plan: ImagePlan) -> str:
             )
         else:
             lines.append(f"{_PIP_RUN} {pin}")
+
+    lines.extend(_mamba_instructions(plan))
 
     if plan.requirements is not None:
         lines.append(
