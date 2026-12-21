@@ -711,9 +711,11 @@ every view keeps at least `min_unmasked` content positions unmasked. The module
 has no `n_views` or cross-view mode: a multi-view dataset owns the list of view
 configs and composes disjoint/asymmetric views by passing earlier masks as
 `disallowed`. Masking is post-cache: mask config never enters the IPC cache
-manifest, masked datasets reuse the base cache, and `max_len`, target, and
-padding stay unchanged. The attention mask is not modified; masked positions
-are input corruption, not padding.
+manifest, and `max_len`, target, and padding stay unchanged. A masking subclass
+reuses the base cache by overriding `TextSequenceDataset._cache_manifest` to
+fingerprint the base dataset class and exclude its post-cache mask fields. The
+attention mask is not modified; masked positions are input corruption, not
+padding.
 
 Columnar datasets share one IPC cache module. Each dataset writes one Arrow IPC
 file per column under `<cache_root>/hot/<name>/` (streamed with `sink_ipc`),

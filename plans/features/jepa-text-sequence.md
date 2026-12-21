@@ -112,10 +112,11 @@ Implementation rules:
 - `with_config` and `with_window` return `type(self)` and preserve `masking`.
 - The dataset reuses the base IPC cache. Masking is post-cache. Do not add mask
   fields to the cache manifest.
-- If the base cache manifest records the dataset class name and therefore
-  builds a separate cache for the subclass, override `cache_manifest` so the
-  JEPA dataset fingerprints the base `TextSequenceDataset` frame. Do not share a
-  cache across different source columns, filters, or row sets.
+- Override `_cache_manifest` to call `cache_manifest` with
+  `dataset_class=TextSequenceDataset.__name__` and extend
+  `exclude=CACHE_EXCLUDE | {"view_masking", ...}` for JEPA's post-cache mask
+  fields, so the subclass fingerprints the base `TextSequenceDataset` frame. Do
+  not share a cache across different source columns, filters, or row sets.
 
 ### Masking configuration
 
