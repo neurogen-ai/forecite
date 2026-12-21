@@ -30,14 +30,6 @@ multiclass tracker.
 - **Documentation**: `docs/apps.md`, `docs/data-pipeline.md`, and
   `docs/training.md` cover the op registry, scopes, staged cache, and multiclass
   tracker; the README, index, and design notes are updated.
-- **CUDA/mamba image export**: `neurogen image export` gains optional
-  `[image.cuda]` and `[image.mamba]` subtables, plus matching `--cuda-*` and
-  `--mamba-*` flags, without changing the original `[image]` keys. The
-  generated Dockerfile sets the CUDA build environment before torch and
-  installs mamba packages with `--no-build-isolation` by default. The tag
-  records the CUDA version and architecture slug, and the manifest records the
-  CUDA/mamba inputs. Mamba with a non-CUDA torch pin and explicit requirements
-  containing torch are rejected before any context is written.
 
 ### Breaking changes
 
