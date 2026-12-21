@@ -15,6 +15,8 @@ from __future__ import annotations
 import polars as pl
 
 from neurogen.config.numerics import NumericsConfig
+# Single-byte-level vocabulary: 256 byte ids plus BOS/EOS/PAD/<mask>.
+from neurogen.data.tokenisers import PAD_TOKEN_ID, VOCAB_SIZE
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
 
@@ -47,9 +49,6 @@ ID_COL = "id"
 
 # Truncation and padding for the tiny demo sequences.
 MAX_LEN = 8
-PAD_TOKEN_ID = 258
-# Single-byte-level vocabulary: 256 byte ids plus BOS/EOS/PAD.
-VOCAB_SIZE = 259
 
 # Binary logits: one score per example. The generated targets are already
 # float 0.0/1.0, so the dataset keeps the default cast formatter.

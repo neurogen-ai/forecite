@@ -29,6 +29,7 @@ from typer.testing import CliRunner
 import neurogen.cli as main
 from neurogen import __version__
 from neurogen.apps import deploy
+from neurogen.data.tokenisers import PAD_TOKEN_ID
 from neurogen.image import ProjectWheels
 from neurogen.project import (
     MARKER_NAME,
@@ -515,14 +516,14 @@ class TestGeneratedExamples:
                 split="train",
                 source=source,
                 max_len=8,
-                pad_token_id=258,
+                pad_token_id=PAD_TOKEN_ID,
             )
             val = local_dataset.MyTextScalarDataset.for_split(
                 loc="example",
                 split="val",
                 source=source,
                 max_len=8,
-                pad_token_id=258,
+                pad_token_id=PAD_TOKEN_ID,
             )
 
             assert train.config.name == "example_train"

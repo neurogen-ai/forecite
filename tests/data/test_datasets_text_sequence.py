@@ -31,9 +31,10 @@ from neurogen.data.datasets.text_sequence_dataset import (
     validate_special_token_dtype,
 )
 from neurogen.data.datasets.truncation import random_truncation_offset
+from neurogen.data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
 
-BOS_ID = 256
-EOS_ID = 257
+BOS_ID = BOS_TOKEN_ID
+EOS_ID = EOS_TOKEN_ID
 
 # UTF-8 test bytes: a = 97; é = C3 A9 = 195,169; € = E2 82 AC = 226,130,172;
 # 𐍈 = F0 90 8D 88 = 240,144,141,136.

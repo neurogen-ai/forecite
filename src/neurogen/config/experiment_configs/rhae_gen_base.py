@@ -17,6 +17,8 @@ from __future__ import annotations
 import polars as pl
 
 from neurogen.config.numerics import NumericsConfig
+# Matches the builtin single-byte tokenizer: 256 byte ids plus BOS/EOS/PAD/<mask>.
+from neurogen.data.tokenisers import PAD_TOKEN_ID, VOCAB_SIZE
 from neurogen.models.rhae_gen_base import RHAEGenBaseConfig
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
@@ -41,9 +43,6 @@ OFFSET = 4
 X_COLS = ["text_bytes"]
 META_COLS = []
 MAX_LEN = 256
-# Matches the builtin single-byte tokenizer: 256 byte ids plus BOS/EOS/PAD.
-PAD_TOKEN_ID = 258
-VOCAB_SIZE = 259
 
 # Integer batch sizes, or "auto" to probe the largest that fits at
 # run start. Auto resolves before the DataLoader is built.

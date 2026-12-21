@@ -6,8 +6,9 @@ Covers ``data.tokenisers.ref`` (reference parsing), ``data.tokenisers.cache``
 the local single-byte tokenizer contract.
 
 The byte-level layout is load-bearing: ``model.cfg.vocab_size``/``pad_id`` and
-the cross-entropy ``ignore_index`` are set against ``259``/``258``, so these
-tests pin the id == byte invariant and the fast-tokenizer round trip.
+the cross-entropy ``ignore_index`` are set against ``260``/``258``, so these
+tests pin the id == byte invariant, the mask token and the fast-tokenizer
+round trip.
 
 Torch-free, no network: Hub loads are replaced and the cache root always points
 inside ``tmp_path``.
@@ -21,9 +22,11 @@ from unittest.mock import patch
 import pytest
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
+from neurogen.data.datasets.text_sequence_dataset import _build_bytes_per_token
 from neurogen.data.tokenisers import (
     BOS_TOKEN_ID,
     EOS_TOKEN_ID,
+    MASK_TOKEN_ID,
     PAD_TOKEN_ID,
     TOKENIZER_NAME,
     VOCAB_SIZE,
@@ -224,10 +227,17 @@ class TestTokeniserDiskCache:
 
 class TestSingleByteTokeniser:
     def test_layout_constants(self, tokenizer: PreTrainedTokenizerFast) -> None:
-        assert len(tokenizer) == VOCAB_SIZE == 259
+        assert len(tokenizer) == VOCAB_SIZE == 260
         assert tokenizer.bos_token_id == BOS_TOKEN_ID == 256
         assert tokenizer.eos_token_id == EOS_TOKEN_ID == 257
         assert tokenizer.pad_token_id == PAD_TOKEN_ID == 258
+        assert tokenizer.mask_token_id == MASK_TOKEN_ID == 259
+        assert tokenizer.all_special_ids == [
+            BOS_TOKEN_ID,
+            EOS_TOKEN_ID,
+            PAD_TOKEN_ID,
+            MASK_TOKEN_ID,
+        ]
         assert tokenizer.is_fast
 
     def test_bytes_to_unicode_matches_canonical_gpt2(self) -> None:
@@ -328,6 +338,23 @@ class TestSingleByteTokeniser:
         ]
         assert encoded["attention_mask"][0] == [1, 0, 0, 0, 0]
 
+    def test_mask_token_roundtrip(self, tokenizer: PreTrainedTokenizerFast) -> None:
+        ids = tokenizer("<mask>", add_special_tokens=False)["input_ids"]
+        assert ids == [MASK_TOKEN_ID]
+        assert tokenizer.convert_tokens_to_ids("<mask>") == MASK_TOKEN_ID
+        assert tokenizer.convert_ids_to_tokens(MASK_TOKEN_ID) == "<mask>"
+        assert tokenizer.decode([MASK_TOKEN_ID], skip_special_tokens=False) == "<mask>"
+        assert tokenizer.decode([MASK_TOKEN_ID], skip_special_tokens=True) == ""
+
+    def test_byte_table_zeroes_mask_id(
+        self, tokenizer: PreTrainedTokenizerFast
+    ) -> None:
+        table = _build_bytes_per_token(tokenizer, byte_level=True)
+        assert len(table) >= VOCAB_SIZE
+        assert table[MASK_TOKEN_ID] == 0
+        for special_id in tokenizer.all_special_ids:
+            assert table[special_id] == 0
+
     def test_save_and_reload_from_disk(
         self, tokenizer: PreTrainedTokenizerFast, tmp_path: Path
     ) -> None:
@@ -338,6 +365,8 @@ class TestSingleByteTokeniser:
         assert reloaded.is_fast
         assert len(reloaded) == VOCAB_SIZE
         assert reloaded.pad_token_id == PAD_TOKEN_ID
+        assert reloaded.mask_token_id == MASK_TOKEN_ID
+        assert MASK_TOKEN_ID in reloaded.all_special_ids
 
         text = "héllo ✓"
         ids = reloaded(text)["input_ids"]

@@ -30,9 +30,10 @@ from neurogen.data.formaters.scalar import (
     cast_scalar_target,
 )
 from neurogen.data.sources.local import LocalDataSource
+from neurogen.data.tokenisers import BOS_TOKEN_ID, EOS_TOKEN_ID
 
-BOS_ID = 256
-EOS_ID = 257
+BOS_ID = BOS_TOKEN_ID
+EOS_ID = EOS_TOKEN_ID
 
 
 class _SourceStub:

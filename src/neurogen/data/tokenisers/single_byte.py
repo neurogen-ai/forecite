@@ -1,8 +1,9 @@
 """Locally built single-byte tokenizer (Rust ``tokenizers`` backend).
 
 Token ids ``0..255`` are the raw UTF-8 byte values, so the vocabulary is exact
-and OOV-free; ``256``/``257``/``258`` are BOS/EOS/PAD. Encoding runs in Rust
-through :class:`~transformers.PreTrainedTokenizerFast`.
+and OOV-free; ``256``/``257``/``258`` are BOS/EOS/PAD and ``259`` is the mask
+token used by masked-language-model objectives. Encoding runs in Rust through
+:class:`~transformers.PreTrainedTokenizerFast`.
 
 Decoding follows ByT5's byte tokenizer: ordinary tokens are translated back to
 their byte values, the whole sequence is joined into one byte string, and only
@@ -32,7 +33,9 @@ PAD_TOKEN = "<pad>"
 BOS_TOKEN_ID = 256
 EOS_TOKEN_ID = 257
 PAD_TOKEN_ID = 258
-VOCAB_SIZE = 259
+MASK_TOKEN = "<mask>"
+MASK_TOKEN_ID = 259
+VOCAB_SIZE = 260
 TOKENIZER_NAME = "single_byte"
 
 
@@ -151,13 +154,18 @@ def build_single_byte_tokenizer() -> SingleByteTokenizer:
     vocab[BOS_TOKEN] = BOS_TOKEN_ID
     vocab[EOS_TOKEN] = EOS_TOKEN_ID
     vocab[PAD_TOKEN] = PAD_TOKEN_ID
+    vocab[MASK_TOKEN] = MASK_TOKEN_ID
 
     backend = Tokenizer(models.BPE(vocab=vocab, merges=[], unk_token=PAD_TOKEN))
     backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     backend.decoder = decoders.ByteLevel()
     backend.post_processor = processors.TemplateProcessing(
         single=f"{BOS_TOKEN} $A {EOS_TOKEN}",
-        special_tokens=[(BOS_TOKEN, BOS_TOKEN_ID), (EOS_TOKEN, EOS_TOKEN_ID)],
+        special_tokens=[
+            (BOS_TOKEN, BOS_TOKEN_ID),
+            (EOS_TOKEN, EOS_TOKEN_ID),
+            (MASK_TOKEN, MASK_TOKEN_ID),
+        ],
     )
 
     return SingleByteTokenizer(
@@ -165,6 +173,7 @@ def build_single_byte_tokenizer() -> SingleByteTokenizer:
         bos_token=BOS_TOKEN,
         eos_token=EOS_TOKEN,
         pad_token=PAD_TOKEN,
+        mask_token=MASK_TOKEN,
         unk_token=PAD_TOKEN,
         clean_up_tokenization_spaces=False,
     )

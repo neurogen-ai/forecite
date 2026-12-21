@@ -7,7 +7,7 @@ helpers of :mod:`neurogen.training.tracking.text_showcase` it renders with.
 The strategy is built for real from a ``StrategyConfig`` over a stub model, a
 fixed-value loss, and a recording tracker; the tokenizer is the offline
 byte-level builtin, so ``_decode`` produces real text (id 66 -> ``"B"``) and
-the special ids (BOS 256, EOS 257, PAD 258) are the real ones.
+the special ids (BOS/EOS/PAD constants, no mask) are the real ones.
 """
 
 from __future__ import annotations
@@ -25,7 +25,13 @@ import torch.nn.functional as F
 import neurogen.training.strategies.base  # noqa: F401 — breaks circular import
 import neurogen.training.strategies.text_sequence as text_sequence_module
 from neurogen.data.datasets.types import TextSequenceBatch
-from neurogen.data.tokenisers import load_tokenizer
+from neurogen.data.tokenisers import (
+    BOS_TOKEN_ID,
+    EOS_TOKEN_ID,
+    PAD_TOKEN_ID,
+    VOCAB_SIZE,
+    load_tokenizer,
+)
 from neurogen.training.engine import Engine
 from neurogen.training.optimizers.specs import AdamWSpec
 from neurogen.training.schedulers import WarmupCosineSpec
@@ -43,8 +49,8 @@ from neurogen.training.tracking.text_showcase import (
     sanitize_text,
 )
 
-VOCAB = 259  # byte-level builtin: 256 bytes + BOS/EOS/PAD
-BOS_ID, EOS_ID, PAD_ID = 256, 257, 258
+VOCAB = VOCAB_SIZE  # byte-level builtin: 256 bytes + BOS/EOS/PAD/<mask>
+BOS_ID, EOS_ID, PAD_ID = BOS_TOKEN_ID, EOS_TOKEN_ID, PAD_TOKEN_ID
 TOKENIZER = load_tokenizer("builtin:single_byte")
 
 
