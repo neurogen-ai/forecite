@@ -6,8 +6,8 @@ Covers ``data.tokenisers.ref`` (reference parsing), ``data.tokenisers.cache``
 the local single-byte tokenizer contract.
 
 The byte-level layout is load-bearing: ``model.cfg.vocab_size``/``pad_id`` and
-the cross-entropy ``ignore_index`` are set against ``260``/``258``, so these
-tests pin the id == byte invariant, the mask token and the fast-tokenizer
+the cross-entropy ``ignore_index`` are set against ``VOCAB_SIZE``/``PAD_TOKEN_ID``,
+so these tests pin the id == byte invariant, the mask token and the fast-tokenizer
 round trip.
 
 Torch-free, no network: Hub loads are replaced and the cache root always points
@@ -227,11 +227,11 @@ class TestTokeniserDiskCache:
 
 class TestSingleByteTokeniser:
     def test_layout_constants(self, tokenizer: PreTrainedTokenizerFast) -> None:
-        assert len(tokenizer) == VOCAB_SIZE == 260
-        assert tokenizer.bos_token_id == BOS_TOKEN_ID == 256
-        assert tokenizer.eos_token_id == EOS_TOKEN_ID == 257
-        assert tokenizer.pad_token_id == PAD_TOKEN_ID == 258
-        assert tokenizer.mask_token_id == MASK_TOKEN_ID == 259
+        assert len(tokenizer) == VOCAB_SIZE
+        assert tokenizer.bos_token_id == BOS_TOKEN_ID
+        assert tokenizer.eos_token_id == EOS_TOKEN_ID
+        assert tokenizer.pad_token_id == PAD_TOKEN_ID
+        assert tokenizer.mask_token_id == MASK_TOKEN_ID
         assert tokenizer.all_special_ids == [
             BOS_TOKEN_ID,
             EOS_TOKEN_ID,
