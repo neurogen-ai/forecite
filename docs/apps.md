@@ -135,6 +135,13 @@ A bare tokeniser or embedder name defaults to the `hf:` scheme, except the
 builtin tokeniser aliases (`single_byte`, `single-byte`), which resolve to
 `builtin:`.
 
+The builtin `single_byte` layout is ids `0..255` for bytes, `256`/`257`/`258`
+for BOS/EOS/PAD, and `259` for `<mask>`, with `VOCAB_SIZE = 260`. `<mask>` is an
+input-corruption token, not padding. A project using an HF tokenizer must add a
+mask token before model construction, resize embeddings, and save the modified
+tokenizer if later processes reload it; reference that artifact with `local:`
+(or an `hf:` path) when needed. CLS is model-side, not a tokenizer token.
+
 ### Scopes
 
 Each op declares a scope. Dataset-scope ops see the whole dataset; partition-

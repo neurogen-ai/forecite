@@ -561,6 +561,24 @@ Constructor kwargs bypass that disk cache so they always take effect, while the
 Hugging Face hub cache still avoids a re-download. `load_tokenizer` is the one
 entry point, shared with the training strategy.
 
+The builtin `single_byte` layout is exact: ids `0..255` are UTF-8 bytes,
+`256`/`257`/`258` are BOS/EOS/PAD, and `259` is `<mask>`, so `VOCAB_SIZE` is
+`260`. `<mask>` is an input-corruption token, not padding: a masked position
+remains real in the attention mask. CLS is not a tokenizer token in this design;
+a model that needs CLS owns a learned vector parameter and appends or pools it
+inside `forward`.
+
+`single_byte` ships with `<mask>`, but an HF tokenizer may not. A project using
+an HF tokenizer must ensure a mask token exists before model construction: add
+one with `tokenizer.add_special_tokens({"mask_token": "<mask>"})`, resize the
+model embeddings to the tokenizer vocabulary size, and save the modified
+tokenizer if a later process reloads it. The dataset or strategy should validate
+the configured `mask_token_id` against the tokenizer and fail with a clear error
+when it is missing or mismatched; it must not silently add a token after the
+model is built. A custom tokenizer artifact is only required when the added
+token must survive a reload or when the base tokenizer cannot accept an added
+special token; save it and reference it with `local:<name>` or `hf:<path>`.
+
 Code: src/neurogen/data/preprocess/tokenise.py,
 src/neurogen/data/tokenisers/cache.py, src/neurogen/data/tokenisers/ref.py
 
@@ -663,6 +681,40 @@ updated time bounds. Eval's sliding windows require that method through the
 `WindowedDataset` protocol, so any dataset exposing it with the same
 keyword-only semantics can be evaluated.
 
+`TextSequenceDataset` exposes the per-item window build as a small internal
+helper layer (`_build_window` returning a `TextWindow` with the raw row, content
+window, clean offset target, padding masks, `n_bytes`, id, and a boolean
+`content_slice` over real non-special positions). A masking subclass may replace
+only `content_slice`; BOS, EOS, and padding are never masked, and the clean
+target is read before the content transform.
+
+### Span masking
+
+`neurogen.data.datasets.masking` is a pure, single-view span-masking module,
+independent of datasets, models, and Polars. `MaskingConfig` specifies
+`n_loci` (number of contiguous masked spans), `width` (span width in tokens),
+`mask_token_id`, `seed`, `min_unmasked`, and optional explicit
+`pad_token_id`/`bos_token_id`/`eos_token_id`. Both `n_loci` and `width` accept
+fixed integers or sampling specs: `uniform(low, high)` inclusive over an
+integer range, or `gaussian(mean, sd, min, max)` rounded to an integer and
+clamped to at least `1`. `n_loci` is sampled once per view call; `width` is
+sampled once per locus. Seeds are derived deterministically with
+`mask_seed(seed, epoch, index, view)` without worker global RNG.
+
+`sample_loci`, `sample_view_loci`, `build_span_mask`, `apply_span_mask`, and
+`mask_view` return one view's spans or masked tensor at a time. Configured
+BOS/EOS/PAD ids are never eligible and do not count toward `min_unmasked`.
+Callers can pass `allowed` and `disallowed` position masks to keep spans within
+content or coordinate views externally; `disallowed` positions remain visible
+and count toward `min_unmasked`. Spans are clipped/dropped deterministically so
+every view keeps at least `min_unmasked` content positions unmasked. The module
+has no `n_views` or cross-view mode: a multi-view dataset owns the list of view
+configs and composes disjoint/asymmetric views by passing earlier masks as
+`disallowed`. Masking is post-cache: mask config never enters the IPC cache
+manifest, masked datasets reuse the base cache, and `max_len`, target, and
+padding stay unchanged. The attention mask is not modified; masked positions
+are input corruption, not padding.
+
 Columnar datasets share one IPC cache module. Each dataset writes one Arrow IPC
 file per column under `<cache_root>/hot/<name>/` (streamed with `sink_ipc`),
 reuses them when the recorded cache fingerprint matches and `auto_remove=False`,
@@ -675,6 +727,7 @@ when their dataset class, config, and source identity match.
 Code: src/neurogen/data/datasets/types.py,
 src/neurogen/data/datasets/text_sequence_dataset.py,
 src/neurogen/data/datasets/text_scalar_dataset.py,
+src/neurogen/data/datasets/masking.py,
 src/neurogen/data/datasets/ipc_cache.py
 
 ## Samplers

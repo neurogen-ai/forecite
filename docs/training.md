@@ -488,15 +488,22 @@ The denominator is a per-example `n_bytes` field on `TextSequenceBatch`. The
 dataset owns it because it owns truncation and the offset target: the count is
 taken from the final target window, not the source row. The dataset also builds
 the per-vocabulary-id byte table once, when its `tokenizer_name` is set. Special
-ids are zero, and the builtin `single_byte` layout assigns one byte to ids
-`0..255`. Every other token is decoded and measured. A dataset without a
-tokenizer ref puts zero bytes on the batch, so the strategy logs nothing.
+ids are zero, including BOS/EOS/PAD and the builtin `<mask>` id, and the builtin
+`single_byte` layout assigns one byte to ids `0..255`. Every other token is
+decoded and measured. A dataset without a tokenizer ref puts zero bytes on the
+batch, so the strategy logs nothing.
 
 The numerator comes from a metric-only, sum-reduced cross entropy over the same
 logits. The dataset counts bytes for real target positions and excludes
-zero-byte text tokens; the strategy then masks special ids (BOS/EOS) out of the
-numerator. The numerator and denominator therefore cover the same text
-positions, and a batch with no text bytes logs nothing.
+zero-byte text tokens; the strategy then masks special ids (BOS/EOS/PAD and
+`<mask>`) out of the numerator. The numerator and denominator therefore cover
+the same text positions, and a batch with no text bytes logs nothing.
+
+CLS is model-side, not a tokenizer token or dataset item. A model that needs a
+CLS vector owns a learned parameter, appends or pools it inside `forward`, and
+keeps `max_len` as the dataset's content length; the model sequence length is
+`max_len + 1`, so any learned positional table must have room for the extra
+position.
 
 Perplexity and bits-per-byte both come from `_MetricCrossEntropy`, which
 recomputes cross entropy from the logits with each reduction fixed in its own
