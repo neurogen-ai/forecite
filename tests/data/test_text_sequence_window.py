@@ -27,10 +27,15 @@ from neurogen.data.datasets.text_sequence_dataset import (
 )
 from neurogen.data.datasets.truncation import random_truncation_offset
 from neurogen.data.datasets.types import TextSequenceBatch
+from neurogen.data.tokenisers import (
+    BOS_TOKEN_ID,
+    EOS_TOKEN_ID,
+    MASK_TOKEN_ID,
+)
 
-BOS_ID = 256
-EOS_ID = 257
-MASK_ID = 259
+BOS_ID = BOS_TOKEN_ID
+EOS_ID = EOS_TOKEN_ID
+MASK_ID = MASK_TOKEN_ID
 
 # UTF-8 test bytes: a = 97; é = C3 A9 = 195, 169.
 A = 97
