@@ -303,6 +303,7 @@ def cache_manifest(
     name: str,
     dataset_class: str,
     source: list[list[Any]],
+    exclude: frozenset[str] = CACHE_EXCLUDE,
 ) -> dict[str, Any]:
     """IPC manifest for :class:`TextSequenceDataset`.
 
@@ -327,7 +328,7 @@ def cache_manifest(
     drop_over_length = bool(config.truncate and config.truncate_method == "drop")
     return config_manifest(
         config,
-        exclude=CACHE_EXCLUDE,
+        exclude=exclude,
         extra={
             "name": name,
             "dataset_class": dataset_class,
@@ -549,10 +550,7 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             name=self.name,
             columns=list(parts),
             build=build,
-            manifest=cache_manifest(
-                config,
-                name=self.name,
-                dataset_class=type(self).__name__,
+            manifest=self._cache_manifest(
                 source=source_stamp(
                     files, remote_identity=get_source_identity(source)
                 ),
@@ -585,6 +583,21 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         )
         if not config.silent:
             logger.info(f"{self.name}: loaded {len(self.df_x)} rows")
+
+    def _cache_manifest(self, *, source: list[list[Any]]) -> dict[str, Any]:
+        """Return the IPC manifest for this dataset.
+
+        Subclasses that add post-cache config fields or mask a base dataset can
+        override this and call :func:`cache_manifest` with ``dataset_class`` set
+        to the base class and extra fields added to ``exclude`` so they reuse
+        the base cache.
+        """
+        return cache_manifest(
+            self.config,
+            name=self.name,
+            dataset_class=type(self).__name__,
+            source=source,
+        )
 
     def with_window(
         self,
@@ -809,6 +822,10 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         # must never be masked. Copy before narrowing so ``mask`` is untouched.
         content_slice = mask.clone()
         special_positions = [self.pad_value]
+        if self.special_token_ids.numel():
+            special_positions.extend(
+                int(token_id) for token_id in self.special_token_ids.tolist()
+            )
         if self.add_special_tokens:
             assert self.bos_id is not None and self.eos_id is not None
             special_positions.extend([self.bos_id, self.eos_id])

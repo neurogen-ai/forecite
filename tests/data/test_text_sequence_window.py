@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from unittest import mock
 
 import polars as pl
@@ -21,9 +21,11 @@ import torch
 
 from neurogen.data.datasets import text_sequence_dataset
 from neurogen.data.datasets.text_sequence_dataset import (
+    CACHE_EXCLUDE,
     TextSequenceDataset,
     TextSequenceDatasetConfig,
     TextWindow,
+    cache_manifest,
 )
 from neurogen.data.datasets.truncation import random_truncation_offset
 from neurogen.data.datasets.types import TextSequenceBatch
@@ -126,6 +128,27 @@ class _MaskingDataset(TextSequenceDataset):
         )
 
 
+class _CacheReusingMaskingConfig(TextSequenceDatasetConfig):
+    """Masking subclass config with a post-cache field."""
+
+    masking: int = 0
+
+
+class _CacheReusingMaskingDataset(TextSequenceDataset):
+    """Masking subclass that fingerprints the base dataset cache."""
+
+    config = _CacheReusingMaskingConfig
+
+    def _cache_manifest(self, *, source: list[list[Any]]) -> dict[str, Any]:
+        return cache_manifest(
+            self.config,
+            name=self.name,
+            dataset_class=TextSequenceDataset.__name__,
+            source=source,
+            exclude=CACHE_EXCLUDE | {"masking"},
+        )
+
+
 class TestTextWindowShape:
     def test_is_a_frozen_dataclass(self, tmp_path: Path) -> None:
         window = _dataset(tmp_path, [[1, 2, 3]], max_len=5)._build_window(0)
@@ -178,6 +201,27 @@ class TestContentSlice:
         assert window.mask.tolist() == [True] * 5
         # ...but a masking subclass must never replace them.
         assert window.content_slice.tolist() == [False, True, True, True, False]
+
+    def test_excludes_pretokenised_tokenizer_specials(self, tmp_path: Path) -> None:
+        # The tokenise op writes specials into the token column; the dataset
+        # has add_special_tokens=False but still knows the tokenizer specials.
+        window = _dataset(
+            tmp_path,
+            [[BOS_ID, 65, MASK_ID, EOS_ID]],
+            max_len=6,
+            tokenizer_name="builtin:single_byte",
+        )._build_window(0)
+
+        assert window.x.tolist() == [BOS_ID, 65, MASK_ID, EOS_ID, 0, 0]
+        assert window.mask.tolist() == [True, True, True, True, False, False]
+        assert window.content_slice.tolist() == [
+            False,
+            True,
+            False,
+            False,
+            False,
+            False,
+        ]
 
     def test_excludes_eos_when_truncation_drops_it(self, tmp_path: Path) -> None:
         window = _dataset(
@@ -418,3 +462,27 @@ class TestCleanTarget:
         assert masked.n_bytes is not None
         assert clean.n_bytes is not None
         assert int(masked.n_bytes.item()) == int(clean.n_bytes.item()) == 3
+
+
+class TestCacheReuse:
+    def test_masked_subclass_reuses_base_manifest(self, tmp_path: Path) -> None:
+        frames = {"x": pl.DataFrame({"x": [[1, 2, 3]]})}
+        manifests: list[dict[str, Any]] = []
+
+        def fake_load_or_build(**kwargs: Any) -> dict[str, pl.DataFrame]:
+            manifests.append(kwargs["manifest"])
+            return frames
+
+        with mock.patch.object(
+            text_sequence_dataset, "load_or_build", fake_load_or_build
+        ):
+            base_config = _config(silent=True, return_id=False, min_len=0)
+            TextSequenceDataset(config=base_config, source=_SourceStub(tmp_path))
+            masked_config = _CacheReusingMaskingConfig(
+                **base_config.model_dump(), masking=7
+            )
+            _CacheReusingMaskingDataset(
+                config=masked_config, source=_SourceStub(tmp_path)
+            )
+
+        assert manifests[0] == manifests[1]

@@ -112,8 +112,10 @@ class EmbeddingBatch(NamedTuple):
 
 
 class TextSequenceBatch(NamedTuple):
-    """For models training from text sequence -> text sequence
-    masking is left for strategy to implement
+    """For models training from text sequence -> text sequence.
+
+    Input corruption is supplied by the dataset's mask view, not the strategy.
+    Masked positions are real tokens for attention, so ``mask`` stays True.
 
     id: row identifier
     x: token sequence (the input; consumed for attention with ``mask``)
