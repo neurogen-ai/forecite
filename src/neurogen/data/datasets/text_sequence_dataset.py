@@ -10,6 +10,7 @@ the input window shifted by ``offset`` tokens. Pair it with
 from __future__ import annotations
 
 import multiprocessing
+from dataclasses import dataclass
 from datetime import date
 from logging import getLogger
 from pathlib import Path
@@ -337,6 +338,41 @@ def cache_manifest(
     )
 
 
+@dataclass(frozen=True)
+class TextWindow:
+    """One dataset item's source, padded window, and target.
+
+    A masking subclass reads this before transforming the content window: the
+    target ``y`` is the clean offset target read from the source, so masking
+    ``x`` never corrupts it.
+
+    Attributes:
+        raw: source token ids before BOS/EOS injection.
+        x: padded content window including configured special tokens.
+        y: padded clean offset target, read before any masking.
+        mask: key-padding mask for ``x``.
+        target_mask: key-padding mask for ``y``.
+        n_bytes: UTF-8 byte count of the scored ``y`` positions; zero when no
+            tokenizer is configured.
+        id: row identifier (``nan`` when ``return_id`` is false).
+        content_slice: boolean over the final padded ``x`` positions, True only
+            for real content tokens (no BOS/EOS, no padding). A masking
+            subclass may replace these positions but must leave the rest alone.
+        is_start: byte-alignment start map for the unpadded content window, or
+            ``None`` when ``byte_align`` is off.
+    """
+
+    raw: Tensor
+    x: Tensor
+    y: Tensor
+    mask: Tensor
+    target_mask: Tensor
+    n_bytes: Tensor
+    id: Tensor
+    content_slice: Tensor
+    is_start: Tensor | None
+
+
 @component
 class TextSequenceDataset(Dataset[TextSequenceBatch]):
     """Token-id dataset for sequence-target text training.
@@ -588,47 +624,59 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         """
         self.epoch_counter.value = epoch
 
-    @override
-    def __getitem__(self, idx: int) -> TextSequenceBatch:
-        # ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
-        # the embedding lookup and the cross-entropy target both need an
-        # integer type, so normalise every source to ``long``.
-        raw: Tensor = self.as_tensor(self.df_x.row(idx)[0]).long()
+    def _read_raw(self, idx: int) -> Tensor:
+        """Raw token ids for row ``idx``, before BOS/EOS injection.
 
-        # The alignment mask is computed on the RAW bytes, before BOS/EOS are
-        # injected, so the special-token ids never enter the start /
-        # continuation test. A UTF-8 continuation byte is ``0x80-0xBF``;
-        # every other byte starts a character.
+        ``tensor_extractor`` returns a uint8 tensor for byte-encoded columns;
+        the embedding lookup and the cross-entropy target both need an integer
+        type, so every source is normalised to ``long``.
+        """
+        return self.as_tensor(self.df_x.row(idx)[0]).long()
+
+    def _apply_specials(self, raw: Tensor) -> tuple[Tensor, Tensor | None]:
+        """Inject BOS/EOS into ``raw`` and extend its byte-alignment start map.
+
+        The alignment mask is computed on the RAW bytes, before BOS/EOS are
+        injected, so the special-token ids never enter the start /
+        continuation test. A UTF-8 continuation byte is ``0x80-0xBF``; every
+        other byte starts a character. BOS/EOS themselves are boundaries, never
+        continuations, so a window edge that lands on one is already aligned.
+        """
         if self.byte_align != "off":
-            raw_is_start = (raw & 0xC0) != 0x80
+            raw_is_start: Tensor | None = (raw & 0xC0) != 0x80
         else:
             raw_is_start = None
 
-        if self.add_special_tokens:
-            assert self.bos_id is not None and self.eos_id is not None
-            x = torch.cat(
-                [
-                    raw.new_full((1,), self.bos_id),
-                    raw,
-                    raw.new_full((1,), self.eos_id),
-                ]
-            )
-            if raw_is_start is None:
-                is_start = None
-            else:
-                # BOS/EOS are boundaries, never continuations, so a window
-                # edge that lands on one is already character-aligned.
-                is_start = torch.cat(
-                    [
-                        torch.ones(1, dtype=torch.bool),
-                        raw_is_start,
-                        torch.ones(1, dtype=torch.bool),
-                    ]
-                )
-        else:
-            x = raw
-            is_start = raw_is_start
+        if not self.add_special_tokens:
+            return raw, raw_is_start
 
+        assert self.bos_id is not None and self.eos_id is not None
+        x = torch.cat(
+            [
+                raw.new_full((1,), self.bos_id),
+                raw,
+                raw.new_full((1,), self.eos_id),
+            ]
+        )
+        if raw_is_start is None:
+            return x, None
+        is_start = torch.cat(
+            [
+                torch.ones(1, dtype=torch.bool),
+                raw_is_start,
+                torch.ones(1, dtype=torch.bool),
+            ]
+        )
+        return x, is_start
+
+    def _truncate_window(
+        self, x: Tensor, is_start: Tensor | None, idx: int
+    ) -> tuple[Tensor, Tensor, Tensor | None]:
+        """Select the input and offset-target windows from ``x``.
+
+        Returns the unpadded ``(x, y, is_start)``; ``is_start`` is sliced with
+        ``x`` so it stays aligned with the content window.
+        """
         n = int(x.size(0))
 
         # Pick the window start on the unpadded source so the input and its
@@ -675,6 +723,8 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             # tail exactly as the unaligned path did.
             y = x[ind + self.offset : end + self.offset]
             x = x[ind:end]
+            if is_start is not None:
+                is_start = is_start[ind:end]
         else:
             y = x[self.offset :]
 
@@ -690,6 +740,15 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
         if self.config.n_targets is not None:
             y = y[-self.n_targets :]
 
+        return x, y, is_start
+
+    def _pad_window(
+        self, x: Tensor, y: Tensor
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        """Pad ``x``/``y``, build both masks, and count the target's bytes.
+
+        Returns ``(x, y, mask, target_mask, n_bytes)`` for the padded windows.
+        """
         # Pad both: a short source, or a target window that runs off the end,
         # takes ``pad_token_id`` in its tail. With no explicit ``n_targets``,
         # padding ``y`` up to ``x`` (not ``max_len``) keeps the two aligned when
@@ -735,17 +794,54 @@ class TextSequenceDataset(Dataset[TextSequenceBatch]):
             target_mask &= specials | (byte_lens > 0)
             n_bytes = byte_lens[target_mask].sum()
 
+        return x, y, mask, target_mask, n_bytes
+
+    def _build_window(self, idx: int) -> TextWindow:
+        """Read, window, and pad one item into a :class:`TextWindow`."""
+        raw = self._read_raw(idx)
+        x, is_start = self._apply_specials(raw)
+        x, y, is_start = self._truncate_window(x, is_start, idx)
+        x, y, mask, target_mask, n_bytes = self._pad_window(x, y)
+
+        # ``content_slice`` labels the positions a masking subclass may
+        # replace: real tokens only. The padding tail is already False in
+        # ``mask``; injected BOS/EOS stay True there (training scores them) but
+        # must never be masked. Copy before narrowing so ``mask`` is untouched.
+        content_slice = mask.clone()
+        special_positions = [self.pad_value]
+        if self.add_special_tokens:
+            assert self.bos_id is not None and self.eos_id is not None
+            special_positions.extend([self.bos_id, self.eos_id])
+        content_slice &= ~torch.isin(
+            x, torch.tensor(special_positions, dtype=x.dtype)
+        )
+
         id_out = torch.tensor(float("nan"))
         if self.return_id:
             assert self.df_id is not None  # cached when return_id
             assert self.as_tensor_id is not None  # set when df_id is cached
             id_out = self.as_tensor_id(self.df_id.row(idx)[0])
 
-        return TextSequenceBatch(
-            id=id_out,
+        return TextWindow(
+            raw=raw,
             x=x,
             y=y,
             mask=mask,
             target_mask=target_mask,
             n_bytes=n_bytes,
+            id=id_out,
+            content_slice=content_slice,
+            is_start=is_start,
+        )
+
+    @override
+    def __getitem__(self, idx: int) -> TextSequenceBatch:
+        window = self._build_window(idx)
+        return TextSequenceBatch(
+            id=window.id,
+            x=window.x,
+            y=window.y,
+            mask=window.mask,
+            target_mask=window.target_mask,
+            n_bytes=window.n_bytes,
         )
