@@ -9,6 +9,7 @@ from torch import Tensor
 from neurogen.utils import component
 
 from .protocols import Model
+from .attention import RoPE, RoPEAttention
 
 
 class ModelConfig(BaseModel):
@@ -18,53 +19,14 @@ class ModelConfig(BaseModel):
     embed_dim: PositiveInt
     hidden_dim: PositiveInt
     n_out: PositiveInt
-    dropout: float 
+    dropout: float
+    max_len: PositiveInt = 4096
 
 
 class Output(NamedTuple):
     """Logits only. Probabilities are derived by consumers (sigmoid)."""
 
     logits: Tensor
-
-
-class MultiHeadSelfAttn(nn.Module):
-    def __init__(
-        self,
-        embed_dim: int,
-        n_heads: int,
-        n_out: int,
-        dropout: float,
-        device: torch.device,
-        dtype: torch.dtype,
-    ):
-        super().__init__()
-        assert embed_dim % n_heads == 0, "Embed dim must split evenly across n heads"
-        self.embed_dim: int = embed_dim
-        self.n_heads: int = n_heads
-        self.dropout: float = dropout
-        self.head_dim: int = embed_dim // n_heads
-        self.QKV_proj: nn.Linear = nn.Linear(
-            embed_dim, embed_dim * 3, device=device, dtype=dtype
-        )
-        self.out_proj: nn.Linear = nn.Linear(
-            embed_dim, n_out, device=device, dtype=dtype
-        )
-
-    def forward(self, x: Tensor, mask: Tensor) -> Tensor:
-        B, T, C = x.shape
-        qkv: Tensor = self.QKV_proj.forward(x)
-        q, k, v = torch.split(qkv, self.embed_dim, dim=2)
-        q = q.reshape(B, T, self.n_heads, self.head_dim).transpose(1, 2)
-        k = k.reshape(B, T, self.n_heads, self.head_dim).transpose(1, 2)
-        v = v.reshape(B, T, self.n_heads, self.head_dim).transpose(1, 2)
-        # mask is (B, T) key-padding; broadcast to (B, 1, 1, T) for SDPA.
-        out = nn.functional.scaled_dot_product_attention(
-            q, k, v, attn_mask=mask[:, None, None, :], dropout_p=self.dropout
-        )
-
-        out = out.transpose(1, 2).contiguous().view(B, T, C)
-        out = self.out_proj.forward(out)
-        return out
 
 
 class MLP(nn.Module):
@@ -95,6 +57,7 @@ class TransformerBlock(nn.Module):
         hidden_dim: PositiveInt,
         n_heads: PositiveInt,
         dropout: PositiveFloat | Literal[0],
+        max_len: PositiveInt,
         device: torch.device,
         dtype: torch.dtype,
     ):
@@ -102,13 +65,23 @@ class TransformerBlock(nn.Module):
         self.device = device
         self.dtype = dtype
 
-        self.attn = MultiHeadSelfAttn(
-            embed_dim, n_heads, embed_dim, dropout, device, dtype
+        self.attn = RoPEAttention(
+            d_model=embed_dim,
+            n_heads=n_heads,
+            dropout=dropout,
+            rope=RoPE(
+                head_dim=embed_dim // n_heads,
+                max_len=max_len,
+                scale=10_000.0,
+                device=device,
+            ),
+            bias=True,
+            device=device,
+            dtype=dtype,
         )
         self.mlp = MLP(embed_dim, hidden_dim, dropout, device, dtype)
 
     def forward(self, x: Tensor, mask: Tensor) -> Tensor:
-        B, T, C = x.shape
         x = x + self.attn(nn.functional.rms_norm(x, (x.size(-1),)), mask)
 
         x = x + self.mlp(
@@ -138,6 +111,7 @@ class TransformerClass(nn.Module, Model[ModelConfig, TokenBatch, Output]):
                     config.hidden_dim,
                     config.n_heads,
                     config.dropout,
+                    config.max_len,
                     device,
                     dtype,
                 )
@@ -145,13 +119,20 @@ class TransformerClass(nn.Module, Model[ModelConfig, TokenBatch, Output]):
             ]
         )
 
-        self.head_scorer = MultiHeadSelfAttn(
-            config.embed_dim,
-            config.n_heads,
-            1,
+        self.head_scorer = RoPEAttention(
+            d_model=config.embed_dim,
+            n_heads=config.n_heads,
             dropout=config.dropout,
+            rope=RoPE(
+                head_dim=config.embed_dim // config.n_heads,
+                max_len=config.max_len,
+                scale=10_000.0,
+                device=device,
+            ),
+            bias=True,
             device=device,
             dtype=dtype,
+            n_out=1,
         )
         self.head = nn.Linear(config.embed_dim, config.n_out, device=device, dtype=dtype)
 
