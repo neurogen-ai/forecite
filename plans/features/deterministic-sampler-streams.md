@@ -1,6 +1,7 @@
 # Deterministic sampler streams for epoch reconstruction
 
-Status: proposed. Coordinate with the open 0.15 cache record: the cache planner
+Status: proposed. Coordinate with the open S3 dataset cache plan at
+[`s3-dataset-stream.md`](s3-dataset-stream.md): the cache planner
 needs the same per-epoch index plan, so this sampler contract should land before
 or with the cache planner. Do not implement while a dependent release record
 still has unanswered decisions that change the sampler or cache boundary.
