@@ -594,6 +594,37 @@ kernel, and expects `(B, T)` class-index targets. The builtin `rhae`,
 against `n_classes`, the target shape against the logits, and that targets are
 integer class indices.
 
+### Class weights
+
+`CrossEntropyLoss` takes `weights`, a `(n_classes,)` table; the subclass
+inherits it. The CE kernel indexes the table by each row's target, so a class
+weight is a per-example weight derived from the target, and the loss never
+reads `batch.weight` (`BinaryCrossEntropyLoss` owns that sample-weight field).
+Under the default `reduction="mean"` the loss is the weighted mean
+`sum(w[y_n] * l_n) / sum(w[y_n])`: `ignore_index` rows leave both the
+numerator and the denominator, so a weighted run's loss value is not
+comparable with an unweighted one. The table is validated at construction
+(one dimension, `n_classes` entries, finite, non-negative, not all zero) and
+registered as a buffer, so `loss_fn.to(device)` moves it; otherwise it follows
+the logits device and dtype per call.
+
+Define the table where the loss is built, not in the dataset. Inverse-frequency
+weights from the training split, where `counts` holds the per-class counts
+(computed with the same thresholds the target formatter uses):
+
+```python
+import torch
+
+from neurogen.training.losses import CrossEntropyLoss
+
+counts = torch.tensor([900.0, 80.0, 20.0])  # class counts, training split
+weights = counts.sum() / (counts.numel() * counts)
+loss_fn = CrossEntropyLoss(n_classes=counts.numel(), weights=weights)
+```
+
+`SequenceCrossEntropyLoss` takes the same `weights` for token-level training,
+where the class axis is the vocabulary.
+
 `norm_entropy_loss` is used internally by trackers to convert probability
 distributions into scalar entropy scores. The package export block is generated
 by the build helper; don't edit it by hand.
