@@ -1,11 +1,12 @@
-# Release record for v0.15.0
+# S3 dataset streaming and bounded cache
 
-> Release record for v0.15.0. The window begins at `v0.14.0` and ends at the
-> release commit. This record is open: add each change as it lands and
-> reconcile it with the shipped code before archiving.
+> Open feature plan. This was the 0.15.0 cache release record; that window shipped
+> the text-sequence and masking work without it, so the plan stays open for a
+> later release. When it is scheduled, the window runs from the previous tag to
+> that release commit, and the implementation gate applies again.
 
-> Implementation gate: do not implement this release while any item remains in
-> the Open decisions section. Each item must be answered in this record and
+> Implementation gate: do not implement this plan while any item remains in
+> the Open decisions section. Each item must be answered in this plan and
 > removed before code work begins.
 
 ## Decisions
@@ -269,8 +270,9 @@ gating must be visible in the logs.
     only when the source can produce a complete index without streaming.
 
 13. Backward compatibility: is the new cache opt-in by config, by source type,
-    or on by default once parity tests pass? Recommendation: opt-in for 0.15.0,
-    with a later release changing the default after a full test cycle.
+    or on by default once parity tests pass? Recommendation: opt-in in the
+    release that ships it, with a later release changing the default after a
+    full test cycle.
 
 14. Performance target: what hit rate, request count, or GPU idle threshold
     makes the release accepted? Recommendation: no per-sample object requests,
@@ -299,10 +301,10 @@ gating must be visible in the logs.
 
 ## Release mechanics
 
-- At the release cut, reconcile this record with the shipped code, set
-  `[project].version` to `0.15.0` in `pyproject.toml`, and tag `v0.15.0` at the
-  release commit.
+- At the release cut that schedules this plan, reconcile this plan with the
+  shipped code, set `[project].version` to that version in `pyproject.toml`, and
+  tag it at the release commit.
 - Add the `## Unreleased` changelog section if it is not present, then rename it
-  to `## 0.15.0` and point its record link at the archived path.
-- Move this record to `plans/releases/archive/0.15.0.md` and update the README
+  to the version and point its record link at the archived path.
+- Move this plan to `plans/releases/archive/<version>.md` and update the README
   current-release link to the archived record.
