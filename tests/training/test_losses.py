@@ -501,14 +501,6 @@ class TestCrossEntropy:
                 batch(torch.tensor([[0.0], [1.0], [2.0]])),
             )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "production defect: CrossEntropyLoss(weights=...) stores the tensor "
-            "but F.cross_entropy never receives weight=, so class weights are "
-            "silently ignored"
-        ),
-    )
     def test_class_weights_change_the_loss(self) -> None:
         loss_fn = CrossEntropyLoss(n_classes=2, weights=torch.tensor([0.0, 1.0]))
 
@@ -519,6 +511,91 @@ class TestCrossEntropy:
 
         # A zero weight drops the confidently-wrong class-0 row, leaving ln(2).
         assert result.item() == pytest.approx(LN2, abs=1e-6)
+
+    def test_weights_renormalise_by_weight_mass_not_batch_size(self) -> None:
+        """Mean reduction divides by sum(w[y]), not by B.
+
+        Row losses are ln(2) and 2.1269280; the plain mean would be 1.4100376,
+        and a naive mean of w*l would be 3.5369656; only sum(w*l)/sum(w) lands
+        on 1.7684828.
+        """
+        loss_fn = CrossEntropyLoss(n_classes=2, weights=torch.tensor([1.0, 3.0]))
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.tensor([[0.0, 0.0], [2.0, 0.0]])),
+            batch(torch.tensor([0, 1], dtype=torch.long)),
+        )
+
+        assert result.item() == pytest.approx(1.7684828, abs=1e-6)
+
+    def test_ignored_rows_leave_the_weight_denominator(self) -> None:
+        """An ignore_index row's class weight must not scale the mean."""
+        loss_fn = CrossEntropyLoss(
+            n_classes=2, weights=torch.tensor([1000.0, 1.0]), ignore_index=0
+        )
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.tensor([[0.0, 10.0], [0.0, 0.0]])),
+            batch(torch.tensor([0, 1], dtype=torch.long)),
+        )
+
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
+
+    def test_weights_are_a_registered_buffer(self) -> None:
+        loss_fn = CrossEntropyLoss(n_classes=3, weights=torch.tensor([1.0, 2.0, 3.0]))
+
+        assert "weight" in dict(loss_fn.named_buffers())
+
+    def test_weights_follow_the_logits_dtype(self) -> None:
+        """The CE kernel requires weight and input to share a dtype.
+
+        A module moved to another float precision must not break the call, and
+        the buffer must move with it (that is what registration buys).
+        """
+        loss_fn = CrossEntropyLoss(
+            n_classes=2, weights=torch.tensor([1.0, 3.0])
+        ).to(dtype=torch.float64)
+
+        assert loss_fn.weight is not None
+        assert loss_fn.weight.dtype == torch.float64
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.zeros(2, 2)),
+            batch(torch.tensor([0, 1], dtype=torch.long)),
+        )
+
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
+
+    def test_weights_are_copied_from_the_caller(self) -> None:
+        table = torch.tensor([1.0, 1.0])
+        loss_fn = CrossEntropyLoss(n_classes=2, weights=table)
+
+        table.zero_()
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.zeros(2, 2)),
+            batch(torch.tensor([0, 1], dtype=torch.long)),
+        )
+
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
+
+    @pytest.mark.parametrize(
+        ("weights", "match"),
+        [
+            pytest.param(torch.tensor([1.0, 2.0]), "n_classes", id="wrong-length"),
+            pytest.param(torch.tensor([[1.0, 2.0, 3.0]]), "n_classes", id="two-dim"),
+            pytest.param(torch.tensor([1.0, -2.0, 3.0]), "non-negative", id="negative"),
+            pytest.param(torch.tensor([0.0, 0.0, 0.0]), "all be zero", id="zero-sum"),
+            pytest.param(
+                torch.tensor([1.0, float("nan"), 3.0]), "finite", id="not-finite"
+            ),
+        ],
+    )
+    def test_rejects_unusable_weight_tables(
+        self, weights: torch.Tensor, match: str
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            CrossEntropyLoss(n_classes=3, weights=weights)
 
 
 class TestSequenceCrossEntropy:
@@ -623,6 +700,19 @@ class TestSequenceCrossEntropy:
                 SimpleNamespace(logits=torch.zeros(1, 2, 2)),
                 batch(torch.zeros(1, 2)),
             )
+
+    def test_class_weights_apply_to_token_logits(self) -> None:
+        """The subclass inherits the table and passes it to the same kernel."""
+        loss_fn = SequenceCrossEntropyLoss(
+            n_classes=2, weights=torch.tensor([0.0, 1.0])
+        )
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.tensor([[[10.0, 0.0], [0.0, 0.0]]])),
+            batch(torch.tensor([[0, 1]], dtype=torch.long)),
+        )
+
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
 
 
 class TestNormEntropy:

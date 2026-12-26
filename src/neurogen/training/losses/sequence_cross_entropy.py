@@ -39,9 +39,10 @@ class SequenceCrossEntropyLoss(CrossEntropyLoss):
                 f"indices; got {batch.y.dtype}"
             )
 
+        flat_logits = logits.reshape(-1, self.n_classes).to(dtype=torch.float32)
         return self._CELoss(
-            logits.reshape(-1, self.n_classes).to(dtype=torch.float32),
+            flat_logits,
             targets.reshape(-1),
-            # weight=self.weights,
+            weight=self._weight_for(flat_logits),
             ignore_index=self.ignore_index,
         )
