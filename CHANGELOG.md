@@ -5,6 +5,51 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.15.0
+
+Text-sequence masking, a mask token in the builtin tokenizer, shared RoPE
+attention, and class weights in the cross-entropy losses.
+
+- **Mask token**: the builtin `single_byte` tokenizer reserves id `259` for
+  `<mask>`, so `VOCAB_SIZE` is `260`.
+- **Span masking**: `neurogen.data.datasets.masking` samples deterministic,
+  single-view spans with fixed, uniform, or Gaussian `n_loci` and `width`,
+  protects explicit BOS/EOS/PAD ids and `min_unmasked`, and accepts
+  `allowed`/`disallowed` position masks for composing views.
+- **Dataset window helpers**: `TextSequenceDataset` exposes a `TextWindow` build
+  and a `_cache_manifest` seam, so a masked subclass replaces only content
+  positions and reuses the base IPC cache.
+- **Shared attention**: `neurogen.models.attention` provides `RoPE` and
+  `RoPEAttention`; `rhae_gen_base` and `transformer_class` use it, and
+  `transformer_class` gains RoPE plus `ModelConfig.max_len`.
+- **Class weights**: `CrossEntropyLoss(weights=...)` passes the table to the
+  kernel, so `SequenceCrossEntropyLoss` weights token classes too. The mean
+  reduction is a weighted mean over the weight mass.
+- **Documentation**: `docs/data-pipeline.md` and `docs/training.md` cover the
+  mask token, span masking, cache reuse, special-token byte accounting, and
+  class weights; `docs/apps.md` lists the tokenizer alias and its id layout.
+
+### Breaking changes
+
+- `single_byte` reserves `<mask>` at id `259` and `VOCAB_SIZE` is `260`; resize
+  a `259`-vocabulary checkpoint or keep it on the old tokenizer.
+- `rhae_gen_base` `r`/`rope` layers are bidirectional: the causal mask is gone,
+  so next-token training can attend to the target position and later tokens.
+- `transformer_class` adds RoPE and renames its attention parameters, so
+  existing checkpoints do not load.
+- A dataset subclass can no longer mask a configured special token id.
+
+### Known limits
+
+- No JEPA dataset, loss, strategy, or model ships; JEPA stays project work.
+- The masking module is single-view, replaces spans with one mask id, and has no
+  random-token replacement.
+- HF tokenizers need an explicit mask token before the model is built.
+- `RoPEAttention` has no causal option and no direct test.
+- `rhae_gen_base` weights trained before 0.15.0 are not a behavioral baseline.
+
+Record: [plans/releases/archive/0.15.0.md](plans/releases/archive/0.15.0.md)
+
 ## 0.14.0
 
 Preprocess is now built from ordered, scoped ops, and classification gains a
