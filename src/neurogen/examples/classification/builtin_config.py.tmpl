@@ -117,6 +117,9 @@ MODEL_CONFIG = ModelConfig(
     hidden_dim=D_HIDDEN,
     n_out=N_OUT,
     dropout=DROPOUT,
+    # The RoPE tables are sized from the model's context length, so they match
+    # the truncation the dataset applies.
+    max_len=MAX_LEN,
 )
 
 OPTIMIZER_SPEC = AdamWSpec(lr=LR, weight_decay=WEIGHT_DECAY)
