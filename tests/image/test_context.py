@@ -36,8 +36,10 @@ from neurogen.image.dockerfile import (
 )
 from neurogen.image.plan import (
     IMAGE_FORMAT,
+    CudaSpec,
     FrameworkSource,
     ImagePlan,
+    MambaSpec,
     ProjectSource,
     RequirementSource,
     TorchSpec,
@@ -110,6 +112,8 @@ def _plan(
     requirements: RequirementSource | None = None,
     local_wheels: tuple[Path, ...] = (),
     torch: TorchSpec | None = None,
+    cuda: CudaSpec | None = None,
+    mamba: MambaSpec | None = None,
     env: dict[str, str] | None = None,
     labels: dict[str, str] | None = None,
 ) -> ImagePlan:
@@ -139,6 +143,8 @@ def _plan(
         platform="linux/amd64",
         torch=torch,
         requirements=requirements,
+        cuda=cuda,
+        mamba=mamba,
         env=env or {},
         labels=labels or {},
     )
@@ -495,6 +501,8 @@ class TestManifest:
             "python_version": "3.12",
             "torch_version": "2.6.0+cu124",
             "accelerator": "cu124",
+            "cuda": None,
+            "mamba": None,
             "base_image": "python:3.12-slim",
             "install_order": list(INSTALL_ORDER),
             "env_keys": ["LOG_LEVEL"],
@@ -520,6 +528,8 @@ class TestManifest:
             "python_version",
             "torch_version",
             "accelerator",
+            "cuda",
+            "mamba",
             "base_image",
             "install_order",
             "env_keys",
@@ -540,6 +550,48 @@ class TestManifest:
             "source",
         ]
         assert list(manifest["requirements"]) == ["source", "sha256"]
+
+    def test_manifest_records_cuda_and_mamba_inputs(
+        self, tmp_path: Path
+    ) -> None:
+        plan = _plan(
+            tmp_path,
+            cuda=CudaSpec(
+                version="12.4",
+                home="/usr/local/cuda-12.4",
+                architectures=("8.6", "10.0+PTX"),
+                max_jobs=4,
+            ),
+            mamba=MambaSpec(
+                packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+                no_build_isolation=True,
+            ),
+        )
+        output = tmp_path / "out"
+
+        write_image_context(plan, reference=REFERENCE, output=output)
+
+        manifest = json.loads(
+            (output / MANIFEST_NAME).read_text(encoding="utf-8")
+        )
+        assert manifest["cuda"] == {
+            "version": "12.4",
+            "home": "/usr/local/cuda-12.4",
+            "architectures": ["8.6", "10.0+PTX"],
+            "max_jobs": 4,
+            "build_env_keys": [
+                "CUDACXX",
+                "CUDA_HOME",
+                "LD_LIBRARY_PATH",
+                "MAX_JOBS",
+                "PATH",
+                "TORCH_CUDA_ARCH_LIST",
+            ],
+        }
+        assert manifest["mamba"] == {
+            "packages": ["causal-conv1d==1.4.0", "mamba-ssm==2.2.4"],
+            "no_build_isolation": True,
+        }
 
     def test_pypi_framework_has_no_wheel_or_digest(self, tmp_path: Path) -> None:
         plan = _plan(
@@ -811,6 +863,15 @@ DOCKERFILE_FRAMEWORK_WHEEL = Path("/tmp/build/neurogen-0.13.0-py3-none-any.whl")
 DOCKERFILE_PROJECT_ROOT = Path("/tmp/projects/demo")
 DOCKERFILE_DEPENDENCY_WHEEL = Path("/tmp/build/demo_utils-0.2.0-py3-none-any.whl")
 TORCH = TorchSpec("2.6.0+cu124", "https://download.pytorch.org/whl/cu124")
+CUDA = CudaSpec(
+    version="12.4",
+    home="/usr/local/cuda",
+    architectures=("8.6", "8.9", "10.0+PTX"),
+    max_jobs=4,
+)
+MAMBA = MambaSpec(
+    packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4")
+)
 
 #: The command line every Dockerfile ends with. There is no ``ENTRYPOINT``, so
 #: a provider command replaces this default and runs as PID 1, and a start with
@@ -879,7 +940,10 @@ class TestDockerfile:
         assert INSTALL_ORDER == (
             "base_image",
             "apt_packages",
+            "cuda_env",
             "torch",
+            "mamba_build",
+            "mamba",
             "requirements",
             "framework",
             "local_dependencies",
@@ -947,6 +1011,117 @@ class TestDockerfile:
             'ENV NEUROGEN_IMAGE_FORMAT="1"',
             COMMAND,
         ]
+
+    def test_cuda_env_is_emitted_after_apt_and_before_torch(self) -> None:
+        plan = _dockerfile_plan(
+            apt_packages=("build-essential",), torch=TORCH, cuda=CUDA
+        )
+
+        instructions = _instructions(render_dockerfile(plan))
+
+        apt = next(
+            index
+            for index, line in enumerate(instructions)
+            if line.startswith("RUN apt-get update")
+        )
+        torch_install = next(
+            index
+            for index, line in enumerate(instructions)
+            if "pip install" in line and "torch==2.6.0+cu124" in line
+        )
+        cuda_env = [
+            index
+            for index, line in enumerate(instructions)
+            if line.startswith("ENV CUDA_HOME=")
+            or line.startswith("ENV CUDACXX=")
+            or line.startswith("ENV PATH=")
+            or line.startswith("ENV LD_LIBRARY_PATH=")
+            or line.startswith("ENV TORCH_CUDA_ARCH_LIST=")
+            or line.startswith("ENV MAX_JOBS=")
+        ]
+
+        assert len(cuda_env) == 6
+        assert all(apt < index < torch_install for index in cuda_env)
+        assert cuda_env == sorted(cuda_env)
+
+    def test_cuda_env_keeps_docker_variable_expansion(self) -> None:
+        dockerfile = render_dockerfile(_dockerfile_plan(cuda=CUDA))
+
+        assert 'ENV PATH="/usr/local/cuda/bin:$PATH"' in dockerfile
+        assert (
+            'ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:'
+            '/usr/local/cuda/targets/x86_64-linux/lib:$LD_LIBRARY_PATH"'
+            in dockerfile
+        )
+        assert r"\$PATH" not in dockerfile
+        assert r"\$LD_LIBRARY_PATH" not in dockerfile
+
+    def test_cuda_home_only_spec_renders_paths_for_that_home(self) -> None:
+        plan = _dockerfile_plan(cuda=CudaSpec(version=None, home="/opt/cuda"))
+
+        dockerfile = render_dockerfile(plan)
+
+        assert 'ENV CUDA_HOME="/opt/cuda"' in dockerfile
+        assert 'ENV CUDACXX="/opt/cuda/bin/nvcc"' in dockerfile
+        assert 'ENV PATH="/opt/cuda/bin:$PATH"' in dockerfile
+
+    def test_cuda_optional_env_keys_are_omitted_when_unset(self) -> None:
+        plan = _dockerfile_plan(cuda=CudaSpec(version="12.4"))
+
+        dockerfile = render_dockerfile(plan)
+
+        assert "CUDA_HOME" in dockerfile
+        assert "TORCH_CUDA_ARCH_LIST" not in dockerfile
+        assert "MAX_JOBS" not in dockerfile
+
+    def test_mamba_layers_follow_torch_and_precede_requirements(self) -> None:
+        plan = _dockerfile_plan(
+            torch=TORCH,
+            mamba=MAMBA,
+            requirements=RequirementSource(
+                kind="generated", entries=("requests==2.32.3",)
+            ),
+        )
+
+        instructions = _instructions(render_dockerfile(plan))
+        torch_install = next(
+            index
+            for index, line in enumerate(instructions)
+            if "pip install" in line and "torch==2.6.0+cu124" in line
+        )
+        build_dependencies = instructions.index(
+            "RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked "
+            'pip install "ninja" "packaging" "wheel" "setuptools"'
+        )
+        mamba_install = instructions.index(
+            "RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked "
+            'pip install --no-build-isolation "causal-conv1d==1.4.0" '
+            '"mamba-ssm==2.2.4"'
+        )
+        requirements = next(
+            index
+            for index, line in enumerate(instructions)
+            if "pip install -r" in line
+        )
+
+        assert torch_install < build_dependencies < mamba_install < requirements
+        assert instructions[mamba_install].index(
+            "causal-conv1d==1.4.0"
+        ) < instructions[mamba_install].index("mamba-ssm==2.2.4")
+
+    def test_mamba_can_opt_into_build_isolation(self) -> None:
+        plan = _dockerfile_plan(
+            mamba=MambaSpec(
+                packages=("causal-conv1d==1.4.0", "mamba-ssm==2.2.4"),
+                no_build_isolation=False,
+            )
+        )
+
+        dockerfile = render_dockerfile(plan)
+
+        assert "--no-build-isolation" not in dockerfile
+        assert "ninja" not in dockerfile
+        assert '"causal-conv1d==1.4.0"' in dockerfile
 
     def test_minimal_dockerfile_installs_the_pypi_framework_and_source(
         self,

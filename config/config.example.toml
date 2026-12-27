@@ -97,6 +97,39 @@ torch_index_url = "https://download.pytorch.org/whl/cu124"
 
 apt_packages = ["git"]
 
+# CUDA native-kernel builds (for example mamba-ssm). The optional
+# [image.cuda] and [image.mamba] tables are inert while commented out. They
+# leave the original [image] keys unchanged. A CUDA devel base image must
+# provide nvcc, CUDA headers, and CUDA runtime libraries, and its Python must
+# match python_version; a python:*-slim image alone is not enough. A
+# [image.cuda] table alone enables the CUDA build environment, even when it
+# only sets defaults; [image.mamba] alone also emits the default CUDA
+# environment. [image.cuda].version is recorded in the tag and manifest; it
+# does not install or select the toolkit. [image.cuda].architectures is
+# optional; when omitted torch chooses its default list, so set it for every
+# target GPU. The tag appends cuda<version> and arch<slug>, for example
+# cuda12.4-arch8.6-8.9-10.0ptx.
+#
+# The exporter adds build-essential and ninja-build when [image.mamba] is set.
+# Pin both packages and keep causal-conv1d before mamba-ssm. [image.mamba]
+# always requires packages; no_build_isolation is optional. The default
+# no-build-isolation builds against the image's torch and CUDA instead of a
+# fresh isolated environment that may pull a different torch. A non-CUDA torch
+# pin and explicit requirements that contain torch are rejected when
+# [image.mamba] is configured.
+#
+# base_image = "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel"
+#
+# [image.cuda]
+# version = "12.4"
+# home = "/usr/local/cuda"
+# architectures = ["8.6", "8.9", "10.0+PTX"]
+# max_jobs = 4
+#
+# [image.mamba]
+# packages = ["causal-conv1d==<pin>", "mamba-ssm==<pin>"]
+# no_build_isolation = true
+
 # Extra project-snapshot exclusion patterns, matched against each path relative
 # to the project root or its file name at any depth. They add to the built-in
 # exclusions, which already drop VCS data, virtualenvs, caches, build output,
@@ -110,7 +143,9 @@ apt_packages = ["git"]
 
 # Values baked into the image. NEUROGEN_IMAGE_FORMAT and
 # NEUROGEN_FRAMEWORK_VERSION are fixed by the image format, so only the exact
-# value may be restated here.
+# value may be restated here. CUDA PATH and LD_LIBRARY_PATH expansion belongs
+# in the [image.cuda] table above, not here: this table treats every value
+# literally.
 [image.env]
 HF_HOME = "/root/.cache/huggingface"
 

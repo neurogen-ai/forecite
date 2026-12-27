@@ -29,12 +29,14 @@ from neurogen.image.build import build_local_dependency_wheels
 from neurogen.image.dependencies import normalize_distribution
 from neurogen.image.manifest import read_project_manifest
 from neurogen.image.plan import (
+    CudaSpec,
     FrameworkSource,
     ImageConfig,
     ImagePlan,
     ProjectSource,
     RequirementSource,
     TorchSpec,
+    accelerator,
     check_image_secrets,
     image_env,
     image_tag,
@@ -64,6 +66,7 @@ _DIRECT_REFERENCE = re.compile(r"\s@\s")
 _PATH_PREFIXES = (".", "/", "~", "\\")
 _FULL_GIT_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _USERINFO_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]*@")
+_TORCH_REQUIREMENT = re.compile(r"^torch(?:$|[\s\[<>=!~;])", re.IGNORECASE)
 
 
 def _shown(entry: str) -> str:
@@ -346,6 +349,48 @@ def resolve_image_plan(
     if config.torch_version is not None:
         torch = TorchSpec(config.torch_version, config.torch_index_url)
 
+    mamba = config.mamba
+    mamba_requested = mamba is not None
+    cuda = config.cuda
+    if mamba_requested and cuda is None:
+        cuda = CudaSpec()
+    if mamba_requested and torch is not None:
+        torch_accelerator = accelerator(torch)
+        if not torch_accelerator.startswith("cu"):
+            raise ValueError(
+                "[image.mamba].packages requires a CUDA torch build; the "
+                f"configured torch pin {torch.version!r} uses accelerator "
+                f"{torch_accelerator!r}. Set a CUDA [image].torch_version and "
+                "[image].torch_index_url."
+            )
+    if mamba_requested and requirements_source is not None:
+        for entry in requirements_source.entries:
+            if _TORCH_REQUIREMENT.match(entry.strip()):
+                source = requirements_source.kind
+                if requirements_source.path is not None:
+                    source = f"{source} ({requirements_source.path})"
+                raise ValueError(
+                    f"image requirements source {source!r} contains {entry!r}; "
+                    "torch must stay as the image torch pin so mamba "
+                    "extensions keep their ABI. Remove torch from the "
+                    "requirements."
+                )
+
+    apt_packages = tuple(config.apt_packages)
+    if mamba_requested:
+        apt_packages = tuple(
+            dict.fromkeys((*apt_packages, "build-essential", "ninja-build"))
+        )
+    log.info(
+        "cuda check: version=%s home=%s arch=%s mamba_packages=%d",
+        "-" if cuda is None or cuda.version is None else cuda.version,
+        "-" if cuda is None else cuda.home,
+        "-" if cuda is None or not cuda.architectures else ",".join(
+            cuda.architectures
+        ),
+        0 if mamba is None else len(mamba.packages),
+    )
+
     plan = ImagePlan(
         framework=framework_source,
         project=ProjectSource(
@@ -364,7 +409,9 @@ def resolve_image_plan(
         platform=config.platform,
         torch=torch,
         requirements=requirements_source,
-        apt_packages=tuple(config.apt_packages),
+        apt_packages=apt_packages,
+        cuda=cuda,
+        mamba=mamba,
         env={},
         labels={},
     )

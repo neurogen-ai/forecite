@@ -31,8 +31,10 @@ from neurogen.image.context import (
     write_image_context,
 )
 from neurogen.image.plan import (
+    CudaSpec,
     ImageConfig,
     ImagePlan,
+    MambaSpec,
     check_image_secrets,
     image_config_from_section,
     image_reference,
@@ -80,14 +82,23 @@ def _apply_overrides(
     platform: str | None,
     apt_packages: list[str],
     exclude: list[str],
+    cuda_version: str | None,
+    cuda_home: str | None,
+    cuda_arch: list[str],
+    cuda_max_jobs: int | None,
+    mamba_packages: list[str],
+    mamba_no_build_isolation: bool | None,
     env: dict[str, str],
     labels: dict[str, str],
 ) -> ImageConfig:
     """Return ``config`` with the CLI scalars, lists, and tables applied.
 
     A CLI scalar replaces the section value only when the flag was supplied.
-    ``--apt-package`` and ``--exclude`` replace the section list when supplied,
-    while ``--env`` and ``--label`` merge key by key with the CLI winning.
+    ``--apt-package``, ``--exclude``, ``--cuda-arch``, and ``--mamba-package``
+    replace the section list when supplied, while ``--env`` and ``--label``
+    merge key by key with the CLI winning. CUDA and mamba flags update the
+    nested ``[image.cuda]`` and ``[image.mamba]`` objects without disturbing
+    their unset fields.
     """
     changes: dict[str, object] = {}
     if python_version is not None:
@@ -104,6 +115,29 @@ def _apply_overrides(
         changes["apt_packages"] = tuple(apt_packages)
     if exclude:
         changes["exclude"] = tuple(exclude)
+    cuda_changes: dict[str, object] = {}
+    if cuda_version is not None:
+        cuda_changes["version"] = cuda_version
+    if cuda_home is not None:
+        cuda_changes["home"] = cuda_home
+    if cuda_arch:
+        cuda_changes["architectures"] = tuple(cuda_arch)
+    if cuda_max_jobs is not None:
+        cuda_changes["max_jobs"] = cuda_max_jobs
+    if cuda_changes:
+        changes["cuda"] = dataclasses.replace(
+            config.cuda or CudaSpec(), **cuda_changes
+        )
+
+    mamba_changes: dict[str, object] = {}
+    if mamba_packages:
+        mamba_changes["packages"] = tuple(mamba_packages)
+    if mamba_no_build_isolation is not None:
+        mamba_changes["no_build_isolation"] = mamba_no_build_isolation
+    if mamba_changes:
+        changes["mamba"] = dataclasses.replace(
+            config.mamba or MambaSpec(), **mamba_changes
+        )
     if env:
         changes["env"] = {**config.env, **env}
     if labels:
@@ -163,6 +197,24 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
         if requirements is None
         else f"source={requirements.kind} entries={len(requirements.entries)}"
     )
+    cuda = plan.cuda
+    cuda_version = "-" if cuda is None or cuda.version is None else cuda.version
+    cuda_home = "-" if cuda is None else cuda.home
+    cuda_arch = (
+        "-"
+        if cuda is None or not cuda.architectures
+        else ",".join(cuda.architectures)
+    )
+    cuda_max_jobs = (
+        "-" if cuda is None or cuda.max_jobs is None else str(cuda.max_jobs)
+    )
+    mamba = plan.mamba
+    mamba_packages = 0 if mamba is None else len(mamba.packages)
+    mamba_isolation = (
+        "-"
+        if mamba is None
+        else ("true" if mamba.no_build_isolation else "false")
+    )
     return [
         (
             f"framework: source={framework.kind} version={framework.version} "
@@ -173,6 +225,14 @@ def _summary(plan: ImagePlan, reference: str, output: Path) -> list[str]:
             f"mode={project.mode} wheel={project_wheel} source={source_detail}"
         ),
         f"requirements: {requirements_detail}",
+        (
+            f"cuda: version={cuda_version} home={cuda_home} arch={cuda_arch} "
+            f"max_jobs={cuda_max_jobs}"
+        ),
+        (
+            f"mamba: packages={mamba_packages} "
+            f"no_build_isolation={mamba_isolation}"
+        ),
         f"image: {reference}",
         f"platform: {plan.platform}",
         "secret check: ok",
@@ -239,6 +299,45 @@ def export(
         help="Target platform, for example linux/amd64 or linux/arm64 "
         "(overrides \\[image].platform)",
     ),
+    cuda_version: str | None = typer.Option(
+        None,
+        "--cuda-version",
+        help="CUDA toolkit version, for example 12.4 (overrides "
+        "\\[image.cuda].version)",
+    ),
+    cuda_home: str | None = typer.Option(
+        None,
+        "--cuda-home",
+        help="CUDA toolkit container path, for example /usr/local/cuda "
+        "(overrides \\[image.cuda].home)",
+    ),
+    cuda_arch: list[str] = typer.Option(
+        [],
+        "--cuda-arch",
+        help="CUDA compute architecture for native kernels; repeat to add "
+        "several. Replaces the \\[image.cuda].architectures list when "
+        "supplied",
+    ),
+    cuda_max_jobs: int | None = typer.Option(
+        None,
+        "--cuda-max-jobs",
+        help="Maximum parallel native compile jobs (overrides "
+        "\\[image.cuda].max_jobs)",
+    ),
+    mamba_packages: list[str] = typer.Option(
+        [],
+        "--mamba-package",
+        help="Python package to build against the CUDA torch install; repeat "
+        "to add several. Replaces the \\[image.mamba].packages list when "
+        "supplied",
+    ),
+    mamba_no_build_isolation: bool | None = typer.Option(
+        None,
+        "--mamba-no-build-isolation/--mamba-build-isolation",
+        help="Use the image torch/CUDA when building mamba packages instead "
+        "of an isolated build environment (overrides "
+        "\\[image.mamba].no_build_isolation)",
+    ),
     apt_packages: list[str] = typer.Option(
         [],
         "--apt-package",
@@ -300,6 +399,12 @@ def export(
             platform=platform,
             apt_packages=apt_packages,
             exclude=exclude,
+            cuda_version=cuda_version,
+            cuda_home=cuda_home,
+            cuda_arch=cuda_arch,
+            cuda_max_jobs=cuda_max_jobs,
+            mamba_packages=mamba_packages,
+            mamba_no_build_isolation=mamba_no_build_isolation,
             env=_parse_pairs("env", env),
             labels=_parse_pairs("label", labels),
         )

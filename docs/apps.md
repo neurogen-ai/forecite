@@ -695,6 +695,12 @@ and a missing section fails the export even when the flags supply every value.
 | `--torch SPEC` | `[image].torch_version` | Torch pin, for example `2.6.0+cu124` |
 | `--torch-index-url URL` | `[image].torch_index_url` | Wheel index for the torch pin |
 | `--platform PLATFORM` | `[image].platform` | Target platform, for example `linux/arm64` |
+| `--cuda-version VERSION` | `[image.cuda].version` | CUDA toolkit version recorded in the tag and manifest, for example `12.4` |
+| `--cuda-home PATH` | `[image.cuda].home` | CUDA toolkit container path, for example `/usr/local/cuda` |
+| `--cuda-arch ARCH` | `[image.cuda].architectures` | CUDA compute architecture for native kernels, repeatable. Replaces the table list when supplied |
+| `--cuda-max-jobs N` | `[image.cuda].max_jobs` | Maximum parallel native compile jobs |
+| `--mamba-package PACKAGE` | `[image.mamba].packages` | Native package to build against the image torch/CUDA, repeatable. Replaces the table list when supplied |
+| `--mamba-no-build-isolation/--mamba-build-isolation` | `[image.mamba].no_build_isolation` | Build mamba packages against the image environment or an isolated one |
 | `--apt-package PACKAGE` | `[image].apt_packages` | Extra apt package, repeatable. Replaces the section list when supplied |
 | `--exclude PATTERN` | `[image].exclude` | Project snapshot exclusion pattern, repeatable. Replaces the section list when supplied; the default exclusions always apply, and an in-project `--output` parent also adds generated-artifact excludes scoped to that parent |
 | `--env KEY=VALUE` | none | Image env value, repeatable. Merges with `[image.env]` and wins on a shared key |
@@ -717,7 +723,15 @@ name in the message.
 | `platform` | `linux/amd64` | Target platform |
 | `torch_version` | none | Torch pin installed before the requirements. Without it the image carries no torch layer |
 | `torch_index_url` | none | Index for the torch pin. It is required when `torch_version` carries a `+` tag, because PyPI has no local-tag wheels |
-| `apt_packages` | empty list | Apt packages installed after the base image and before torch |
+| `[image.cuda]` | omitted | Optional table. Its presence enables the CUDA build environment, even when every field uses its default |
+| `[image.cuda].version` | none | CUDA toolkit version used to label the tag and manifest, for example `12.4`. It does not install or select the toolkit |
+| `[image.cuda].home` | `/usr/local/cuda` | Absolute container path to the CUDA toolkit |
+| `[image.cuda].architectures` | empty list | CUDA compute architectures for `TORCH_CUDA_ARCH_LIST`, for example `["8.6", "8.9", "10.0+PTX"]` |
+| `[image.cuda].max_jobs` | none | `MAX_JOBS` value for the native build |
+| `[image.mamba]` | omitted | Optional table. Its presence requires at least one package and also emits the default CUDA environment when `[image.cuda]` is omitted |
+| `[image.mamba].packages` | required when the table is present | Packages built after torch and before project requirements, for example pinned `causal-conv1d` and `mamba-ssm` |
+| `[image.mamba].no_build_isolation` | `true` | Build mamba packages against the image torch/CUDA instead of a pip build-isolation environment |
+| `apt_packages` | empty list | Apt packages installed after the base image and before torch. Configuring `[image.mamba]` also adds `build-essential` and `ninja-build` |
 | `exclude` | empty list | Extra project-snapshot exclusion patterns. They add to the default exclusions, which include VCS data, virtualenvs, caches, build output, logs, `.env`, `.env.*`, and key and database files. When `--output` is inside the project, the generated `context/` directory and `image.manifest.json` under that output parent are excluded there too, not at any depth across the project |
 | `requirements` | none | Requirements file that replaces the generated one. A relative path resolves against the project root |
 | `[image.env]` | empty table | Image env values, as `KEY = "value"` string pairs |
@@ -753,6 +767,69 @@ apt_packages = ["git"]
 [image.labels]
 "org.opencontainers.image.source" = "https://example.invalid/project"
 ```
+
+### CUDA and native kernels
+
+`mamba-ssm` and `causal-conv1d` need a CUDA development toolkit to compile
+their kernels. The exporter does not install the toolkit or inspect the base
+image, so choose a CUDA devel base image that provides `nvcc`, CUDA headers, and
+CUDA runtime libraries. The image's Python must match `[image].python_version`;
+`python:*-slim` alone does not satisfy either requirement.
+
+```toml
+[image]
+base_image = "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel"
+python_version = "3.12"
+torch_version = "2.6.0+cu124"
+torch_index_url = "https://download.pytorch.org/whl/cu124"
+
+[image.cuda]
+version = "12.4"
+home = "/usr/local/cuda"
+architectures = ["8.6", "8.9", "10.0+PTX"]
+max_jobs = 4
+
+[image.mamba]
+packages = ["causal-conv1d==<pin>", "mamba-ssm==<pin>"]
+no_build_isolation = true
+```
+
+The `[image.cuda]` and `[image.mamba]` tables are optional and leave the
+original `[image]` keys unchanged. The Dockerfile sets `CUDA_HOME`, `CUDACXX`,
+`PATH`, and `LD_LIBRARY_PATH` before installing torch, then optionally sets
+`TORCH_CUDA_ARCH_LIST` and `MAX_JOBS`. With the default no-build-isolation, it
+installs `ninja`, `packaging`, `wheel`, and `setuptools`, then installs the
+mamba packages in the configured order. Keep `causal-conv1d` before
+`mamba-ssm`; its optimized convolution path is a dependency, not an optional
+extra. The resolver adds `build-essential` and `ninja-build` when
+`[image.mamba]` is configured.
+
+`[image.cuda].architectures` is optional; when omitted, torch chooses its
+default architecture list for the installed CUDA build. Set it to cover every
+target GPU, because a kernel built only for one compute capability fails to
+load on another. A `[image.cuda]` table alone enables the CUDA environment,
+including when it only sets defaults; `[image.mamba]` alone also emits the
+default CUDA environment. The generated tag records the configured CUDA
+version and an architecture slug, but use an exact `--tag` when the base image
+or build inputs vary outside those fields.
+
+`[image.mamba].no_build_isolation` defaults to `true` so pip builds against the
+same torch/CUDA ABI that remains in the image. Isolated builds may install a
+different torch and leave an extension that cannot be imported. Setting
+`no_build_isolation = false` requires the `packages` list in the same table. If
+`[image.mamba]` is set with a non-CUDA torch pin, whether CPU or ROCm, the
+export fails before writing the context. An explicit requirements file that
+contains `torch` is also rejected when `[image.mamba]` is configured; keep
+torch in `[image].torch_version`.
+
+The CUDA variables are Docker `ENV` values, so they persist in the final image.
+`LD_LIBRARY_PATH` matters when mamba imports its compiled extension. Do not put
+`PATH` or `LD_LIBRARY_PATH` expansion in `[image.env]`; that table treats values
+literally. Use the `[image.cuda]` table instead.
+
+The export command still does not build the image or prove the extension
+imports. Run a Docker smoke test after `docker build`, and use a GPU runtime for
+a real kernel test.
 
 ### Output
 
@@ -804,12 +881,13 @@ is:
 docker build -t <image> OUT/<tag>/context
 ```
 
-The Dockerfile installs the base image, the apt packages, the pinned torch, the
-project requirements, the framework wheel or `neurogen==<version>` source, and
-the local dependency wheels with `--no-deps`. It then copies the project
-snapshot to `/workspace`, sets `NEUROGEN_PROJECT=/workspace`, and uses
-`/workspace` as the working directory. It never copies a generated marker or
-installs a project wheel. The image has no `ENTRYPOINT`, and its default `CMD`
+The Dockerfile installs the base image, the apt packages, the CUDA build
+environment when configured, the pinned torch, the mamba build prerequisites
+and packages when configured, the project requirements, the framework wheel or
+`neurogen==<version>` source, and the local dependency wheels with `--no-deps`.
+It then copies the project snapshot to `/workspace`, sets
+`NEUROGEN_PROJECT=/workspace`, and uses `/workspace` as the working directory.
+It never copies a generated marker or installs a project wheel. The image has no `ENTRYPOINT`, and its default `CMD`
 blocks, so a start with no command stays up for the provider's start script. A
 provider command replaces the default and runs as PID 1, so it names the
 program: `neurogen train --name smoke`. Experiments travel with the snapshot,
@@ -823,6 +901,8 @@ the `docker build` line:
 framework: source=checkout version=0.13.0 wheel=neurogen-0.13.0-py3-none-any.whl
 project: name=demo version=0.1.0 mode=source wheel=- source=files=12 bytes=3456
 requirements: source=generated entries=3
+cuda: version=- home=- arch=- max_jobs=-
+mamba: packages=0 no_build_isolation=-
 image: demo-image:0.13.0-py3.12-torch2.6.0-cu124
 platform: linux/amd64
 secret check: ok
@@ -865,12 +945,18 @@ demo-image:0.13.0-py3.12-torch2.6.0-cu124
 demo-image:0.13.0-py3.12-torch2.6.0-rocm6.2
 demo-image:0.13.0-py3.12-torch2.6.0-cpu
 demo-image:0.13.0-py3.12
+demo-image:0.13.0-py3.12-torch2.6.0-cu124-cuda12.4-arch8.6-8.9-10.0ptx
 ```
 
 The accelerator comes from the torch local tag, then from the last path
 segment of the torch index URL, then from a `cpu` default. Without a torch pin
-the tag ends at `-py<python>`. A platform other than `linux/amd64` appends its
-architecture, so `linux/arm64` yields `...-torch2.6.0-cu124-arm64`.
+the tag ends at `-py<python>`. A configured CUDA version appends
+`-cuda<version>`; configured architectures append `-arch<slug>`, where each
+architecture is lowercased, `+` is removed, and other punctuation except dots
+is removed (`8.6` stays `8.6`, `86` stays `86`, and `10.0+PTX` becomes
+`10.0ptx`). A platform other than
+`linux/amd64` appends its architecture, so `linux/arm64` yields
+`...-torch2.6.0-cu124-arm64`.
 
 `--tag REF` is exact when the last path segment of `REF` contains a colon, and
 a repository prefix otherwise. A prefix keeps the generated repository and tag:
@@ -891,8 +977,11 @@ framework source kind and version, the framework wheel filename and SHA-256,
 the project name, version, and mode, the project source snapshot path, file
 count, byte count, digest, and applied exclusions, the requirements source and
 SHA-256 (or `null` when the run has no requirements source), the Python, torch,
-accelerator, and base image values, the install order, and the env and label
-names. A PyPI framework source records `null` for
+accelerator, and base image values, the CUDA and mamba inputs when configured,
+the install order, and the env and label names. The CUDA object records the
+version, home, architectures, max jobs, and build env key names; the mamba
+object records package pins and the build-isolation choice. Values are never
+recorded. A PyPI framework source records `null` for
 its wheel filename and SHA-256, and the project wheel fields are `null` for a
 source snapshot. Filenames are relative. The manifest holds no timestamp,
 absolute path, config byte, secret value, or presigned URL, so identical
@@ -919,8 +1008,10 @@ in that file do not resolve in the container. The package must use the flat
 layout, `<package>/__init__.py` at the project root; a `src/` layout fails the
 export. The builder does not inspect the base image Python, CUDA, or ROCm
 versions, so torch and base image compatibility remain operator
-responsibilities. The package is checked for presence at export time, but
-import verification stays a separate Docker smoke test.
+responsibilities. It does not install a CUDA toolkit: a CUDA devel base image
+must provide `nvcc` and the CUDA development libraries. The package is checked
+for presence at export time, but import verification, including any mamba
+extension, stays a separate Docker smoke test.
 
 Code: src/neurogen/apps/image.py, src/neurogen/image/plan.py,
 src/neurogen/image/resolve.py, src/neurogen/image/dockerfile.py,
