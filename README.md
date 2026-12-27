@@ -301,6 +301,6 @@ Docs can be found at
 [docs/index.md](https://github.com/neurogen-ai/forecite/blob/main/docs/index.md),
 which links each guide and design note. See
 [CHANGELOG.md](https://github.com/neurogen-ai/forecite/blob/main/CHANGELOG.md)
-for an overview of the project's history, release by release. The record for
-the current release is
-[plans/releases/archive/0.15.0.md](https://github.com/neurogen-ai/forecite/blob/main/plans/releases/archive/0.15.0.md).
+for an overview of the project's history, release by release. The open record
+for the next release cycle is
+[plans/releases/0.16.0.md](https://github.com/neurogen-ai/forecite/blob/main/plans/releases/0.16.0.md).
