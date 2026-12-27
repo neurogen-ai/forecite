@@ -123,8 +123,14 @@ class RoPETransformerBlock(nn.Module):
         )
 
     def forward(self, x: Tensor, mask: Tensor | None = None) -> Tensor:
+        T = x.size(1)
+        causal_mask = torch.tril(torch.ones(T, T, device=x.device, dtype=torch.bool))
+        attn_mask = causal_mask[None, None, :, :]
+        if mask is not None:
+            attn_mask = attn_mask & mask[:, None, None, :]
+
         out = x
-        out = out + self.attn(nn.functional.rms_norm(out, (out.size(-1),)), mask)
+        out = out + self.attn(nn.functional.rms_norm(out, (out.size(-1),)), attn_mask)
         out = out + self.ffn(nn.functional.rms_norm(out, (out.size(-1),)))
         return out
 

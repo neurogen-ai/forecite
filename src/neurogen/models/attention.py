@@ -55,11 +55,7 @@ def apply_rope(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
 
 
 class RoPEAttention(nn.Module):
-    """Multi-head self-attention with RoPE, run through SDPA.
-
-    The attention is bidirectional: only the key-padding mask is applied, so
-    every real token can attend to every other real token.
-    """
+    """Multi-head self-attention with RoPE, run through SDPA."""
 
     def __init__(
         self,
@@ -102,9 +98,9 @@ class RoPEAttention(nn.Module):
         q = apply_rope(q, cos, sin)
         k = apply_rope(k, cos, sin)
 
-        # mask is (B, T) key-padding, True where a token is real; broadcast
-        # to (B, 1, 1, T) for SDPA. No causal mask: attention is bidirectional.
-        attn_mask = None if mask is None else mask[:, None, None, :]
+        attn_mask = None
+        if mask is not None:
+            attn_mask = mask[:, None, None, :] if mask.dim() == 2 else mask
 
         out = nn.functional.scaled_dot_product_attention(
             q,

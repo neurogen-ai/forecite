@@ -33,8 +33,6 @@ attention, and class weights in the cross-entropy losses.
 
 - `single_byte` reserves `<mask>` at id `259` and `VOCAB_SIZE` is `260`; resize
   a `259`-vocabulary checkpoint or keep it on the old tokenizer.
-- `rhae_gen_base` `r`/`rope` layers are bidirectional: the causal mask is gone,
-  so next-token training can attend to the target position and later tokens.
 - `transformer_class` adds RoPE and renames its attention parameters, so
   existing checkpoints do not load.
 - A dataset subclass can no longer mask a configured special token id.
@@ -45,8 +43,8 @@ attention, and class weights in the cross-entropy losses.
 - The masking module is single-view, replaces spans with one mask id, and has no
   random-token replacement.
 - HF tokenizers need an explicit mask token before the model is built.
-- `RoPEAttention` has no causal option and no direct test.
-- `rhae_gen_base` weights trained before 0.15.0 are not a behavioral baseline.
+- `RoPEAttention` has no causal option and no direct test; `rhae_gen_base`
+  builds its causal mask in the block.
 
 Record: [plans/releases/archive/0.15.0.md](plans/releases/archive/0.15.0.md)
 
