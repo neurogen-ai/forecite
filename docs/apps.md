@@ -818,9 +818,9 @@ same torch/CUDA ABI that remains in the image. Isolated builds may install a
 different torch and leave an extension that cannot be imported. Setting
 `no_build_isolation = false` requires the `packages` list in the same table. If
 `[image.mamba]` is set with a non-CUDA torch pin, whether CPU or ROCm, the
-export fails before writing the context. An explicit requirements file that
-contains `torch` is also rejected when `[image.mamba]` is configured; keep
-torch in `[image].torch_version`.
+export fails before writing the context. An explicit requirements file or a
+generated project dependency that contains `torch` is also rejected when
+`[image.mamba]` is configured; keep torch in `[image].torch_version`.
 
 The CUDA variables are Docker `ENV` values, so they persist in the final image.
 `LD_LIBRARY_PATH` matters when mamba imports its compiled extension. Do not put

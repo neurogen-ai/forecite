@@ -119,10 +119,10 @@ rather than installing a different torch into a temporary build environment.
 That keeps the compiled extension on the same ABI as the runtime image.
 
 `[image.mamba]` with a non-CUDA torch pin, whether CPU or ROCm, is rejected at
-export time. An explicit requirements file that contains `torch` is also
-rejected when `[image.mamba]` is configured, because a second torch install
-would break the compiled extension ABI. Keep torch in
-`[image].torch_version`.
+export time. An explicit requirements file or a generated project dependency
+that contains `torch` is also rejected when `[image.mamba]` is configured,
+because a second torch install would break the compiled extension ABI. Keep
+torch in `[image].torch_version`.
 
 `[image.cuda].architectures` is optional. When omitted, torch chooses its
 default architecture list for the installed CUDA build; set it explicitly to
@@ -135,9 +135,9 @@ slug (`8.6` stays `8.6`, and `10.0+PTX` becomes `10.0ptx`), but pass an exact
 
 The CUDA variables remain in the final image; `LD_LIBRARY_PATH` is needed when
 the extension imports. Appending `$LD_LIBRARY_PATH` can leave a trailing empty
-element when the base image leaves it unset; use a devel base that defines it
-or pin the full expected path in `[image.cuda].home` and an explicit
-`LD_LIBRARY_PATH`. The export command still does not build or run the image, so
+element when the base image leaves it unset; use a devel base that defines it,
+or set a literal full path in `[image.env].LD_LIBRARY_PATH` to override the
+generated value. The export command still does not build or run the image, so
 verify both layers:
 
 ```console
