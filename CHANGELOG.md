@@ -5,6 +5,52 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.16.0
+
+Optional CUDA and mamba build inputs let image export compile native kernels.
+
+- **CUDA build inputs**: `[image.cuda]` sets `version`, `home`, `architectures`,
+  and `max_jobs`; the Dockerfile writes `CUDA_HOME`, `CUDACXX`, `PATH`, and
+  `LD_LIBRARY_PATH` before torch, and optionally `TORCH_CUDA_ARCH_LIST` and
+  `MAX_JOBS`.
+- **Mamba packages**: `[image.mamba]` installs pinned native packages after
+  torch, adds `build-essential` and `ninja-build` to the apt layer, and builds
+  without isolation by default against the image torch and CUDA.
+- **Validation**: mamba rejects a CPU or ROCm torch pin and a `torch` entry in
+  an explicit or generated requirements source. A mamba-only table gets the
+  default CUDA environment.
+- **CLI**: `--cuda-version`, `--cuda-home`, `--cuda-arch`, `--cuda-max-jobs`,
+  `--mamba-package`, and `--mamba-no-build-isolation/--mamba-build-isolation`
+  override the nested tables.
+- **Tags and manifest**: the image tag appends `cuda<version>` and `arch<slug>`.
+  The manifest records nullable `cuda` and `mamba` objects with build env key
+  names and package pins, never env values.
+- **Documentation**: `README.md`, `docs/apps.md`, `docs/image-deployment.md`,
+  and `config/config.example.toml` cover the tables, flags, install order,
+  torch guards, tag suffix, manifest fields, and Docker smoke test.
+
+### Known limits
+
+- The exporter writes the context only. It does not install a toolkit, build the
+  image, import the mamba packages, or run a kernel; those checks stay in a
+  Docker smoke test and a GPU runtime. `[image.cuda].version` labels the tag and
+  manifest but does not select the toolkit.
+- A CUDA devel base image must provide `nvcc`, headers, and runtime libraries.
+  Omitted architectures leave the list to torch, and a kernel built for one
+  compute capability still fails to load on another.
+- The loader path assumes x86_64 or aarch64. A three-component CUDA version needs
+  another spelling or an exact `--tag`.
+- Mamba validation sees only an explicit torch pin and each requirements entry,
+  not the resolved graph, so a transitive or differently named torch source is
+  not detected. Base image digests, package hashes, and the GPU driver stay
+  operator inputs.
+- The manifest schema stays `1` while gaining nullable `cuda` and `mamba`
+  objects, so a strict consumer must accept the new keys. `LD_LIBRARY_PATH` stays
+  expanded at runtime, so an unset base variable can leave a trailing empty path
+  element.
+
+Record: [plans/releases/archive/0.16.0.md](plans/releases/archive/0.16.0.md)
+
 ## 0.15.0
 
 Text-sequence masking, a mask token in the builtin tokenizer, shared RoPE
