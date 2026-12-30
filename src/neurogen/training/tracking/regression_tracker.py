@@ -187,6 +187,8 @@ class RegregressionTracker(MetricTracker):
         preds = self._gather_store(store_name=f"{prefix}_preds")
         y_true = self._gather_store(store_name=f"{prefix}_y")
         _ = self._gather_store(store_name=f"{prefix}_ids")
+        if y_true.numel() == preds.numel() and y_true.shape != preds.shape:
+            y_true = y_true.reshape(preds.shape)
 
         self._log_plots(prefix, preds_t=preds, y_true_t=y_true, step=step)
 

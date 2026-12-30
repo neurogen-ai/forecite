@@ -28,4 +28,11 @@ class MAE(nn.L1Loss):
         output: Output,
         batch: Batch,
     ) -> Tensor:
-        return self.fn(output.prediction, batch.y)
+        prediction = output.prediction
+        target = batch.y
+        if target.numel() != prediction.numel():
+            raise ValueError(
+                "MAE target element count must match prediction: "
+                f"prediction {tuple(prediction.shape)}, target {tuple(target.shape)}"
+            )
+        return self.fn(prediction, target.reshape(prediction.shape))

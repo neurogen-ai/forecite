@@ -136,6 +136,22 @@ class TestRegressionTracker:
         )
         assert tracker.metric_store["train_MAE"][0].weight == 3
 
+    def test_accepts_flat_targets_for_single_prediction(
+        self, logged_figures: list[str]
+    ) -> None:
+        tracker = RegregressionTracker(device=CPU, dtype=FP32)
+        preds = torch.tensor([[1.0], [2.0], [4.0]])
+        y = torch.tensor([1.0, 3.0, 2.0])
+        _feed(tracker, "train", ids=_ids(3), preds=preds, y=y)
+
+        tracker.calc_metrics(prefix="train", step=0)
+
+        scores = _scores(tracker)
+        assert scores["train_MAE"] == pytest.approx(1.0)
+        assert scores["train_WAPE"] == pytest.approx(
+            float((torch.abs(y - preds.reshape(-1)).sum() / y.sum()) * 100)
+        )
+
 
 # --------------------------------------------------------------------------
 # Binary classification tracker (logits in, threshold metrics out)

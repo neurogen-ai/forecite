@@ -120,6 +120,25 @@ class TestMeanAbsoluteError:
         assert one_row.item() == pytest.approx(2.0, abs=1e-6)
         assert four_rows.item() == pytest.approx(2.0, abs=1e-6)
 
+    def test_accepts_flat_single_target(self) -> None:
+        loss = MAE(config=None)
+
+        result = loss(
+            SimpleNamespace(prediction=torch.zeros(2, 1)),
+            SimpleNamespace(y=torch.tensor([1.0, 3.0])),
+        )
+
+        assert result.item() == pytest.approx(2.0, abs=1e-6)
+
+    def test_rejects_target_count_mismatch(self) -> None:
+        loss = MAE(config=None)
+
+        with pytest.raises(ValueError, match="target element count"):
+            loss(
+                SimpleNamespace(prediction=torch.zeros(2, 1)),
+                SimpleNamespace(y=torch.tensor([1.0])),
+            )
+
     def test_empty_batch_returns_nan(self) -> None:
         loss = MAE(config=None)
 
@@ -188,6 +207,23 @@ class TestVarianceScaledMAE:
 
         assert result.ndim == 0
         assert result.item() == pytest.approx(expected, abs=1e-6)
+
+    def test_accepts_flat_single_target(self) -> None:
+        result = MAE_Var()(
+            SimpleNamespace(
+                prediction=torch.zeros(2, 1), sigma=torch.tensor([[2.0], [1.0]])
+            ),
+            SimpleNamespace(y=torch.tensor([2.0, 0.0])),
+        )
+
+        assert result.item() == pytest.approx((1.0 + LN2) / 2.0, abs=1e-6)
+
+    def test_rejects_target_count_mismatch(self) -> None:
+        with pytest.raises(ValueError, match="target element count"):
+            MAE_Var()(
+                SimpleNamespace(prediction=torch.zeros(2, 1), sigma=torch.ones(2, 1)),
+                SimpleNamespace(y=torch.tensor([1.0])),
+            )
 
     def test_empty_batch_returns_nan(self) -> None:
         result = MAE_Var()(
@@ -284,6 +320,17 @@ class TestBinaryCrossEntropy:
 
         assert one_row.item() == pytest.approx(LN2, abs=1e-6)
         assert four_rows.item() == pytest.approx(LN2, abs=1e-6)
+
+    def test_accepts_flat_single_target(self) -> None:
+        loss_fn = BinaryCrossEntropyLoss(config=None)
+
+        result = loss_fn(
+            SimpleNamespace(logits=torch.zeros(2, 1)),
+            batch(torch.tensor([1.0, 0.0])),
+        )
+
+        assert result.ndim == 0
+        assert result.item() == pytest.approx(LN2, abs=1e-6)
 
     @pytest.mark.parametrize("dtype", [torch.long, torch.float32])
     def test_accepts_multilabel_target_dtypes(self, dtype: torch.dtype) -> None:

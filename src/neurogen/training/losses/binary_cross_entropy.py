@@ -30,7 +30,8 @@ class BinaryCrossEntropyLoss(Module, LossFn[TokenBatch, BCEOutput]):
         """Reject scalar logits and mismatched target or weight counts.
 
         Binary logits are ``(B,)`` or ``(B, 1)`` and multi-label logits are
-        ``(B, K)``; both flatten to one target per logit element.
+        ``(B, K)``. Targets may be ``(B,)``, ``(B, 1)``, or ``(B, K)``; the
+        loss flattens both sides to one target per logit element.
         """
         if logits.ndim < 1:
             raise ValueError(

@@ -17,7 +17,14 @@ class MAE_Var(nn.Module):
         super().__init__()
     
     def forward(self,output: Output, batch: Batch) -> Tensor:
-        mae = abs(batch.y - output.prediction)
+        prediction = output.prediction
+        target = batch.y
+        if target.numel() != prediction.numel():
+            raise ValueError(
+                "MAE_Var target element count must match prediction: "
+                f"prediction {tuple(prediction.shape)}, target {tuple(target.shape)}"
+            )
+        mae = abs(target.reshape(prediction.shape) - prediction)
         loss = (mae / output.sigma) + log(output.sigma)
         loss_scalar = mean(loss)
         return loss_scalar
