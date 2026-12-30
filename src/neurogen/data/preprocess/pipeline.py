@@ -244,7 +244,6 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         written_total = int(n_finished)
         run_total = 0
         for i in range(n_partitions):
-            logger.debug(f'Beggining part {i}')
             if cache_dir is not None:
                 cache_files = cache_partition_files(cache_dir, part_col, i)
                 if cache_files:
