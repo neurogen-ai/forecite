@@ -42,7 +42,9 @@ experiment_name = "__PACKAGE__-builtin-example"
 SEED = 0
 
 # Parquet input columns. ``tokens`` is already tokenised as ``list[int]`` and
-# ``targets`` is the continuous score the formatter turns into a class index.
+# ``targets`` is the continuous score the formatter returns as the target.
+# ``Y_COL`` may be a list of column names; the dataset then caches one
+# list-valued target with one value per named column.
 X_COLS = ["tokens"]
 Y_COL = "targets"
 ID_COL = "id"
@@ -51,7 +53,7 @@ ID_COL = "id"
 MAX_LEN = 8
 
 # Binary logits: one score per example. The generated targets are already
-# float 0.0/1.0, so the dataset keeps the default cast formatter.
+# float 0.0/1.0, so the dataset keeps the default raw-target formatter.
 N_OUT = 1
 
 EPOCHS = 1

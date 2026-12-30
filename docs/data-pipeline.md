@@ -630,14 +630,19 @@ through the `@component` factory pattern. Two text datasets ship:
   `TextSequenceBatch` whose target is the input window shifted by `offset`, so
   `offset=0` is a plain autoencoder. Pair it with `TextSequenceStrategy`.
 - **TextScalarDataset** - the classification sibling. It takes the same token
-  columns, but the target comes from a dedicated `y` column. A per-row
-  `formatter` supplied to the constructor formats it. The default is a `(1,)`
-  float tensor. `ThresholdTargetFormater(thresholds=[...])` takes the inner
-  boundaries between adjacent classes, so the class count is
-  `len(thresholds) + 1`, and emits a `(1,)` `torch.long` class index. Binary
-  classification is one boundary, for example `thresholds=[0.5]`. The dataset
-  also takes a `thresholds=` convenience that builds the formatter. Each
-  example returns a `TokenBatch` for `ClassificationStrategy`.
+  columns, but the target comes from one or more `y` columns. A string names
+  one target column; a list names several columns whose values are
+  concatenated into one list-valued target with `pl.concat_list` before the
+  cache is written. A per-row `formatter` supplied to the constructor formats
+  the cached target. The default `cast_target` returns the raw values as a
+  tensor: a scalar stays 0-d, and a list keeps its length and values. After
+  collation a scalar target is `(B,)` and a list target is `(B, K)`.
+  `ThresholdTargetFormater(thresholds=[...])` takes the inner boundaries
+  between adjacent classes, so the class count is `len(thresholds) + 1`, and
+  replaces every target value with a `torch.long` class index independently.
+  Binary classification is one boundary, for example `thresholds=[0.5]`. The
+  dataset also takes a `thresholds=` convenience that builds the formatter.
+  Each example returns a `TokenBatch` for `ClassificationStrategy`.
 
 Neither builds a citation-graph neighbourhood, so they suit Transformer-style
 sequence and classification models.
@@ -652,8 +657,9 @@ Their configs carry the knobs a run needs:
 - sampling: `subsample`
 - outputs: `return_id`; `TextSequenceDataset` adds `offset` and `n_targets`
   and does not take `y` (its target is the offset view of the input).
-  `TextScalarDataset` adds `y`, takes the label transform from the constructor
-  as a `formatter` or a `thresholds=` list, and does not take `offset`.
+  `TextScalarDataset` adds `y` (a column name or list of column names), takes
+  the label transform from the constructor as a `formatter` or a
+  `thresholds=` list, and does not take `offset`.
 
 `offset` shifts the target window relative to the start of `x`. `n_targets`
 (`None` by default) keeps only the final `n_targets` positions of that offset
@@ -751,13 +757,18 @@ A `Formater` is a per-row callable that transforms already-selected values into
 model tensors. It does not choose columns, because datasets own column
 selection and formaters own value formatting.
 
+- **cast_target** - default for `TextScalarDataset`; returns raw target values
+  as a tensor, with a scalar staying 0-d and a list keeping its shape.
+- **ThresholdTargetFormater** - replaces each target value with a long class
+  index, independently for every element of a scalar or tensor target.
 - **GraphFormater** - tensor conversion, x truncation, graph_x pad/truncate to
   `top_k`, class-weight lookup.
 - **CitationGraphFormater** - flattening and padding to `max_len` /
   `graph_max_len` with the pad token id, plus mask construction.
 
-Formaters are frozen dataclasses, so they compose cleanly with the Pydantic
-dataset configs.
+Formaters are module-level functions or frozen dataclasses, so they compose
+cleanly with the Pydantic dataset configs.
 
-Code: src/neurogen/data/formaters/base.py, src/neurogen/data/formaters/graph.py,
+Code: src/neurogen/data/formaters/base.py, src/neurogen/data/formaters/scalar.py,
+src/neurogen/data/formaters/graph.py,
 src/neurogen/data/formaters/citation_graph.py
