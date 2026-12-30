@@ -7,22 +7,27 @@ migration detail. Pre-0.1 history is in
 
 ## 0.16.1
 
-Preprocess staging cache writes are now bounded by the partition size.
+Preprocess cache writes are bounded by the partition size, and token columns
+support large vocabularies.
 
 - **Bounded cache writes**: `neurogen preprocess` writes one cache parquet file
   per partition with a streaming sink, so `--rows-per-part` bounds cache-write
   memory instead of a global partition sort running first.
 - **Partition-local cache reads**: each partition pass scans only its own cache
   file, and the partition key is not stored in that file.
+- **Large tokenizers**: `tokenise` writes `pl.List(pl.UInt32)` token columns, so
+  ids above 65535 from tokenizers such as `gpt-oss-120b` no longer fail the run.
 - **Cache log**: the cache log line reports the run directory, rows, stored
   columns, partition count, and total size.
 - **Documentation**: `docs/data-pipeline.md` and `docs/apps.md` describe the
-  partitioned cache directory and the streaming write.
+  partitioned cache directory, the streaming write, and UInt32 token columns.
 
 ### Known limits
 
 - The cache uses Polars 1.38.1's unstable `PartitionBy` API and creates one
   cache file per partition.
+- Token columns use `UInt32`: half the size of `Int64`, but twice the `UInt16`
+  columns used before.
 
 Record: [plans/releases/archive/0.16.1.md](plans/releases/archive/0.16.1.md)
 
