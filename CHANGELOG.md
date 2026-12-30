@@ -5,6 +5,27 @@ linked record is authoritative for the rationale, internals, tests, and full
 migration detail. Pre-0.1 history is in
 [`plans/legacy/legacy-changelog.md`](plans/legacy/legacy-changelog.md).
 
+## 0.16.1
+
+Preprocess staging cache writes are now bounded by the partition size.
+
+- **Bounded cache writes**: `neurogen preprocess` writes one cache parquet file
+  per partition with a streaming sink, so `--rows-per-part` bounds cache-write
+  memory instead of a global partition sort running first.
+- **Partition-local cache reads**: each partition pass scans only its own cache
+  file, and the partition key is not stored in that file.
+- **Cache log**: the cache log line reports the run directory, rows, stored
+  columns, partition count, and total size.
+- **Documentation**: `docs/data-pipeline.md` and `docs/apps.md` describe the
+  partitioned cache directory and the streaming write.
+
+### Known limits
+
+- The cache uses Polars 1.38.1's unstable `PartitionBy` API and creates one
+  cache file per partition.
+
+Record: [plans/releases/archive/0.16.1.md](plans/releases/archive/0.16.1.md)
+
 ## 0.16.0
 
 Optional CUDA and mamba build inputs let image export compile native kernels.
