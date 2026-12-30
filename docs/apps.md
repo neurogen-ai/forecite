@@ -180,14 +180,15 @@ Use `--list-ops` for the authoritative field list of builtin and project ops.
 ### Staged cache
 
 After the dataset-scope ops, rows are numbered and split into partitions. Unless
-`--dry-run` is set, the pipeline materialises that frame into one partitioned
-zstd parquet under `$FORECITE_CACHE_DIR` (default `./.temp`)
-`/preprocess/<uuid>/cache.parquet`, then each partition pass scans that compact
-file instead of re-evaluating the whole dataset pipeline. `--cache/--no-cache`
-(default `--cache`) toggles the materialisation; `--no-cache` builds each
-partition straight from the lazy frame. The cache is run state, not a durable
-dataset cache. `--clear-temp` is on by default: it removes the cache directory
-whether the run succeeds or fails.
+`--dry-run` is set, the pipeline materialises that frame as one zstd parquet
+file per partition under `$FORECITE_CACHE_DIR` (default `./.temp`)
+`/preprocess/<uuid>/`, then each partition pass scans its own compact file
+instead of re-evaluating the whole dataset pipeline. The streaming sink never
+sorts or materialises the whole frame. `--cache/--no-cache` (default `--cache`)
+toggles the materialisation; `--no-cache` builds each partition straight from
+the lazy frame. The cache is run state, not a durable dataset cache.
+`--clear-temp` is on by default: it removes the cache directory whether the run
+succeeds or fails.
 
 Output is partitioned via `--partitions`/`-p` or `--rows-per-part`/`-rp` with
 zstd compression (`--compression-level`). Dataset-wide row numbering is off by
