@@ -19,6 +19,8 @@ support large vocabularies.
   ids above 65535 from tokenizers such as `gpt-oss-120b` no longer fail the run.
 - **Cache log**: the cache log line reports the run directory, rows, stored
   columns, partition count, and total size.
+- **Quieter logs**: the misspelled per-partition `Beggining part` debug line is
+  removed.
 - **Documentation**: `docs/data-pipeline.md` and `docs/apps.md` describe the
   partitioned cache directory, the streaming write, and UInt32 token columns.
 
