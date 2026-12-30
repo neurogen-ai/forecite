@@ -308,6 +308,33 @@ class TestPipeline:
         by_text = {row["text"]: row["text_tok"] for row in df.iter_rows(named=True)}
         assert by_text["hi"] == [BOS_TOKEN_ID, ord("h"), ord("i"), EOS_TOKEN_ID]
 
+    def test_tokenise_accepts_ids_above_uint16(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Large tokenizer vocabularies use UInt32 token ids."""
+        from neurogen.data.preprocess import tokenise as tokenise_module
+
+        class _LargeVocabTokenizer:
+            def __call__(self, texts: list[str], **kwargs: Any) -> dict[str, Any]:
+                del kwargs
+                return {"input_ids": [[91093, 201087] for _ in texts]}
+
+        monkeypatch.setattr(
+            tokenise_module,
+            "load_tokenizer",
+            lambda *args, **kwargs: _LargeVocabTokenizer(),
+        )
+        monkeypatch.setattr(tokenise_module, "_tokenisers", {})
+        frame = pl.DataFrame({"text": ["large vocab"]})
+
+        result = tokenise_module.main(
+            frame.lazy(), "hf:large-vocab", ["text"]
+        ).collect()
+
+        assert tokenise_module.TOKEN_DTYPE == pl.List(pl.UInt32)
+        assert result.schema["text_tokens"] == pl.List(pl.UInt32)
+        assert result["text_tokens"].to_list() == [[91093, 201087]]
+
     def test_embed_custom_suffix_replaces_default(
         self, sources: tuple[LocalDataSource, LocalDataSource]
     ) -> None:

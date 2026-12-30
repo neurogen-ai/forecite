@@ -19,10 +19,10 @@ __all__ = [
     "main",
 ]
 
-# Token ids are byte values plus BOS/EOS/PAD, so every id fits in 16 bits
-# (<= 65535). UInt16 instead of Int64 quarters the on-disk and in-memory cost
-# of the token columns; datasets cast back to long at load time.
-TOKEN_DTYPE = pl.List(pl.UInt16)
+# Large Hugging Face vocabularies exceed 16 bits, so token ids need UInt32.
+# It halves the on-disk and in-memory cost of Int64 token columns while
+# covering every current tokenizer; datasets cast back to long at load time.
+TOKEN_DTYPE = pl.List(pl.UInt32)
 
 # Cache keyed by (tokeniser ref, kwargs) so a run that passes constructor
 # kwargs does not reuse a tokeniser built without them.
@@ -60,7 +60,7 @@ class TokeniseConfig(BaseModel):
 
 @preprocess_op("tokenise")
 class TokeniseOp:
-    """Tokenise text columns into ``List(UInt16)`` token id columns."""
+    """Tokenise text columns into ``List(UInt32)`` token id columns."""
 
     config = TokeniseConfig
 
