@@ -17,8 +17,10 @@ class TokenBatch(NamedTuple):
     Attributes:
         id: ``(B,)`` row identifiers.
         x: ``(B, T)`` long token ids, padded to ``max_len`` with ``pad_token_id``.
-        y: ``(B, 1)`` float regression/raw targets, or ``(B, 1)`` long class
-            indices when ``ThresholdTargetFormater`` is used.
+        y: ``(B,)`` raw targets for one target column, or ``(B, K)`` raw
+            targets when the dataset concatenates K target columns.
+            ``ThresholdTargetFormater`` replaces each value with a long class
+            index, keeping the same shape.
         mask: ``(B, T)`` bool key-padding mask, True where a token is real
             (not padding). Attention consumers broadcast it to head shape
             themselves, e.g. ``mask[:, None, None, :]`` for SDPA.

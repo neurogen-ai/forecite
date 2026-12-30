@@ -10,14 +10,16 @@ Token-id text dataset for scalar-target (classification) training.
 
 The sibling of :class:`~data.datasets.text_sequence_dataset.TextSequenceDataset`:
 it concatenates the requested token columns and returns a ``TokenBatch`` whose
-``y`` comes from a dedicated target column instead of an offset view of ``x``.
+``y`` comes from one or more target columns instead of an offset view of ``x``.
 Pair it with ``ClassificationStrategy``.
 
-The target column is turned into the batch ``y`` by a per-row ``formatter``
-supplied at construction time, so the dataset stays agnostic to
-binary/regression/multi-class encodings. The formatter runs inside
-``__getitem__`` and never shapes the cached frame, so it is a constructor
-argument rather than a config field.
+A single string ``y`` names one target column. A list of strings names several
+columns whose values are concatenated into one list-valued target with
+``pl.concat_list`` before the frame is cached. The cached target is turned into
+the batch ``y`` by a per-row ``formatter`` supplied at construction time, so
+the dataset stays agnostic to binary/regression/multi-class encodings. The
+formatter runs inside ``__getitem__`` and never shapes the cached frame, so it
+is a constructor argument rather than a config field.
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ from neurogen.data.datasets.types import TokenBatch
 from neurogen.data.formaters.base import Formater
 from neurogen.data.formaters.scalar import (
     ThresholdTargetFormater,
-    cast_scalar_target,
+    cast_target,
 )
 from neurogen.data.sources import DataSource, get_source_identity
 from neurogen.data.tokenisers import load_tokenizer
@@ -73,7 +75,7 @@ _ = setup_logger(logger)
 class MyTextScalarDatasetConfig(BaseModel):
     loc: str
     x: list[str]
-    y: str
+    y: str | list[str]
     id_col: str = "id"
     meta_cols: list[str] = []
     filter: pl.Expr | None = None
@@ -111,6 +113,18 @@ class MyTextScalarDatasetConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _require_target_columns(self) -> Self:
+        """Reject an empty target list before the cache build starts."""
+        if isinstance(self.y, list) and not self.y:
+            raise ValueError(f"{self.name}: y must name at least one target column")
+        return self
+
+
+def _target_columns(y: str | list[str]) -> list[str]:
+    """Return ``y`` as the list of source columns it names."""
+    return [y] if isinstance(y, str) else list(y)
+
 
 CACHE_EXCLUDE: frozenset[str] = POST_CACHE_FIELDS | {
     "truncate",
@@ -140,7 +154,7 @@ def cache_manifest(
     would serve a frame dropped at the old limit). ``offset`` does not exist
     on this config and is harmless. ``pad``/``pad_token_id`` are already
     excluded by ``POST_CACHE_FIELDS``, so the ``pad=False`` copy also matches.
-    ``y`` is included (it selects a cached column).
+    ``y`` is included (it selects or concatenates the cached target columns).
     """
     drop_over_length = bool(config.truncate and config.truncate_method == "drop")
     return config_manifest(
@@ -168,11 +182,14 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
 
     Assumes the parquet source already contains tokenised list columns
     (e.g. ``title abstract_tokens`` produced by the preprocess tokenise step)
-    and a target column (``config.y``). Each item's target value is passed
-    through ``formatter`` before it becomes the batch ``y``; the default casts
-    it to a ``(1,)`` float tensor. Pass ``thresholds`` as a convenience for
-    :class:`ThresholdTargetFormater`, which emits a ``(1,)`` ``long`` class
-    index. Pair it with ``ClassificationStrategy``.
+    and one or more target columns (``config.y``). A list ``y`` is cached as a
+    single list-valued target column. Each item's target value or values are
+    passed through ``formatter`` before they become the batch ``y``. The
+    default ``cast_target`` returns the raw values as a tensor: a scalar stays
+    0-d and a list keeps its length, so collation gives ``(B,)`` or ``(B, K)``.
+    Pass ``thresholds`` as a convenience for
+    :class:`ThresholdTargetFormater`, which emits one ``long`` class index per
+    target value. Pair it with ``ClassificationStrategy``.
     """
 
     config = MyTextScalarDatasetConfig
@@ -183,7 +200,7 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
         config: MyTextScalarDatasetConfig,
         source: DataSource,
         trunc_seed: int = 0,
-        formatter: Formater[Any, Tensor] = cast_scalar_target,
+        formatter: Formater[Any, Tensor] = cast_target,
         thresholds: Sequence[float] | None = None,
     ) -> None:
         super().__init__()
@@ -191,7 +208,7 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
         self.source = source
         self.trunc_seed = trunc_seed
         if thresholds is not None:
-            if formatter is not cast_scalar_target:
+            if formatter is not cast_target:
                 raise ValueError(
                     f"{config.name}: pass either formatter or thresholds, not both"
                 )
@@ -240,24 +257,28 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
         # an S3 prefix staged with nested keys is read in full.
         files = sorted(Path(self.data_path).rglob("*.par*"))
 
-        # Stem -> source column for each cached ``.ipc`` file. The target
-        # column keeps its configured name in the cache; ``__getitem__`` reads
-        # it positionally from ``df_y``, so only the stem has to stay ``y``.
-        parts: dict[str, str] = {"x": "x", "y": config.y}
+        # Stem -> source column for each cached ``.ipc`` file. A single target
+        # keeps its configured name; a list target is cached under ``y``.
+        # ``__getitem__`` reads it positionally from ``df_y``, so only the stem
+        # has to stay ``y``.
+        target_columns = _target_columns(config.y)
+        parts: dict[str, str] = {
+            "x": "x",
+            "y": "y" if isinstance(config.y, list) else config.y,
+        }
         if self.return_id:
             parts["id"] = self.id_col
 
         def build() -> dict[str, pl.LazyFrame]:
             columns = list(
-                set(
+                dict.fromkeys(
                     config.x
                     + config.meta_cols
-                    + [config.y]
+                    + target_columns
                     + ([config.id_col] if config.return_id else [])
+                    + ([config.time_col] if config.time_col else [])
                 )
             )
-            if config.time_col:
-                columns.append(config.time_col)
 
             lf: pl.LazyFrame = pl.scan_parquet(files).select(columns)
 
@@ -271,16 +292,23 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
             if config.t_end is not None and config.time_col:
                 lf = lf.filter(pl.col(config.time_col) < config.t_end)
 
+            # Build the cached x and y columns before dropping time/meta
+            # columns, so a list target that includes a time or meta column is
+            # still available to concat. Both expressions read the source frame,
+            # so an x or y column named like another target cannot shadow it.
+            cached_columns: dict[str, pl.Expr] = {
+                "x": pl.concat_list(config.x),
+            }
+            if isinstance(config.y, list):
+                cached_columns["y"] = pl.concat_list(target_columns)
+            lf = lf.with_columns(**cached_columns)
+
             # The scalar target has no per-example publication date output, so
             # the time column is only a filter input and never cached.
             if config.time_col:
                 lf = lf.drop(config.time_col)
             if config.meta_cols:
                 lf = lf.drop(list(set(config.meta_cols) - set(config.x)))
-
-            lf = lf.with_columns(
-                x=pl.concat_list(config.x),
-            )
 
             lf = apply_min_len(
                 lf,
@@ -468,8 +496,8 @@ class MyTextScalarDataset(Dataset[TokenBatch]):
             assert self.as_tensor_id is not None  # set when df_id is cached
             id_out = self.as_tensor_id(self.df_id.row(idx)[0])
 
-        # The raw target value is formatted into the batch y. The formatter
-        # owns dtype/shape (the default returns a ``(1,)`` float tensor).
+        # The raw target value or values are formatted into the batch y. The
+        # formatter owns dtype and shape.
         y: Tensor = self.formatter(self.df_y.row(idx)[0])
 
         return TokenBatch(

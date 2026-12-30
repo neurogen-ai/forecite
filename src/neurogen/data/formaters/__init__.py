@@ -1,7 +1,7 @@
 from .base import Formater
 from .citation_graph import CitationGraphFormater
 from .graph import GraphFormater
-from .scalar import ThresholdTargetFormater, cast_scalar_target
+from .scalar import ThresholdTargetFormater, cast_scalar_target, cast_target
 
 __all__ = [
     "Formater",
@@ -9,4 +9,5 @@ __all__ = [
     "GraphFormater",
     "ThresholdTargetFormater",
     "cast_scalar_target",
+    "cast_target",
 ]
