@@ -436,7 +436,9 @@ These three derived-column ops write one output column per source column, named
 `_tokens` for `tokenise`, `_embedding` for `embed`, and `_bytes` for
 `byte-encoding`. All three are partition-scope.
 
-`tokenise` produces `pl.List(pl.UInt16)` columns, and nulls become empty lists.
+`tokenise` produces `pl.List(pl.UInt32)` columns, and nulls become empty lists.
+UInt32 covers tokenizers whose vocabulary exceeds 65535 ids, such as
+`gpt-oss-120b`, while still halving the footprint of an Int64 token column.
 `tokeniser` is a scheme-prefixed reference, validated when the op config is
 built, and `tokeniser_kwargs` is per op. Tokenisers are cached in the process by
 `(reference, kwargs)`, so two tokenise ops that differ only in kwargs each get
