@@ -484,7 +484,7 @@ def _cache_files() -> list[Path]:
     root = preprocess_cache_root()
     if not root.exists():
         return []
-    return sorted(root.glob("*/cache.parquet"))
+    return sorted(root.glob("*/*/*.parquet"))
 
 
 class TestCache:
@@ -517,14 +517,16 @@ class TestCache:
 
         assert _read_output(result).height == 4
         caches = _cache_files()
-        assert len(caches) == 1
+        assert len(caches) == 2
         cache_path = caches[0]
-        assert cache_path.parent.parent == preprocess_cache_root()
+        cache_dir = cache_path.parents[1]
+        assert cache_dir.parent == preprocess_cache_root()
         log = "\n".join(record.getMessage() for record in caplog.records)
-        assert str(cache_path.resolve()) in log
+        assert str(cache_dir.resolve()) in log
         assert "rows=4" in log
-        # ``text`` plus the retained partition column.
-        assert "columns=2" in log
+        # ``text`` only; the partition key is not stored in the part file.
+        assert "columns=1" in log
+        assert "partitions=2" in log
 
     def test_cache_false_creates_no_cache(
         self, sources: tuple[LocalDataSource, LocalDataSource]

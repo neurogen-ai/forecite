@@ -14,7 +14,9 @@ from typing import Any, TYPE_CHECKING
 import polars as pl
 
 from neurogen.data.preprocess.cache import (
+    cache_partition_files,
     create_run_cache_dir,
+    directory_size,
     human_bytes,
     parquet_row_count,
     remove_run_cache_dir,
@@ -202,28 +204,40 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
             lf_base = lf_whole.slice(0, 500)
         elif job.cache:
             cache_dir = create_run_cache_dir()
-            cache_path = cache_dir / "cache.parquet"
-            cache_lf = lf_whole.drop(idx_col).sort(
-                part_col, maintain_order=True
+            cache_lf = lf_whole.drop(idx_col)
+            # Partition while writing instead of sorting the whole frame by
+            # partition. The sort was a blocking whole-dataset operation, so a
+            # small partition size did not bound cache-write memory. Polars
+            # streams the partitioned sink and writes one file per partition.
+            target = pl.PartitionBy(
+                cache_dir,
+                key=pl.col(part_col),
+                include_key=False,
+                approximate_bytes_per_file=None,
             )
             # Small partitions should still produce readable row groups without
             # exploding metadata on very large ones.
             row_group_size = max(1, min(rows_per_part, 1_000_000))
             cache_lf.sink_parquet(
-                cache_path,
+                target,
+                engine="streaming",
                 statistics=True,
                 compression="zstd",
                 compression_level=job.compression_level,
                 row_group_size=row_group_size,
+                mkdir=True,
             )
-            cache_size = cache_path.stat().st_size
-            cache_columns = len(cache_lf.collect_schema().names())
+            cache_files = sorted(cache_dir.rglob("*.parquet"))
+            cache_size = directory_size(cache_dir)
+            cache_columns = len(cache_lf.drop(part_col).collect_schema().names())
             logger.info(
-                f"Wrote preprocess cache {cache_path.resolve()} "
+                f"Wrote preprocess cache {cache_dir.resolve()} "
                 f"rows={n_rows:,} columns={cache_columns} "
+                f"partitions={len(cache_files)} "
                 f"size={human_bytes(cache_size)}"
             )
-            lf_base = pl.scan_parquet(cache_path)
+            lf_base = None
+            cache_schema = cache_lf.drop(part_col).collect_schema()
         else:
             lf_base = lf_whole
 
@@ -232,7 +246,13 @@ def run_preprocess_pipeline(job: PreprocessJob, runtime: Runtime) -> DataSource:
         for i in range(n_partitions):
             logger.debug(f'Beggining part {i}')
             if cache_dir is not None:
-                lf = lf_base.filter(pl.col(part_col) == i).drop(part_col)
+                cache_files = cache_partition_files(cache_dir, part_col, i)
+                if cache_files:
+                    lf = pl.scan_parquet(
+                        cache_files, extra_columns="ignore"
+                    )
+                else:
+                    lf = pl.LazyFrame(schema=cache_schema)
             else:
                 lf = lf_base.filter(pl.col(part_col) == i).drop(
                     [idx_col, part_col]

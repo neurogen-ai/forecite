@@ -1,10 +1,10 @@
 """Temporary on-disk cache for staged preprocessing runs.
 
-The pipeline may materialise a single, partitioned parquet between the
-dataset-scope and partition-scope ops so each partition pass scans one compact
-file instead of re-evaluating the whole dataset pipeline. Cache directories live
-under ``<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>`` and are normal
-temporary run state, not a durable dataset cache.
+The pipeline may materialise a partitioned parquet directory between the
+dataset-scope and partition-scope ops so each partition pass scans its own
+compact file instead of re-evaluating the whole dataset pipeline. Cache
+directories live under ``<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>``
+and are normal temporary run state, not a durable dataset cache.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 
 __all__ = [
     "DEFAULT_CACHE_ROOT",
+    "cache_partition_files",
     "create_run_cache_dir",
     "directory_size",
     "human_bytes",
@@ -50,6 +51,14 @@ def human_bytes(size: int) -> str:
             return f"{value:.1f} {unit}"
         value /= 1024
     return f"{value:.1f} GiB"
+
+
+def cache_partition_files(
+    cache_dir: Path, key_col: str, partition: int
+) -> list[Path]:
+    """Return the parquet file(s) written for one cache partition."""
+    partition_dir = cache_dir / f"{key_col}={partition}"
+    return sorted(partition_dir.glob("*.parquet"))
 
 
 def parquet_row_count(path: Path) -> int:

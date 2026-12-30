@@ -18,6 +18,8 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from neurogen.data.preprocess.cache import (
+    cache_partition_files,
+    directory_size,
     human_bytes,
     preprocess_cache_root,
 )
@@ -131,7 +133,7 @@ def _cache_files() -> list[Path]:
     root = preprocess_cache_root()
     if not root.exists():
         return []
-    return sorted(root.glob("*/cache.parquet"))
+    return sorted(root.glob("*/*/*.parquet"))
 
 
 def _log_text(caplog: pytest.LogCaptureFixture) -> str:
@@ -170,16 +172,50 @@ def test_cache_writes_and_logs_path_rows_columns_size(
 
     assert _read_output(result).height == 10
     caches = _cache_files()
-    assert len(caches) == 1
-    cache_path = caches[0]
-    assert cache_path == cache_root / cache_path.parent.name / "cache.parquet"
+    assert len(caches) == 3
+    cache_dir = caches[0].parents[1]
+    assert cache_dir.parent == cache_root
 
     log = _log_text(caplog)
-    assert str(cache_path.resolve()) in log
+    assert str(cache_dir.resolve()) in log
     assert "rows=10" in log
-    # ``n``, ``text`` and the retained partition column.
-    assert "columns=3" in log
-    assert human_bytes(cache_path.stat().st_size) in log
+    # ``n`` and ``text``; the partition key is not stored in the part file.
+    assert "columns=2" in log
+    assert "partitions=3" in log
+    assert human_bytes(directory_size(cache_dir)) in log
+
+
+def test_cache_does_not_sort_and_writes_one_file_per_partition(
+    tmp_path: Path,
+    cache_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cache must partition while writing, not globally sort the frame."""
+
+    def fail_sort(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("preprocess cache must not sort the whole dataset")
+
+    monkeypatch.setattr(pl.LazyFrame, "sort", fail_sort)
+    origin = _dataset(tmp_path, "src", 10)
+    destination = LocalDataSource(base_dir=tmp_path, name="dst")
+    job = PreprocessJob(
+        origin=origin,
+        destination=destination,
+        steps=(),
+        rows_per_part=4,
+        clear_temp=False,
+    )
+
+    result = run_preprocess_pipeline(job, _StubRuntime())  # type: ignore[arg-type]
+
+    assert _read_output(result).height == 10
+    caches = _cache_files()
+    assert len(caches) == 3
+    cache_dir = caches[0].parents[1]
+    for part, height in enumerate((4, 4, 2)):
+        files = cache_partition_files(cache_dir, "__preprocess_part", part)
+        assert len(files) == 1
+        assert pl.read_parquet(files[0]).height == height
 
 
 def test_cache_off_creates_no_cache(
@@ -248,8 +284,8 @@ def test_cache_retained_when_clear_temp_false(
 
     assert _read_output(result).height == 5
     caches = _cache_files()
-    assert len(caches) == 1
-    assert caches[0].stat().st_size > 0
+    assert len(caches) == 3
+    assert all(cache.stat().st_size > 0 for cache in caches)
 
 
 def test_cache_cleanup_on_failure(
