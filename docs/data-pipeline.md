@@ -303,13 +303,15 @@ destination total.
 
 `--cache/--no-cache` (default on) controls a temporary staging cache between the
 two scopes. With it on, the frame left after the dataset-scope ops and the
-partition columns is sorted by partition and written to one parquet file at
-`<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>/cache.parquet`, with
-statistics, zstd at the job's compression level, and a row group size of
-`rows_per_part` clamped to 1,000,000. Each partition pass then scans that single
-file and filters on the partition column, instead of re-evaluating the whole
-dataset plan once per partition. `--no-cache` filters the lazy plan per
-partition and writes nothing.
+partition column is written as a partitioned parquet directory at
+`<FORECITE_CACHE_DIR or ./.temp>/preprocess/<uuid>/`, with statistics, zstd at
+the job's compression level, and a row group size of `rows_per_part` clamped to
+1,000,000. Each partition gets its own file under
+`<partition-key>=<part>/`, and the partition key is not stored in that file.
+The sink streams rows into the partition files, so the whole frame is never
+sorted or materialised. Each partition pass then scans only its own file,
+instead of re-evaluating the whole dataset plan once per partition.
+`--no-cache` filters the lazy plan per partition and writes nothing.
 
 The cache is per-run state, not a dataset cache: it is never reused across runs.
 `--clear-temp` (default on) removes the run directory in a `finally` block, so
